@@ -31,10 +31,10 @@ func (r *Registry) CheckRequest(a Config, run lmbp.TaskRun) *lmbp.ErrorBody {
 		}
 		for _, p := range m.Content.Parts {
 			switch {
-			case p.ImageURL != nil && !Has(caps, lmbp.ModelCapVision):
+			case p.ImageURL != nil && !Has(caps, lmbp.ModelCapVision) && !d.VisionFromCatalog:
 				return unsupported("model does not accept images")
 			case p.ImageURL != nil && d.InlineImagesOnly && !strings.HasPrefix(p.ImageURL.URL, "data:"):
-				return unsupported("Ollama accepts inline (data:) images only")
+				return unsupported(d.Name + " accepts inline (data:) images only")
 			case p.InputAudio != nil && (!Has(caps, lmbp.ModelCapAudio) || !d.Audio):
 				return unsupported("model does not accept audio")
 			}

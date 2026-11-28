@@ -749,11 +749,11 @@ LMBP_TENANT_KEY=<租户 key> go run ./cmd/lmbp-conformance \
 | OpenAI 兼容 | `temperature` | `top_p` | `stop` | `max_tokens` | `params temperature top_p stop max_tokens` |
 | Anthropic 兼容 | `temperature` | `top_p` | `stop_sequences` | `max_tokens` | 同上 |
 | Ollama | `options.temperature` | `options.top_p` | `options.stop` | `options.num_predict` | 同上 |
-| Codex（app-server） | 不支持 | 不支持 | 不支持 | 不支持 | `params` |
+| Codex（app-server） | 不支持 | 不支持 | 不支持 | 不支持 | `params`，模型目录声明图片输入时另带 `vision` |
 | Grok Build（CLI） | 不支持 | 不支持 | 不支持 | 不支持 | `params` |
 | Antigravity CLI | 不支持 | 不支持 | 不支持 | 不支持 | `params` |
 
-- Codex app-server 没有采样、停止序列和输出长度控制，也没有消息角色：连接器把对话合并成一段带角色标签的文本（`[system]`、`[user]`、`[assistant]` 各自成段），Codex 收到的是这一段文本，而不是分角色的消息。一轮正常完成即 `finish_reason: "stop"`（Codex 不会因长度截断）；中断、失败分别映射为 `CANCELLED`、上游错误。
+- Codex app-server 没有采样、停止序列和输出长度控制，也没有消息角色。连接器把对话合并为带角色标签的文本，按原始顺序附上图片，并在图像所属消息中保留编号。支持图片的 Codex 模型接受内联图片和还原后的 blob，远程图片 URL 返回 `CAPABILITY_UNSUPPORTED`。一轮正常完成即 `finish_reason: "stop"`，中断、失败分别映射为 `CANCELLED`、上游错误。
 
 - Grok Build 与 Antigravity CLI 也将消息合并为带角色标签的文本，不向远端开放本地代理工具。停止原因的映射见 [本地后端架构](backend-architecture.md#cli-后端)。仅在收到明确成功终态且进程成功退出后发送 `task.done`。
 

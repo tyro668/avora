@@ -29,6 +29,7 @@ type Health struct {
 	AdapterType       string   `json:"adapter_type"`
 	RuntimeVersion    string   `json:"runtime_version,omitempty"`
 	Models            []string `json:"models"`
+	VisionModels      []string `json:"-"`      // models that declared image input in this probe
 	Health            string   `json:"health"` // ready | unavailable | disabled
 	AuthState         string   `json:"auth_state"`
 	InferenceLocation string   `json:"inference_location"` // local | provider_cloud

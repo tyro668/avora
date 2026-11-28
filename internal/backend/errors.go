@@ -28,6 +28,10 @@ func ErrorBody(err error) *lmbp.ErrorBody {
 			return &lmbp.ErrorBody{Code: lmbp.ErrForbidden, Message: err.Error()}
 		case strings.HasPrefix(err.Error(), "CAPABILITY_UNSUPPORTED"):
 			return &lmbp.ErrorBody{Code: lmbp.ErrUnsupported, Message: err.Error()}
+		case strings.HasPrefix(err.Error(), lmbp.ErrBadRequest):
+			return &lmbp.ErrorBody{Code: lmbp.ErrBadRequest, Message: err.Error()}
+		case strings.HasPrefix(err.Error(), lmbp.ErrPayloadTooLarge):
+			return &lmbp.ErrorBody{Code: lmbp.ErrPayloadTooLarge, Message: err.Error()}
 		}
 	}
 	retry := errors.As(err, &known) && (strings.HasPrefix(err.Error(), "PROVIDER_RATE_LIMITED") || strings.HasPrefix(err.Error(), "QUOTA_EXHAUSTED"))

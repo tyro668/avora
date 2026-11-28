@@ -41,7 +41,7 @@ Avora 让你授权的 SaaS 调用你自己的模型（Codex / Grok Build / Antig
 
 | 服务 | 需要填写 | 说明 |
 |---|---|---|
-| OpenAI Codex（订阅） | Codex CLI 路径（默认 `codex`）、模型 | 使用本机已安装的官方 Codex CLI。未登录时点「连接订阅」，在浏览器完成登录后自动检测；也可以点「检查登录」。只支持纯文本 |
+| OpenAI Codex（订阅） | Codex CLI 路径（默认 `codex`）、模型 | 使用本机官方 Codex CLI。可点「连接订阅」登录或点「检查登录」。模型目录声明支持图片时，可以在已配对的应用中粘贴截图或上传图片文件 |
 | Grok Build（CLI） | CLI 路径（默认 `grok`）、模型 | 先在终端运行 `grok login`，再点「获取模型」；只支持纯文本 |
 | Antigravity CLI | CLI 路径（默认 `agy`）、模型 | 先在终端运行 `agy` 并登录，再点「获取模型」；只支持纯文本 |
 | OpenAI 兼容协议 | API 地址、API 密钥、模型 | 适用于 OpenAI 以及 DeepSeek、通义千问等兼容接口 |

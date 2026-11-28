@@ -14,6 +14,7 @@ type ModelCatalog interface {
 
 type ModelInfo struct {
 	ID                     string         `json:"id"`
+	InputModalities        []string       `json:"input_modalities,omitempty"`
 	ReasoningKnown         bool           `json:"reasoning_known"`
 	DefaultReasoningEffort string         `json:"default_reasoning_effort,omitempty"`
 	ReasoningEfforts       []EffortOption `json:"reasoning_efforts"`

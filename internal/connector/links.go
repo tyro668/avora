@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -238,7 +239,7 @@ func (x *Connector) Start(ctx context.Context) {
 		// the unprobed list), so the first probe result is always
 		// announced; after that every change notifies, including
 		// all-offline (empty) and the recovery from empty to non-empty.
-		first, last := true, ""
+		var last *lmbp.ModelsUpdate
 		t := time.NewTicker(interval)
 		defer t.Stop()
 		for {
@@ -246,9 +247,9 @@ func (x *Connector) Start(ctx context.Context) {
 				before()
 			}
 			x.probeAll(ctx)
-			if now := strings.Join(x.Models(), ","); first || now != last {
+			if now := x.announcement(); last == nil || !reflect.DeepEqual(*last, now) {
 				x.notifyModels() // a no-op re-announce before any session is live
-				first, last = false, now
+				last = &now
 			}
 			if roundDone != nil {
 				roundDone()

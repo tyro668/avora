@@ -31,13 +31,15 @@ internal/backend/
 
 ## CLI 后端
 
-三个 CLI 后端只做纯文本推理，单方案并发 1，不支持工具、图片、音频和采样参数，不支持的请求在启动进程前返回 `CAPABILITY_UNSUPPORTED`。消息合并为带角色标签的文本。每个任务一个进程、一个随后删除的私有空工作区；提示词经私有文件或 stdin 传递，不出现在 argv。环境变量只传白名单。
+三个 CLI 后端的单方案并发为 1。文本消息带有角色标签，历史工具调用及结果按调用 ID 关联。Codex 还可接收图片，取决于所选模型。请求新工具、音频或不支持的采样参数时返回 `CAPABILITY_UNSUPPORTED`。每个任务使用独立的进程和私有工作区，结束时清理。提示词经私有文件或 stdin 传递，环境变量只传白名单。
 
 进程树：Unix 下 CLI 自成进程组，只在回收前向进程组发信号（避免 PID 复用误杀）；Windows 下挂起启动、加入带 `KILL_ON_JOB_CLOSE` 的 Job Object 再恢复，结束作业即结束整棵树，包括已脱离父进程的孙进程。取消、超时、回调失败、工具调用都会结束整棵树。
 
 停止原因统一归一化（`EndTurn`、`end_turn`、`END-TURN` 等价）：`end_turn` → `stop`，`max_tokens` → `length`，`cancelled` → `CANCELLED`，其余为上游错误。CLI 报告的限流、配额、未登录错误分别映射为可重试的 `PROVIDER_RATE_LIMITED`、`QUOTA_EXHAUSTED` 及 `AUTH_REQUIRED`。
 
 ### Codex
+
+Avora 读取 `model/list` 的 `inputModalities`，只为声明 `image` 的模型发布 `vision`。收到上传的图片后，将其写入任务的私有工作区，以 `localImage` 交给 `turn/start`。对话中的编号标记保留每张图的位置和所属消息。Codex app-server 拒绝远程图片 URL，调用方应上传图片内容。
 
 `codex app-server`，关闭 shell、应用、hooks、多代理、远程插件、网页搜索和 MCP；线程只读、不审批。App Server 的请求一律拒绝。模型目录没有给出 `supportedReasoningEfforts` 时，所选强度原样透传；目录给出时只允许其中的值。
 

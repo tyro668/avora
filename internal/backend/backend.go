@@ -49,6 +49,8 @@ type Definition struct {
 	Parameters                         []string
 	DefaultConcurrency, MaxConcurrency int
 	InlineImagesOnly, Audio            bool
+	// VisionFromCatalog requires the selected model to declare image input.
+	VisionFromCatalog bool
 	// TextToolHistory lets a backend read past tool exchanges through TextInput.
 	TextToolHistory bool
 	// Efforts are the reasoning_effort values a scheme may store besides

@@ -255,41 +255,54 @@ func (x *Connector) checkTotalLocked(a AdapterConfig) error {
 // e2ee key statement, flow and resume task list.
 const announceBudget = lmbp.MaxFrameBytes - 16<<10
 
-// announceOf builds the published models, capabilities and names of the
-// given schemes with their published model lists.
-func announceOf(as []AdapterConfig, models func(AdapterConfig) []string) ([]string, map[string][]string, map[string]string) {
-	ids, caps, names := []string{}, map[string][]string{}, map[string]string{}
-	for _, a := range as {
-		ms := models(a)
+type published struct {
+	a            AdapterConfig
+	models       []string
+	visionModels []string
+}
+
+func announceOf(schemes []published) lmbp.ModelsUpdate {
+	update := lmbp.ModelsUpdate{Models: []string{}, ModelCapabilities: map[string][]string{}, ModelNames: map[string]string{}}
+	for _, scheme := range schemes {
+		a := scheme.a
 		n := strings.TrimSpace(a.Name)
-		for _, m := range ms {
+		for _, m := range scheme.models {
 			id := a.ID + "/" + m
-			ids = append(ids, id)
-			caps[id] = capsOf(a)
+			update.Models = append(update.Models, id)
+			caps := capsOf(a)
+			if has(scheme.visionModels, m) {
+				caps = append(caps, lmbp.ModelCapVision)
+			}
+			update.ModelCapabilities[id] = caps
 			if n == "" {
 				continue
 			}
 			if len(a.Models) > 1 {
-				names[id] = n + " · " + m
+				update.ModelNames[id] = n + " · " + m
 			} else {
-				names[id] = n
+				update.ModelNames[id] = n
 			}
 		}
 	}
-	return ids, caps, names
+	return update
 }
 
-// announceBytes is the encoded size of the model data the schemes publish
-// (every configured model).
+// Reserve space for every configured model and any catalog-detected vision flags.
 func announceBytes(as []AdapterConfig) int {
-	ids, caps, names := announceOf(as, func(a AdapterConfig) []string { return a.Models })
-	b, _ := json.Marshal(lmbp.ModelsUpdate{Models: ids, ModelCapabilities: caps, ModelNames: names})
-	return len(b)
+	schemes := make([]published, 0, len(as))
+	for _, a := range as {
+		p := published{a: a, models: a.Models}
+		if d, _ := backendRegistry.Lookup(a.Type); d.VisionFromCatalog {
+			p.visionModels = a.Models
+		}
+		schemes = append(schemes, p)
+	}
+	return announcementSize(schemes)
 }
 
-type published struct {
-	a      AdapterConfig
-	models []string
+func announcementSize(schemes []published) int {
+	b, _ := json.Marshal(announceOf(schemes))
+	return len(b)
 }
 
 // publishedLocked is the single source of what is announced (hello,
@@ -301,13 +314,13 @@ type published struct {
 func (x *Connector) publishedLocked() []published {
 	var out []published
 	total := 0
-	var sel []AdapterConfig
 	for _, id := range x.sortedAdapterIDsLocked() {
 		a := x.adapters[id]
 		if !a.Enabled || x.invalid[a.ID] != "" {
 			continue
 		}
 		ms := a.Models
+		var visionModels []string
 		if h, ok := x.health[a.ID]; ok {
 			if h.Health != "ready" {
 				continue
@@ -321,22 +334,18 @@ func (x *Connector) publishedLocked() []published {
 			if len(ms) == 0 {
 				continue
 			}
+			if h.AdapterType == a.Type {
+				visionModels = h.VisionModels
+			}
 		}
 		if total+len(ms) > lmbp.MaxModels { // guarded at save and load; never send an invalid hello
 			continue
 		}
-		p := published{a: a, models: ms}
-		cand := append(append([]AdapterConfig(nil), sel...), a)
-		pm := map[string][]string{}
-		for _, q := range out {
-			pm[q.a.ID] = q.models
-		}
-		pm[a.ID] = ms
-		ids, caps, names := announceOf(cand, func(c AdapterConfig) []string { return pm[c.ID] })
-		if b, _ := json.Marshal(lmbp.ModelsUpdate{Models: ids, ModelCapabilities: caps, ModelNames: names}); len(b) > announceBudget {
+		candidate := append(out, published{a: a, models: ms, visionModels: visionModels})
+		if announcementSize(candidate) > announceBudget {
 			continue // guarded at save; never send a frame the gateway closes with 1009
 		}
-		sel, out, total = cand, append(out, p), total+len(ms)
+		out, total = candidate, total+len(ms)
 	}
 	return out
 }
@@ -368,38 +377,25 @@ func has(xs []string, x string) bool {
 
 // Models lists "adapterID/modelID" for the published models (publishedLocked).
 func (x *Connector) Models() []string {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	ids, _, _ := x.announceLocked()
-	return ids
+	return x.announcement().Models
 }
 
-func (x *Connector) announceLocked() ([]string, map[string][]string, map[string]string) {
-	pub := x.publishedLocked()
-	as := make([]AdapterConfig, len(pub))
-	pm := map[string][]string{}
-	for i, p := range pub {
-		as[i], pm[p.a.ID] = p.a, p.models
-	}
-	return announceOf(as, func(a AdapterConfig) []string { return pm[a.ID] })
+func (x *Connector) announcement() lmbp.ModelsUpdate {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return announceOf(x.publishedLocked())
 }
 
 // ModelCapabilities advertises per-model flags (lmbp model_capabilities)
 // for the published models only.
 func (x *Connector) ModelCapabilities() map[string][]string {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	_, caps, _ := x.announceLocked()
-	return caps
+	return x.announcement().ModelCapabilities
 }
 
 // ModelNames advertises the scheme (adapter) name per published model id
 // (lmbp model_names) so gateways can show it instead of the raw id.
 func (x *Connector) ModelNames() map[string]string {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	_, _, names := x.announceLocked()
-	return names
+	return x.announcement().ModelNames
 }
 
 // Execute runs one verified (and, for E2EE tasks, already decrypted) task and

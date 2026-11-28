@@ -83,6 +83,10 @@ func fakeCodex() {
 				}
 				continue
 			}
+			if mode == "vision" {
+				result(json.RawMessage(`{"data":[{"id":"camera","inputModalities":["text","image"]},{"id":"writer","inputModalities":["text"]},{"id":"unknown"}]}`))
+				continue
+			}
 			efforts := []map[string]string{}
 			for _, v := range []string{"low", "medium", "high", "xhigh", "max", "ultra"} {
 				efforts = append(efforts, map[string]string{"reasoningEffort": v})
@@ -108,6 +112,23 @@ func fakeCodex() {
 				result(map[string]any{"thread": map[string]string{"id": "thread_1"}, "modelProvider": "openai"})
 			}
 		case "turn/start":
+			if mode == "vision" {
+				var turn struct {
+					Input []struct{ Type, Text, Path, Detail string }
+				}
+				_ = json.Unmarshal(msg.Params, &turn)
+				ok := false
+				for _, item := range turn.Input {
+					if item.Type == "localImage" {
+						b, err := os.ReadFile(item.Path)
+						ok = err == nil && string(b) == "test image bytes" && item.Detail == "high"
+					}
+				}
+				if !ok {
+					write(map[string]any{"id": msg.ID, "error": map[string]any{"code": -1, "message": "missing native image input"}})
+					continue
+				}
+			}
 			if strings.HasPrefix(mode, "effort:") {
 				var p map[string]any
 				_ = json.Unmarshal(msg.Params, &p)
@@ -324,7 +345,7 @@ func TestCodexTaskThroughExecutor(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if caps := x.ModelCapabilities()["codex-local/fake-model"]; len(caps) != 1 || caps[0] != lmbp.ModelCapParams {
-		t.Fatalf("codex must be text-only and declare no request parameters: %v", caps)
+		t.Fatalf("unprobed Codex model advertised additional capabilities: %v", caps)
 	}
 	var out strings.Builder
 	run := lmbp.TaskRun{TaskID: "task_1", Model: "codex-local/fake-model", Messages: fakeMessages()}
@@ -342,6 +363,25 @@ func TestCodexTaskThroughExecutor(t *testing.T) {
 	run.Tools = []lmbp.Tool{{Type: "function", Function: lmbp.FunctionDef{Name: "f"}}}
 	if _, fail := x.Execute(ctx, run, func(lmbp.TaskDelta) error { return nil }); fail == nil || fail.Code != lmbp.ErrUnsupported {
 		t.Fatalf("tools on codex: %v", fail)
+	}
+}
+
+func TestCodexPublishesAndExecutesVisionPerModel(t *testing.T) {
+	t.Setenv("CODEX_HOME", "vision")
+	x := newX(t, AdapterConfig{ID: "cx", Type: "codex_app_server", CodexBin: os.Args[0], Models: []string{"camera", "writer", "unknown"}})
+	ctx := context.Background()
+	x.probeAll(ctx)
+	caps := x.ModelCapabilities()
+	for _, model := range []string{"camera", "writer", "unknown"} {
+		if has(caps["cx/"+model], lmbp.ModelCapVision) != (model == "camera") {
+			t.Fatalf("incorrect image capability for %s: %v", model, caps)
+		}
+		msgs := imageMsgs("data:image/png;base64,dGVzdCBpbWFnZSBieXRlcw==")
+		msgs[1].Content.Parts[1].ImageURL.Detail = "high"
+		_, fail := x.Execute(ctx, run("cx/"+model, msgs, nil), func(lmbp.TaskDelta) error { return nil })
+		if model == "camera" && fail != nil || model != "camera" && (fail == nil || fail.Code != lmbp.ErrUnsupported) {
+			t.Fatalf("image request on %s: %v", model, fail)
+		}
 	}
 }
 

@@ -251,6 +251,7 @@ class DState:
         self.gen = 0
         self.models, self.model_caps, self.caps = [], {}, []
         self.model_names = {}
+        self.model_details = {}
         self.max_conc, self.token_exp, self.issuer, self.resume_token = 1, 0, "", ""
         self.tasks: dict[str, Task] = {}
         self.slots = 0
@@ -1145,6 +1146,8 @@ class Gateway:
             s = self.online(d["id"])
             if s is not None:
                 item.update(online=True, models=list(s.models), model_capabilities=dict(s.model_caps), capabilities=list(s.caps), max_concurrency=s.max_conc)
+                if s.model_details:
+                    item["model_details"] = s.model_details
                 if s.model_names:
                     item["model_names"] = dict(s.model_names)
             out.append(item)
@@ -1286,6 +1289,7 @@ class Gateway:
         ds.models = hello.get("models") if isinstance(hello.get("models"), list) else []
         ds.model_caps = hello.get("model_capabilities") if isinstance(hello.get("model_capabilities"), dict) else {}
         ds.model_names = clean_names(hello.get("model_names"), ds.models)
+        ds.model_details = advertised_details(hello.get("model_details"), ds.models)
         ds.caps, ds.max_conc, ds.token_exp, ds.issuer, ds.resume_token = caps, conc, claims["exp"], iss, L.random_id("rt_")
         if ds.inb is None:
             ds.inb = L.Inbound(self.cfg["flow"] if "flow" in caps else None)
@@ -1422,6 +1426,7 @@ class Gateway:
         ds.models = mu["models"]
         ds.model_caps = mu.get("model_capabilities") or {}
         ds.model_names = clean_names(mu.get("model_names"), ds.models)
+        ds.model_details = advertised_details(mu.get("model_details"), ds.models)
         if mu.get("max_concurrency") is not None:
             ds.max_conc = min(mu["max_concurrency"], self.cfg["max_conc"])
             ds.wake_slots()
@@ -1513,6 +1518,11 @@ class Gateway:
                 continue
             for m in s.models:
                 item = {"id": f"{d['id']}/{m}", "object": "model", "owned_by": d["name"], "capabilities": s.model_caps.get(m) or []}
+                detail = s.model_details.get(m)
+                if detail:
+                    item["lmbp"] = {"model_id": detail["model_id"],
+                                    "scheme": {"id": detail["scheme_id"], "name": detail["scheme_name"]},
+                                    "device": {"id": d["id"], "name": d["name"]}}
                 if s.model_names.get(m):
                     item["display_name"] = s.model_names[m]
                 data.append(item)
@@ -1924,6 +1934,10 @@ WEB_FILES = {
 }
 WEB_CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
            "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+
+
+def advertised_details(details, models):
+    return {key: details[key] for key in models if details and key in details}
 
 
 def clean_names(names, models):

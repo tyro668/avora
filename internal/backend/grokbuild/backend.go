@@ -24,15 +24,15 @@ type Adapter struct {
 func Definition() backend.Definition {
 	return backend.Definition{
 		Type: "grok_build", Name: "Grok Build", Label: "Grok Build（CLI）", Short: "grok", Executable: "grok", LoginCommand: "grok login", Cloud: true,
-		TextToolHistory: true,
-		Efforts:         []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}, EffortAliases: map[string]string{"off": ""}, DefaultConcurrency: 1, MaxConcurrency: 1,
+		DefaultCapabilities: []string{lmbp.ModelCapTools}, TextToolHistory: true,
+		Efforts: []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}, EffortAliases: map[string]string{"off": ""}, DefaultConcurrency: 1, MaxConcurrency: 1,
 		// Grok Build reads max_completion_tokens per model from config.toml
 		// (user guide, configuration: [model.<id>]); Avora writes it into the
 		// isolated GROK_HOME. It has no context-window cap: context_window
 		// there only drives auto-compaction.
 		Limits: backend.Limits{MaxOutput: true, MaxOutputVia: "config.toml [model.<id>] max_completion_tokens"},
 		Validate: func(a *backend.Config, required bool) error {
-			return cliruntime.Validate(a, required, "grok", "Grok Build")
+			return cliruntime.Validate(a, required, "grok", "Grok Build", lmbp.ModelCapTools)
 		},
 		New: func(a backend.Config, d backend.Dependencies) backend.Backend {
 			homeDir := d.UserHomeDir
@@ -138,6 +138,10 @@ func (a *Adapter) Probe(ctx context.Context) backend.Health {
 	return backend.ProbeCLI(ctx, a.config, a.Models)
 }
 func (a *Adapter) Execute(ctx context.Context, r lmbp.TaskRun, out *backend.Emitter) (*lmbp.TaskDone, error) {
+	tools, err := backend.SelectClientTools(r)
+	if err != nil {
+		return nil, err
+	}
 	effort := Definition().Effort(a.config.ReasoningEffort)
 	if effort != "" {
 		catalog, err := a.Catalog(ctx)
@@ -153,11 +157,19 @@ func (a *Adapter) Execute(ctx context.Context, r lmbp.TaskRun, out *backend.Emit
 		return nil, err
 	}
 	defer close()
-	if err = cliruntime.CheckFlags(ctx, o, "--prompt-file", "--tools", "--disallowed-tools", "--agent", "--verbatim", "--permission-mode", "--disable-web-search"); err != nil {
+	flags := []string{"--prompt-file", "--tools", "--disallowed-tools", "--agent", "--verbatim", "--permission-mode", "--disable-web-search"}
+	if tools != nil {
+		flags = append(flags, "--json-schema")
+	}
+	if err = cliruntime.CheckFlags(ctx, o, flags...); err != nil {
 		return nil, err
 	}
 	agent := filepath.Join(o.Dir, "agent.md")
-	if err = os.WriteFile(agent, []byte("---\nname: avora-inference\ndescription: Text inference without local actions\nagentsMd: false\ndiscoverSkills: false\ninheritSkills: false\n---\nRespond to the supplied conversation using text only.\n"), 0600); err != nil {
+	rules := "Respond to the supplied conversation using text only."
+	if tools != nil {
+		rules = backend.ClientToolInstructions
+	}
+	if err = os.WriteFile(agent, []byte("---\nname: avora-inference\ndescription: Inference for the client application\nagentsMd: false\ndiscoverSkills: false\ninheritSkills: false\n---\n"+rules+"\n"), 0600); err != nil {
 		return nil, err
 	}
 	if a.config.MaxOutputTokens > 0 {
@@ -166,7 +178,14 @@ func (a *Adapter) Execute(ctx context.Context, r lmbp.TaskRun, out *backend.Emit
 		}
 	}
 	prompt := filepath.Join(o.Dir, "prompt.txt")
-	if err = os.WriteFile(prompt, []byte(backend.TextInput(r.Messages)), 0600); err != nil {
+	input, err := tools.Prompt(r.Messages)
+	if err != nil {
+		return nil, err
+	}
+	if tools != nil {
+		o.Args = append(o.Args, "--json-schema", tools.ResponseSchema())
+	}
+	if err = os.WriteFile(prompt, []byte(input), 0600); err != nil {
 		return nil, err
 	}
 	// Empty or unknown allowlists inherit tools on some CLI versions. Select
@@ -178,6 +197,7 @@ func (a *Adapter) Execute(ctx context.Context, r lmbp.TaskRun, out *backend.Emit
 		o.Args = append(o.Args, "--reasoning-effort", effort)
 	}
 	stream := newStream(out)
+	stream.structured = tools != nil
 	err = cliruntime.Lines(ctx, o, func(line []byte, _ io.WriteCloser) error { return stream.consume(line) })
 	if err != nil {
 		return nil, err
@@ -185,14 +205,20 @@ func (a *Adapter) Execute(ctx context.Context, r lmbp.TaskRun, out *backend.Emit
 	if stream.done == nil {
 		return nil, backend.Failure("PROTOCOL_MISMATCH: Grok stream ended without a terminal event")
 	}
+	if tools != nil {
+		// A failed process or invalid terminal must never dispatch a client action.
+		return tools.Finish("Grok", stream.result, stream.done, out)
+	}
 	return stream.done, nil
 }
 
 type stream struct {
-	out      *backend.Emitter
-	done     *lmbp.TaskDone
-	usage    *lmbp.Usage
-	manifest bool // an empty available_commands tool list was seen
+	out        *backend.Emitter
+	done       *lmbp.TaskDone
+	usage      *lmbp.Usage
+	manifest   bool // an empty available_commands tool list was seen
+	structured bool
+	result     json.RawMessage
 }
 
 func newStream(out *backend.Emitter) *stream { return &stream{out: out} }
@@ -202,12 +228,14 @@ func newStream(out *backend.Emitter) *stream { return &stream{out: out} }
 // activity of any kind aborts the task.
 func (s *stream) consume(line []byte) error {
 	var e struct {
-		Type    string    `json:"type"`
-		Data    string    `json:"data"`
-		Message string    `json:"message"`
-		Stop    string    `json:"stopReason"`
-		Tools   *[]string `json:"tools"`
-		Usage   *struct {
+		Type             string          `json:"type"`
+		Data             string          `json:"data"`
+		Message          string          `json:"message"`
+		Stop             string          `json:"stopReason"`
+		Tools            *[]string       `json:"tools"`
+		StructuredOutput json.RawMessage `json:"structuredOutput"`
+		StructuredError  string          `json:"structuredOutputError"`
+		Usage            *struct {
 			Input   int `json:"input_tokens"`
 			Output  int `json:"output_tokens"`
 			Cached  int `json:"cache_read_input_tokens"`
@@ -246,13 +274,19 @@ func (s *stream) consume(line []byte) error {
 			return backend.Failure("POLICY_DENIED: Grok did not confirm an empty tool inventory before answering")
 		}
 		if e.Type == "text" {
+			if s.structured {
+				return nil // Only the schema result on the terminal event can request client tools.
+			}
 			return s.out.Text(e.Data)
 		}
 		done, err := backend.Finish("Grok", e.Stop, s.usage)
 		if err != nil {
 			return err
 		}
-		s.done = done
+		if s.structured && e.StructuredError != "" && done.FinishReason == "stop" {
+			return backend.Failure("PROTOCOL_MISMATCH: Grok could not produce the requested structured tool response")
+		}
+		s.result, s.done = e.StructuredOutput, done
 		return nil
 	}
 	return errors.New("unrecognized Grok stream event: " + e.Type)

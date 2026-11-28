@@ -188,6 +188,24 @@ func TestDesktopCoreEndToEnd(t *testing.T) {
 	waitModels(id.DeviceID + "/lm/m2")
 	// The scheme name travels as model_names and is shown as display_name.
 	waitModels(`"display_name":"本地方案 · m2"`)
+	var catalog struct {
+		Data []struct {
+			ID   string
+			LMBP lmbp.ModelSource
+		}
+	}
+	r = tenant("GET", "/v1/models", nil)
+	err = json.NewDecoder(r.Body).Decode(&catalog)
+	r.Body.Close()
+	if err != nil || len(catalog.Data) != 2 {
+		t.Fatalf("unexpected catalog %+v: %v", catalog, err)
+	}
+	for _, item := range catalog.Data {
+		info := item.LMBP
+		if info.Device.ID != id.DeviceID || info.Device.Name != connector.DeviceName() || info.Scheme.ID != "lm" || info.Scheme.Name != "本地方案" || item.ID != id.DeviceID+"/lm/"+info.ModelID {
+			t.Fatalf("catalog metadata after rename: %+v", item)
+		}
+	}
 
 	// Revocation stops the session; the core reports the error.
 	r2 := tenant("POST", "/lmbp/v1/tenant/devices/"+id.DeviceID+"/revoke", nil)

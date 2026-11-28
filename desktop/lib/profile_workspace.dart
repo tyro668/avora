@@ -1293,31 +1293,83 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
     style: AppText.xs.copyWith(color: t.fg2, fontWeight: AppText.medium),
   );
 
-  Widget _field(String label, Widget child, {String? hint, String? error}) =>
-      Padding(
-        padding: const EdgeInsets.only(bottom: 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              label,
-              style: AppText.sm.copyWith(
-                color: t.fg,
-                fontWeight: AppText.medium,
-              ),
+  Widget _field(
+    String label,
+    Widget child, {
+    String? hint,
+    String? error,
+    double bottom = 14,
+  }) => Padding(
+    padding: EdgeInsets.only(bottom: bottom),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (label.isNotEmpty) ...[
+          Text(
+            label,
+            style: AppText.xs.copyWith(
+              color: t.fg2,
+              fontWeight: AppText.medium,
             ),
-            const SizedBox(height: 6),
-            child,
-            if (error != null) ...[
-              const SizedBox(height: 4),
-              Text(error, style: AppText.xs.copyWith(color: t.danger)),
-            ] else if (hint != null) ...[
-              const SizedBox(height: 4),
-              Text(hint, style: AppText.xs.copyWith(color: t.fg3)),
+          ),
+          const SizedBox(height: 6),
+        ],
+        child,
+        if (error != null) ...[
+          const SizedBox(height: 4),
+          Text(error, style: AppText.xs.copyWith(color: t.danger)),
+        ] else if (hint != null) ...[
+          const SizedBox(height: 6),
+          Text(hint, style: AppText.xs.copyWith(color: t.fg3)),
+        ],
+      ],
+    ),
+  );
+
+  Widget _sectionCard({
+    required IconData icon,
+    required String title,
+    Widget? trailing,
+    required Widget child,
+    EdgeInsetsGeometry padding = const EdgeInsets.all(16),
+  }) => Container(
+    margin: const EdgeInsets.only(bottom: 14),
+    decoration: BoxDecoration(
+      color: t.surface,
+      borderRadius: BorderRadius.circular(AppRadius.card),
+      border: Border.all(color: t.border),
+    ),
+    clipBehavior: Clip.antiAlias,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          height: 38,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          decoration: BoxDecoration(
+            color: t.subtle,
+            border: Border(bottom: BorderSide(color: t.border)),
+          ),
+          child: Row(
+            children: [
+              Icon(icon, size: 14, color: t.fg3),
+              const SizedBox(width: 8),
+              Text(
+                title,
+                style: AppText.xs.copyWith(
+                  color: t.fg2,
+                  fontWeight: AppText.semibold,
+                  letterSpacing: 0.2,
+                ),
+              ),
+              if (trailing != null) ...[const Spacer(), trailing],
             ],
-          ],
+          ),
         ),
-      );
+        Padding(padding: padding, child: child),
+      ],
+    ),
+  );
 
   Widget _providerSelect() => _fieldSelect(
     Select<String>(
@@ -1521,43 +1573,59 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
     input.dispose();
   }
 
-  Widget _reasoningSelect() => Container(
-    height: AppSize.button,
-    padding: const EdgeInsets.all(2),
-    decoration: BoxDecoration(
-      color: t.surface,
-      border: Border.all(color: t.border),
-      borderRadius: BorderRadius.circular(AppRadius.control),
-    ),
-    child: Row(
-      children: [
-        for (final option in effortOptions)
-          Expanded(
-            child: GestureDetector(
-              key: ValueKey(
-                'effort-${option.value.isEmpty ? 'default' : option.value}',
-              ),
-              behavior: HitTestBehavior.opaque,
-              onTap: () => selectEffort(option.value),
-              child: Container(
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: reasoning == option.value ? t.brand : null,
-                  borderRadius: BorderRadius.circular(AppRadius.badge),
-                ),
-                child: Text(
-                  reasoningLabel(option.value),
-                  style: AppText.xs.copyWith(
-                    color: reasoning == option.value ? t.brandFg : t.fg2,
-                    fontWeight: AppText.medium,
-                  ),
-                ),
-              ),
+  Widget _reasoningSelect() {
+    final opts = effortOptions;
+    final single = opts.length <= 2;
+    final bar = Container(
+      height: 34,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: t.subtle,
+        border: Border.all(color: t.border),
+        borderRadius: BorderRadius.circular(AppRadius.control),
+      ),
+      child: Row(
+        mainAxisSize: single ? MainAxisSize.min : MainAxisSize.max,
+        children: [
+          for (final option in opts)
+            single
+                ? _effortPill(option, minWidth: 72)
+                : Expanded(child: _effortPill(option)),
+        ],
+      ),
+    );
+    return single ? Align(alignment: Alignment.centerLeft, child: bar) : bar;
+  }
+
+  Widget _effortPill(EffortOption option, {double minWidth = 0}) {
+    final active = reasoning == option.value;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        key: ValueKey(
+          'effort-${option.value.isEmpty ? 'default' : option.value}',
+        ),
+        behavior: HitTestBehavior.opaque,
+        onTap: () => selectEffort(option.value),
+        child: Container(
+          constraints: BoxConstraints(minWidth: minWidth),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active ? t.brand : null,
+            borderRadius: BorderRadius.circular(AppRadius.badge),
+          ),
+          child: Text(
+            reasoningLabel(option.value),
+            style: AppText.xs.copyWith(
+              color: active ? t.brandFg : t.fg2,
+              fontWeight: active ? AppText.semibold : AppText.medium,
             ),
           ),
-      ],
-    ),
-  );
+        ),
+      ),
+    );
+  }
 
   /// Context window / max output: only the limits this backend enforces
   /// are editable; the rest is stated as unsupported instead of offered.
@@ -1612,12 +1680,30 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
             ],
           ),
         if (missing.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 16),
-            child: Text(
-              '${backend.short} 不支持限制${missing.join('和')}，这里不提供设置，用量不受 Avora 限制。',
-              key: const Key('limitsUnsupported'),
-              style: AppText.xs.copyWith(color: t.fg3),
+          Container(
+            margin: const EdgeInsets.only(bottom: 14),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: t.subtle,
+              borderRadius: BorderRadius.circular(AppRadius.control),
+              border: Border.all(color: t.border),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Icon(LucideIcons.info, size: 13, color: t.fg3),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '${backend.short} 不支持限制${missing.join('和')}，这里不提供设置，用量不受 Avora 限制。',
+                    key: const Key('limitsUnsupported'),
+                    style: AppText.xs.copyWith(color: t.fg3),
+                  ),
+                ),
+              ],
             ),
           ),
       ],
@@ -1659,270 +1745,377 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
 
   Widget _editorFields() {
     final codex = provider == 'codex';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _testAlert(),
-                if (error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
-                    child: AppAlert(
-                      key: const ValueKey('editor-error'),
-                      tone: Tone.danger,
-                      message: error,
-                    ),
-                  ),
-                const SectionLabel('基本信息', top: 0),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: _field(
-                        '方案名称',
-                        appTextField(
-                          context,
-                          controller: name,
-                          placeholder: '输入名称，或选定模型后自动填充',
-                          onChanged: (value) {
-                            if (value.trim().isNotEmpty) nameAssigned = true;
-                          },
-                        ),
-                        error: nameError,
+    final codexTone = ToneColors.of(
+      context,
+      codexConnected ? Tone.success : Tone.neutral,
+    );
+    return ColoredBox(
+      color: t.subtle,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(24, 18, 24, 18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _testAlert(),
+                  if (error != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 14),
+                      child: AppAlert(
+                        key: const ValueKey('editor-error'),
+                        tone: Tone.danger,
+                        message: error,
                       ),
                     ),
-                    const SizedBox(width: 16),
-                    Expanded(child: _field('服务', _providerSelect())),
-                  ],
-                ),
-                const SectionLabel('连接', top: 4),
-                if (codex) ...[
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
+                  _sectionCard(
+                    icon: LucideIcons.slidersHorizontal,
+                    title: '基本信息',
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: _field(
+                            '方案名称',
+                            appTextField(
+                              context,
+                              controller: name,
+                              placeholder: '输入名称，或选定模型后自动填充',
+                              onChanged: (value) {
+                                if (value.trim().isNotEmpty) {
+                                  nameAssigned = true;
+                                }
+                              },
+                            ),
+                            error: nameError,
+                            bottom: 0,
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: _field('服务', _providerSelect(), bottom: 0),
+                        ),
+                      ],
+                    ),
+                  ),
+                  _sectionCard(
+                    icon: isCLI ? LucideIcons.terminal : LucideIcons.globe,
+                    title: '连接',
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (codex) ...[
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 14),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
+                            decoration: BoxDecoration(
+                              color: codexTone.bg,
+                              borderRadius: BorderRadius.circular(
+                                AppRadius.control,
+                              ),
+                              border: Border.all(color: codexTone.border),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  children: [
+                                    StatusDot(
+                                      codexConnected
+                                          ? Tone.success
+                                          : Tone.neutral,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        codexConnected
+                                            ? '本地 Codex 已连接'
+                                            : checkingCodex
+                                            ? '正在检查本机 Codex 登录态…'
+                                            : '本地 Codex 尚未连接',
+                                        style: AppText.sm.copyWith(
+                                          color: codexConnected
+                                              ? t.successFg
+                                              : t.fg2,
+                                          fontWeight: AppText.medium,
+                                        ),
+                                      ),
+                                    ),
+                                    AppButton(
+                                      label: codexConnected ? '断开连接' : '连接订阅',
+                                      variant: codexConnected
+                                          ? ButtonVariant.ghost
+                                          : ButtonVariant.outline,
+                                      small: true,
+                                      onPressed: working
+                                          ? null
+                                          : (codexConnected
+                                                ? logoutCodex
+                                                : connectCodex),
+                                    ),
+                                  ],
+                                ),
+                                if (loginPending) ...[
+                                  const SizedBox(height: 10),
+                                  const Hairline(),
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    '请在浏览器完成登录，然后等待自动检测。',
+                                    style: AppText.xs.copyWith(color: t.fg2),
+                                  ),
+                                  if (loginURL != null) ...[
+                                    const SizedBox(height: 4),
+                                    SelectableText(
+                                      loginURL!,
+                                      style: AppText.xs.copyWith(
+                                        color: t.brand,
+                                      ),
+                                    ),
+                                  ],
+                                  const SizedBox(height: 10),
+                                  Row(
+                                    children: [
+                                      AppButton(
+                                        label: '检查登录',
+                                        small: true,
+                                        onPressed: checkLogin,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      AppButton(
+                                        label: '取消',
+                                        variant: ButtonVariant.ghost,
+                                        small: true,
+                                        onPressed: cancelLogin,
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          _field(
+                            'Codex CLI 路径',
+                            appTextField(
+                              context,
+                              controller: cliPath,
+                              placeholder: 'codex',
+                            ),
+                            bottom: 0,
+                          ),
+                        ] else if (isCLI) ...[
+                          _field(
+                            '${backend.short} CLI 路径',
+                            appTextField(
+                              context,
+                              controller: cliPath,
+                              placeholder: backend.executable,
+                            ),
+                            hint:
+                                '请先在终端运行 ${backend.loginCommand} 完成登录，再点击「获取模型」。登录凭据由官方 CLI 管理。',
+                            bottom: 0,
+                          ),
+                        ] else ...[
+                          _field(
+                            'API 地址',
+                            appTextField(
+                              context,
+                              controller: baseURL,
+                              placeholder: provider == 'ollama'
+                                  ? 'http://127.0.0.1:11434'
+                                  : 'https://example.com/v1',
+                            ),
+                            hint: provider == 'ollama'
+                                ? '填写 Ollama 服务根地址，无需添加 /api 或 /v1；本地服务无需 API 密钥。'
+                                : null,
+                            bottom: provider == 'ollama' ? 0 : 14,
+                          ),
+                          if (provider != 'ollama')
+                            _field(
+                              'API 密钥',
+                              appTextField(
+                                context,
+                                controller: apiKey,
+                                placeholder: hasReusableKey
+                                    ? '已保存密钥，留空则保留'
+                                    : '输入 API 密钥',
+                                password: true,
+                              ),
+                              bottom: 0,
+                            ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  _sectionCard(
+                    icon: LucideIcons.cpu,
+                    title: '模型',
                     child: Row(
                       children: [
-                        StatusDot(codexConnected ? Tone.success : Tone.neutral),
+                        Expanded(child: _modelSelect()),
                         const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            codexConnected
-                                ? '本地 Codex 已连接'
-                                : checkingCodex
-                                ? '正在检查本机 Codex 登录态…'
-                                : '本地 Codex 尚未连接',
-                            style: AppText.sm.copyWith(
-                              color: codexConnected ? t.success : t.fg2,
-                              fontWeight: AppText.medium,
-                            ),
-                          ),
-                        ),
                         AppButton(
-                          label: codexConnected ? '断开连接' : '连接订阅',
-                          variant: ButtonVariant.ghost,
-                          small: true,
-                          onPressed: working
+                          label: fetchingModels || checkingCodex
+                              ? '获取中…'
+                              : '获取模型',
+                          icon: LucideIcons.refreshCw,
+                          onPressed: working || fetchingModels || checkingCodex
                               ? null
-                              : (codexConnected ? logoutCodex : connectCodex),
+                              : fetchModels,
+                        ),
+                        const SizedBox(width: 6),
+                        AppButton(
+                          label: '自定义模型',
+                          icon: LucideIcons.pencil,
+                          variant: ButtonVariant.ghost,
+                          onPressed: working ? null : _customModel,
                         ),
                       ],
                     ),
                   ),
-                  if (loginPending) ...[
-                    Text(
-                      '请在浏览器完成登录，然后等待自动检测。',
-                      style: AppText.xs.copyWith(color: t.fg2),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: t.surface,
+                      borderRadius: BorderRadius.circular(AppRadius.card),
+                      border: Border.all(color: t.border),
                     ),
-                    if (loginURL != null)
-                      SelectableText(
-                        loginURL!,
-                        style: AppText.xs.copyWith(color: t.brand),
-                      ),
-                    const SizedBox(height: 8),
-                    Row(
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        AppButton(label: '检查登录', onPressed: checkLogin),
-                        const SizedBox(width: 8),
-                        AppButton(label: '取消', onPressed: cancelLogin),
+                        MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          child: GestureDetector(
+                            key: const ValueKey('advanced-toggle'),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () =>
+                                setState(() => advancedOpen = !advancedOpen),
+                            child: Container(
+                              height: 40,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                              ),
+                              decoration: advancedOpen
+                                  ? BoxDecoration(
+                                      color: t.subtle,
+                                      border: Border(
+                                        bottom: BorderSide(color: t.border),
+                                      ),
+                                    )
+                                  : null,
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    advancedOpen
+                                        ? LucideIcons.chevronDown
+                                        : LucideIcons.chevronRight,
+                                    size: 15,
+                                    color: t.fg2,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    '高级',
+                                    style: AppText.xs.copyWith(
+                                      color: t.fg,
+                                      fontWeight: AppText.semibold,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      _advancedSummary,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      textAlign: TextAlign.right,
+                                      style: AppText.xs.copyWith(color: t.fg3),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (advancedOpen)
+                          Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _limitFields(),
+                                if (isCLI || backend.efforts.isNotEmpty)
+                                  _field(
+                                    '思考强度',
+                                    _reasoningSelect(),
+                                    bottom: backend.needsApiKey ? 14 : 0,
+                                  ),
+                                if (backend.needsApiKey)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 10,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: t.subtle,
+                                      borderRadius: BorderRadius.circular(
+                                        AppRadius.control,
+                                      ),
+                                      border: Border.all(color: t.border),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        AppCheckbox(
+                                          key: const ValueKey(
+                                            'skip-model-probe',
+                                          ),
+                                          checked: skipModelProbe,
+                                          onChanged: (v) => setState(() {
+                                            skipModelProbe = v;
+                                            dirty = true;
+                                          }),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            '跳过模型列表探测',
+                                            style: AppText.sm.copyWith(
+                                              color: t.fg,
+                                              fontWeight: AppText.medium,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
                       ],
                     ),
-                    const SizedBox(height: 16),
-                  ],
-                  _field(
-                    'Codex CLI 路径',
-                    appTextField(
-                      context,
-                      controller: cliPath,
-                      placeholder: 'codex',
-                    ),
                   ),
-                ] else if (isCLI) ...[
-                  _field(
-                    '${backend.short} CLI 路径',
-                    appTextField(
-                      context,
-                      controller: cliPath,
-                      placeholder: backend.executable,
-                    ),
-                    hint:
-                        '请先在终端运行 ${backend.loginCommand} 完成登录，再点击「获取模型」。登录凭据由官方 CLI 管理。',
-                  ),
-                ] else ...[
-                  _field(
-                    'API 地址',
-                    appTextField(
-                      context,
-                      controller: baseURL,
-                      placeholder: provider == 'ollama'
-                          ? 'http://127.0.0.1:11434'
-                          : 'https://example.com/v1',
-                    ),
-                    hint: provider == 'ollama'
-                        ? '填写 Ollama 服务根地址，无需添加 /api 或 /v1；本地服务无需 API 密钥。'
-                        : null,
-                  ),
-                  if (provider != 'ollama')
-                    _field(
-                      'API 密钥',
-                      appTextField(
-                        context,
-                        controller: apiKey,
-                        placeholder: hasReusableKey
-                            ? '已保存密钥，留空则保留'
-                            : '输入 API 密钥',
-                        password: true,
-                      ),
-                    ),
                 ],
-                const SectionLabel('模型', top: 4),
-                _field(
-                  '模型',
-                  Row(
-                    children: [
-                      Expanded(child: _modelSelect()),
-                      const SizedBox(width: 8),
-                      AppButton(
-                        label: fetchingModels || checkingCodex
-                            ? '获取中…'
-                            : '获取模型',
-                        icon: LucideIcons.refreshCw,
-                        variant: ButtonVariant.ghost,
-                        onPressed: working || fetchingModels || checkingCodex
-                            ? null
-                            : fetchModels,
-                      ),
-                      AppButton(
-                        label: '自定义模型',
-                        icon: LucideIcons.pencil,
-                        variant: ButtonVariant.ghost,
-                        onPressed: working ? null : _customModel,
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  decoration: BoxDecoration(
-                    border: Border(top: BorderSide(color: t.border)),
-                  ),
-                  padding: const EdgeInsets.only(top: 12),
-                  child: GestureDetector(
-                    key: const ValueKey('advanced-toggle'),
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => setState(() => advancedOpen = !advancedOpen),
-                    child: MouseRegion(
-                      cursor: SystemMouseCursors.click,
-                      child: SizedBox(
-                        height: 32,
-                        child: Row(
-                          children: [
-                            Icon(
-                              advancedOpen
-                                  ? LucideIcons.chevronDown
-                                  : LucideIcons.chevronRight,
-                              size: 16,
-                              color: t.fg2,
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              '高级',
-                              style: AppText.sm.copyWith(
-                                color: t.fg,
-                                fontWeight: AppText.semibold,
-                              ),
-                            ),
-                            Flexible(
-                              child: Text(
-                                ' · $_advancedSummary',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: AppText.sm.copyWith(color: t.fg2),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                if (advancedOpen) ...[
-                  const SizedBox(height: 12),
-                  _limitFields(),
-                  if (isCLI || backend.efforts.isNotEmpty)
-                    _field('思考强度', _reasoningSelect()),
-                  if (backend.needsApiKey)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.only(top: 2),
-                            child: AppCheckbox(
-                              key: const ValueKey('skip-model-probe'),
-                              checked: skipModelProbe,
-                              onChanged: (v) => setState(() {
-                                skipModelProbe = v;
-                                dirty = true;
-                              }),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              '跳过模型列表探测',
-                              style: AppText.sm.copyWith(
-                                color: t.fg,
-                                fontWeight: AppText.medium,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
-              ],
+              ),
             ),
           ),
-        ),
-        _actionBar(),
-      ],
+          _actionBar(),
+        ],
+      ),
     );
   }
 
   Widget _actionBar() {
     final r = editorTest;
     final testing = working && testStatus == '正在测试连接…';
-    final (String label, Color color) = testing
-        ? ('正在测试…', t.fg2)
+    final (String label, Tone tone) = testing
+        ? ('正在测试…', Tone.neutral)
         : r == null
-        ? ('尚未测试', t.fg3)
+        ? ('尚未测试', Tone.neutral)
         : r.ok
-        ? ('✓ 已通过', t.success)
-        : ('✗ 未通过', t.danger);
+        ? ('✓ 已通过', Tone.success)
+        : ('✗ 未通过', Tone.danger);
     return Container(
       key: const ValueKey('editor-action-bar'),
       height: AppSize.actionBar,
@@ -1938,8 +2131,8 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
             icon: LucideIcons.play,
             onPressed: working ? null : test,
           ),
-          const SizedBox(width: 8),
-          Text(label, style: AppText.xs.copyWith(color: color)),
+          const SizedBox(width: 10),
+          StatusBadge(label, tone: tone, height: 22),
           const Spacer(),
           AppButton(label: '取消', onPressed: working ? null : closeEditor),
           const SizedBox(width: 8),
@@ -1949,6 +2142,84 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
             onPressed: working ? null : save,
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _detailRow(
+    String label,
+    Widget value, {
+    bool divider = true,
+  }) => Container(
+    constraints: const BoxConstraints(minHeight: 40),
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+    decoration: divider
+        ? BoxDecoration(border: Border(bottom: BorderSide(color: t.border)))
+        : null,
+    child: Row(
+      children: [
+        SizedBox(
+          width: 148,
+          child: Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppText.xs.copyWith(color: t.fg3),
+            ),
+          ),
+        ),
+        Expanded(
+          child: DefaultTextStyle.merge(
+            style: AppText.sm.copyWith(color: t.fg),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            child: Align(alignment: Alignment.centerLeft, child: value),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _detailMetricCard({
+    required IconData icon,
+    required String label,
+    required Widget value,
+    Tone? tone,
+  }) {
+    final tc = tone == null ? null : ToneColors.of(context, tone);
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        decoration: BoxDecoration(
+          color: tc?.bg ?? t.surface,
+          borderRadius: BorderRadius.circular(AppRadius.card),
+          border: Border.all(color: tc?.border ?? t.border),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 13, color: tc?.fg ?? t.fg3),
+                const SizedBox(width: 6),
+                Text(label, style: AppText.xs.copyWith(color: t.fg2)),
+              ],
+            ),
+            const SizedBox(height: 6),
+            DefaultTextStyle.merge(
+              style: AppText.sm.copyWith(
+                color: t.fg,
+                fontWeight: AppText.semibold,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              child: value,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1969,88 +2240,263 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
     final h = schemeHealth(scheme);
     final usage = widget.usage['${scheme['id']}'];
     final last = lastTests['${scheme['id']}'];
+    final schemeName = '${scheme['name'] ?? scheme['id']}';
+    final hasHealthError =
+        scheme['health'] == 'unavailable' &&
+        (scheme['health_error'] as String?)?.isNotEmpty == true;
     String hm(DateTime d) =>
         '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(AppSpace.page),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const SectionLabel('基本信息', top: 0),
-          KvTable([
-            ('方案名称', val('${scheme['name'] ?? scheme['id']}')),
-            (
-              '服务',
-              Row(
-                mainAxisSize: MainAxisSize.min,
+
+    final basicRows = <(String, Widget)>[
+      ('方案名称', val(schemeName)),
+      (
+        '服务',
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TypeMark(scheme['type'] as String?),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                _providerLabel(scheme),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+      ('状态', StatusBadge(h.detail, tone: h.dot, dot: true)),
+      if (cli)
+        (
+          '${profile.short} CLI 路径',
+          Text(
+            '${scheme['type'] == 'codex_app_server' ? (scheme['codex_bin'] ?? 'codex') : (scheme['executable'] ?? profile.executable)}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: monoStyle(AppText.sm.copyWith(color: t.fg)),
+          ),
+        )
+      else ...[
+        (
+          'API 地址',
+          Text(
+            '${scheme['base_url'] ?? ''}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: monoStyle(AppText.sm.copyWith(color: t.fg)),
+          ),
+        ),
+        if (profile.needsApiKey)
+          (
+            'API 密钥',
+            scheme['has_api_key'] == true
+                ? const StatusBadge(
+                    '已保存',
+                    tone: Tone.success,
+                    icon: LucideIcons.keyRound,
+                  )
+                : auto('未设置'),
+          ),
+      ],
+      (
+        '模型',
+        models.isEmpty
+            ? auto('未设置')
+            : Text(
+                models.join('、'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: monoStyle(AppText.sm.copyWith(color: t.fg)),
+              ),
+      ),
+      if (cli || profile.efforts.isNotEmpty)
+        (
+          '思考强度',
+          val(
+            _reasoningLabel(
+              normalizeEffort(scheme['reasoning_effort'] as String?),
+            ),
+          ),
+        ),
+    ];
+
+    return ColoredBox(
+      color: t.subtle,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(24, 18, 24, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: t.surface,
+                borderRadius: BorderRadius.circular(AppRadius.card),
+                border: Border.all(color: t.border),
+              ),
+              child: Row(
                 children: [
-                  TypeMark(scheme['type'] as String?),
-                  const SizedBox(width: 8),
-                  Text(_providerLabel(scheme)),
+                  Transform.scale(
+                    scale: 1.5,
+                    child: Padding(
+                      padding: const EdgeInsets.all(6),
+                      child: TypeMark(scheme['type'] as String?),
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                schemeName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppText.lg.copyWith(color: t.fg),
+                              ),
+                            ),
+                            if (scheme['is_default'] == true) ...[
+                              const SizedBox(width: 8),
+                              const StatusBadge('默认方案', tone: Tone.brand),
+                            ],
+                            if (scheme['draft'] == true) ...[
+                              const SizedBox(width: 8),
+                              const StatusBadge('草稿'),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                _providerLabel(scheme),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppText.xs.copyWith(color: t.fg2),
+                              ),
+                            ),
+                            if (models.isNotEmpty) ...[
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                ),
+                                child: Text(
+                                  '·',
+                                  style: AppText.xs.copyWith(color: t.fg3),
+                                ),
+                              ),
+                              Flexible(
+                                child: Text(
+                                  models.first,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: monoStyle(
+                                    AppText.xs.copyWith(color: t.fg2),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  StatusBadge(h.detail, tone: h.dot, dot: true, height: 24),
                 ],
               ),
             ),
-            ('状态', StatusBadge(h.detail, tone: h.dot, dot: true)),
-            if (scheme['health'] == 'unavailable' &&
-                (scheme['health_error'] as String?)?.isNotEmpty == true)
-              ('不可用原因', val(scheme['health_error'] as String)),
-            if (cli)
-              (
-                '${profile.short} CLI 路径',
-                Text(
-                  '${scheme['type'] == 'codex_app_server' ? (scheme['codex_bin'] ?? 'codex') : (scheme['executable'] ?? profile.executable)}',
-                  style: monoStyle(AppText.sm.copyWith(color: t.fg)),
-                ),
-              )
-            else ...[
-              ('API 地址', val('${scheme['base_url'] ?? ''}')),
-              if (profile.needsApiKey)
-                (
-                  'API 密钥',
-                  scheme['has_api_key'] == true
-                      ? const Text('已保存')
-                      : auto('未设置'),
-                ),
-            ],
-            ('模型', models.isEmpty ? auto('未设置') : val(models.join('、'))),
-            if (cli || profile.efforts.isNotEmpty)
-              (
-                '思考强度',
-                val(
-                  _reasoningLabel(
-                    normalizeEffort(scheme['reasoning_effort'] as String?),
-                  ),
-                ),
+            if (hasHealthError) ...[
+              const SizedBox(height: 12),
+              AppAlert(
+                tone: Tone.danger,
+                title: '不可用原因',
+                message: scheme['health_error'] as String,
               ),
-          ]),
-          const SectionLabel('高级'),
-          KvTable([
-            ('上下文窗口', limitCell('context_window')),
-            ('最大输出 Token', limitCell('max_output_tokens')),
-          ]),
-          const SectionLabel('运行情况'),
-          KvTable([
-            (
-              '近 7 天用量',
-              usage == null || usage == 0
-                  ? auto('暂无记录')
-                  : Text('${fmtTokens(usage)} tokens'),
+            ],
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                _detailMetricCard(
+                  icon: LucideIcons.chartColumn,
+                  label: '近 7 天用量',
+                  value: usage == null || usage == 0
+                      ? Text(
+                          '暂无记录',
+                          style: AppText.sm.copyWith(
+                            color: t.fg3,
+                            fontWeight: AppText.regular,
+                          ),
+                        )
+                      : Text('${fmtTokens(usage)} tokens'),
+                ),
+                const SizedBox(width: 12),
+                _detailMetricCard(
+                  icon: LucideIcons.activity,
+                  label: '最近测试',
+                  tone: last == null
+                      ? null
+                      : (last.ok ? Tone.success : Tone.danger),
+                  value: last == null
+                      ? Text(
+                          '本次运行尚未测试',
+                          style: AppText.sm.copyWith(
+                            color: t.fg3,
+                            fontWeight: AppText.regular,
+                          ),
+                        )
+                      : Text(
+                          last.ok
+                              ? '✓ 通过 · ${last.ms} ms · ${hm(last.at)}'
+                              : '✗ 未通过 · ${last.message} · ${hm(last.at)}',
+                          style: AppText.sm.copyWith(
+                            color: last.ok ? t.successFg : t.dangerFg,
+                            fontWeight: AppText.medium,
+                          ),
+                        ),
+                ),
+              ],
             ),
-            (
-              '最近测试',
-              last == null
-                  ? auto('本次运行尚未测试')
-                  : Text(
-                      last.ok
-                          ? '✓ 通过 · ${last.ms} ms · ${hm(last.at)}'
-                          : '✗ 未通过 · ${last.message} · ${hm(last.at)}',
-                      style: AppText.sm.copyWith(
-                        color: last.ok ? t.success : t.danger,
-                      ),
+            const SizedBox(height: 14),
+            _sectionCard(
+              icon: LucideIcons.slidersHorizontal,
+              title: '基本信息',
+              padding: EdgeInsets.zero,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < basicRows.length; i++)
+                    _detailRow(
+                      basicRows[i].$1,
+                      basicRows[i].$2,
+                      divider: i < basicRows.length - 1,
                     ),
+                ],
+              ),
             ),
-          ]),
-        ],
+            _sectionCard(
+              icon: LucideIcons.gauge,
+              title: '高级',
+              padding: EdgeInsets.zero,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _detailRow('上下文窗口', limitCell('context_window')),
+                  _detailRow(
+                    '最大输出 Token',
+                    limitCell('max_output_tokens'),
+                    divider: false,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

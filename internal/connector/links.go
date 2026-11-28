@@ -94,43 +94,24 @@ type linkExec struct {
 	l *link
 }
 
-func (e linkExec) policy() *Policy {
+func (e linkExec) Models() []string { return e.ModelCatalog().Models }
+
+func (e linkExec) ModelCatalog() lmbp.ModelsUpdate {
 	e.x.mu.Lock()
 	defer e.x.mu.Unlock()
-	return e.l.cfg.Policy.clone()
-}
-
-func (e linkExec) Models() []string {
-	p := e.policy()
-	out := []string{}
-	for _, m := range e.x.Models() {
-		if p.allows(m) {
-			out = append(out, m)
+	catalog := announceOf(e.x.publishedLocked())
+	allowed := catalog.Models[:0]
+	for _, id := range catalog.Models {
+		if e.l.cfg.Policy.allows(id) {
+			allowed = append(allowed, id)
+			continue
 		}
+		delete(catalog.ModelCapabilities, id)
+		delete(catalog.ModelNames, id)
+		delete(catalog.ModelDetails, id)
 	}
-	return out
-}
-
-func (e linkExec) ModelCapabilities() map[string][]string {
-	p := e.policy()
-	out := map[string][]string{}
-	for m, c := range e.x.ModelCapabilities() {
-		if p.allows(m) {
-			out[m] = c
-		}
-	}
-	return out
-}
-
-func (e linkExec) ModelNames() map[string]string {
-	p := e.policy()
-	out := map[string]string{}
-	for m, n := range e.x.ModelNames() {
-		if p.allows(m) {
-			out[m] = n
-		}
-	}
-	return out
+	catalog.Models = allowed
+	return catalog
 }
 
 func (e linkExec) Execute(ctx context.Context, run lmbp.TaskRun, emit func(lmbp.TaskDelta) error) (*lmbp.TaskDone, *lmbp.ErrorBody) {
@@ -247,7 +228,7 @@ func (x *Connector) Start(ctx context.Context) {
 				before()
 			}
 			x.probeAll(ctx)
-			if now := x.announcement(); last == nil || !reflect.DeepEqual(*last, now) {
+			if now := x.ModelCatalog(); last == nil || !reflect.DeepEqual(*last, now) {
 				x.notifyModels() // a no-op re-announce before any session is live
 				last = &now
 			}

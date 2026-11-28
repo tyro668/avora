@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/tyro668/avora/internal/backend"
@@ -19,7 +20,7 @@ import (
 const agentName = "avora-inference"
 const agentDefinition = `---
 name: avora-inference
-description: Text inference without filesystem, terminal, network, or delegation tools
+description: Inference for the calling application
 tools:
   - finish
 mainAgent: true
@@ -29,11 +30,12 @@ mcpServers: []
 skills: []
 plugins: []
 ---
-Answer the supplied conversation using text. No local actions are available.
+Answer the supplied conversation. When an output schema is provided, use finish to return a value matching it. The calling application executes its own tools.
 `
 
 // flags are the agy options Execute relies on; an older CLI is refused.
-var flags = []string{"--agent", "--disable-slash-commands", "--sandbox", "--input-format"}
+var flags = []string{"--agent", "--disable-slash-commands", "--sandbox", "--input-format", "--output-format"}
+var toolFlags = append(slices.Clone(flags), "--json-schema")
 
 type Adapter struct {
 	config      backend.Config
@@ -43,10 +45,10 @@ type Adapter struct {
 func Definition() backend.Definition {
 	return backend.Definition{
 		Type: "antigravity_cli", Name: "Antigravity", Label: "Antigravity CLI", Short: "antigravity", Aliases: []string{"agy"}, Executable: "agy", LoginCommand: "agy", Cloud: true,
-		TextToolHistory: true,
-		Efforts:         []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}, EffortAliases: map[string]string{"off": ""}, DefaultConcurrency: 1, MaxConcurrency: 1,
+		DefaultCapabilities: []string{lmbp.ModelCapTools}, TextToolHistory: true,
+		Efforts: []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}, EffortAliases: map[string]string{"off": ""}, DefaultConcurrency: 1, MaxConcurrency: 1,
 		Validate: func(a *backend.Config, required bool) error {
-			return cliruntime.Validate(a, required, "agy", "Antigravity")
+			return cliruntime.Validate(a, required, "agy", "Antigravity", lmbp.ModelCapTools)
 		},
 		New: func(a backend.Config, d backend.Dependencies) backend.Backend {
 			homeDir := d.UserHomeDir
@@ -110,7 +112,8 @@ func (a *Adapter) modelOutput(ctx context.Context) (string, error) {
 		return "", err
 	}
 	defer close()
-	if err = cliruntime.CheckFlags(ctx, o, flags...); err != nil {
+	// Only publish a ready scheme if the CLI can honor the advertised tools.
+	if err = cliruntime.CheckFlags(ctx, o, toolFlags...); err != nil {
 		return "", err
 	}
 	o.Args = []string{"models"}
@@ -139,6 +142,10 @@ func (a *Adapter) Probe(ctx context.Context) backend.Health {
 	return backend.ProbeCLI(ctx, a.config, a.Models)
 }
 func (a *Adapter) Execute(ctx context.Context, r lmbp.TaskRun, out *backend.Emitter) (*lmbp.TaskDone, error) {
+	tools, err := backend.SelectClientTools(r)
+	if err != nil {
+		return nil, err
+	}
 	effort := Definition().Effort(a.config.ReasoningEffort)
 	model := r.Model
 	if effort != "" {
@@ -156,15 +163,30 @@ func (a *Adapter) Execute(ctx context.Context, r lmbp.TaskRun, out *backend.Emit
 		return nil, err
 	}
 	defer close()
-	if err = cliruntime.CheckFlags(ctx, o, flags...); err != nil {
+	requiredFlags := flags
+	if tools != nil {
+		requiredFlags = toolFlags
+	}
+	if err = cliruntime.CheckFlags(ctx, o, requiredFlags...); err != nil {
 		return nil, err
 	}
 	o.Args = []string{"--agent", agentName, "--disable-slash-commands", "--sandbox", "--input-format", "stream-json", "--output-format", "stream-json", "--model", model, "--print-timeout", "10m"}
-	prompt, err := json.Marshal(map[string]any{"event": "user", "message": map[string]string{"content": backend.TextInput(r.Messages)}})
+	if tools != nil {
+		schemaPath := filepath.Join(o.Dir, "response.schema.json")
+		if err := os.WriteFile(schemaPath, []byte(tools.ResponseSchema()), 0600); err != nil {
+			return nil, err
+		}
+		o.Args = append(o.Args, "--json-schema", schemaPath)
+	}
+	content, err := tools.Prompt(r.Messages)
 	if err != nil {
 		return nil, err
 	}
-	s := &stream{out: out, dir: o.Dir}
+	prompt, err := json.Marshal(map[string]any{"event": "user", "message": map[string]string{"content": content}})
+	if err != nil {
+		return nil, err
+	}
+	s := &stream{out: out, dir: o.Dir, structured: tools != nil}
 	err = cliruntime.Lines(ctx, o, func(line []byte, in io.WriteCloser) error {
 		initialized := s.initialized
 		if err := s.consume(line); err != nil {
@@ -184,16 +206,21 @@ func (a *Adapter) Execute(ctx context.Context, r lmbp.TaskRun, out *backend.Emit
 	if s.done == nil {
 		return nil, backend.Failure("PROTOCOL_MISMATCH: Antigravity stream ended without a result")
 	}
+	if tools != nil {
+		return tools.Finish("Antigravity", s.structuredOutput, s.done, out)
+	}
 	return s.done, nil
 }
 
 type stream struct {
-	out         *backend.Emitter
-	dir         string
-	initialized bool
-	session     string
-	text        strings.Builder
-	done        *lmbp.TaskDone
+	out              *backend.Emitter
+	dir              string
+	initialized      bool
+	session          string
+	text             strings.Builder
+	done             *lmbp.TaskDone
+	structured       bool
+	structuredOutput json.RawMessage
 }
 
 func (s *stream) consume(line []byte) error {
@@ -211,11 +238,13 @@ func (s *stream) consume(line []byte) error {
 			Text    string `json:"text_delta"`
 		} `json:"step_update"`
 		Result struct {
-			Session  string `json:"conversation_id"`
-			Status   string `json:"status"`
-			Response string `json:"response"`
-			Error    string `json:"error"`
-			Usage    *struct {
+			Session          string          `json:"conversation_id"`
+			Status           string          `json:"status"`
+			Response         string          `json:"response"`
+			Error            string          `json:"error"`
+			FinishedReason   string          `json:"finished_reason"`
+			StructuredOutput json.RawMessage `json:"structured_output"`
+			Usage            *struct {
 				Input  int `json:"input_tokens"`
 				Output int `json:"output_tokens"`
 			} `json:"usage"`
@@ -259,6 +288,9 @@ func (s *stream) consume(line []byte) error {
 		}
 		switch e.Step.Type {
 		case "agent_response":
+			if s.structured {
+				return nil // Only result.structured_output carries client-tool decisions.
+			}
 			if err := s.out.Text(e.Step.Text); err != nil {
 				return err
 			}
@@ -275,12 +307,23 @@ func (s *stream) consume(line []byte) error {
 		if !s.initialized {
 			return backend.Failure("POLICY_DENIED: Antigravity answered before confirming the inference agent")
 		}
+		if e.Result.Session != s.session && (e.Result.Status == "SUCCESS" || e.Result.Session != "") {
+			return backend.Failure("PROTOCOL_MISMATCH: unexpected Antigravity result session")
+		}
+		switch e.Result.FinishedReason {
+		case "print_timeout":
+			return context.DeadlineExceeded
+		case "interrupted":
+			return context.Canceled
+		}
 		switch e.Result.Status {
 		case "SUCCESS":
-			if e.Result.Session != s.session {
-				return backend.Failure("PROTOCOL_MISMATCH: unexpected Antigravity result session")
+			if e.Result.FinishedReason != "" {
+				return backend.CLIFailure("Antigravity", "incomplete result: "+e.Result.FinishedReason)
 			}
-			if s.text.Len() == 0 {
+			if s.structured {
+				s.structuredOutput = e.Result.StructuredOutput
+			} else if s.text.Len() == 0 {
 				if err := s.out.Text(e.Result.Response); err != nil {
 					return err
 				}

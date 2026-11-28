@@ -28,19 +28,20 @@ type dstate struct {
 	out                         *lmbp.Outbox  // gateway→device data frames
 	in                          *lmbp.Inbound // device→gateway data frames
 
-	mu          sync.Mutex
-	conn        *websocket.Conn
-	wmu         *sync.Mutex
-	gen         int
-	models      []string
-	modelCapMap map[string][]string
-	modelNames  map[string]string
-	caps        []string
-	maxConc     int
-	tokenExp    int64
-	issuer      string // issuer the current session's token was verified against
-	resumeToken string
-	tasks       map[string]*gtask
+	mu           sync.Mutex
+	conn         *websocket.Conn
+	wmu          *sync.Mutex
+	gen          int
+	models       []string
+	modelCapMap  map[string][]string
+	modelNames   map[string]string
+	modelDetails map[string]lmbp.ModelDetails
+	caps         []string
+	maxConc      int
+	tokenExp     int64
+	issuer       string // issuer the current session's token was verified against
+	resumeToken  string
+	tasks        map[string]*gtask
 	// reclaimed: tasks the gateway ended locally (cancel, timeout, slow
 	// consumer...) whose device may still send frames. Those late frames
 	// are ACKed so the device frees its resume buffer and flow credit;
@@ -97,32 +98,6 @@ func (ds *dstate) modelList() []string {
 	ds.mu.Lock()
 	defer ds.mu.Unlock()
 	return append([]string(nil), ds.models...)
-}
-
-func (ds *dstate) modelCaps() map[string][]string {
-	ds.mu.Lock()
-	defer ds.mu.Unlock()
-	out := map[string][]string{}
-	for k, v := range ds.modelCapMap {
-		out[k] = append([]string(nil), v...)
-	}
-	return out
-}
-
-func (ds *dstate) names() map[string]string {
-	ds.mu.Lock()
-	defer ds.mu.Unlock()
-	out := map[string]string{}
-	for k, v := range ds.modelNames {
-		out[k] = v
-	}
-	return out
-}
-
-func (ds *dstate) capabilities() []string {
-	ds.mu.Lock()
-	defer ds.mu.Unlock()
-	return append([]string{}, ds.caps...)
 }
 
 func (ds *dstate) has(capability string) bool {
@@ -368,6 +343,7 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 	ds.ready = false // not routable until welcome, sender and resume state are in place
 	ds.conn, ds.wmu = conn, wmu
 	ds.models, ds.modelCapMap, ds.modelNames, ds.caps, ds.maxConc, ds.tokenExp = hello.Models, hello.ModelCapabilities, cleanNames(hello.ModelNames, hello.Models), caps, conc, claims.Exp
+	ds.modelDetails = advertisedDetails(hello.Models, hello.ModelDetails)
 	ds.issuer = iss
 	ds.resumeToken = lmbp.RandomID("rt_")
 	if ds.in == nil {
@@ -569,6 +545,7 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 			} else {
 				ds.mu.Lock()
 				ds.models, ds.modelCapMap, ds.modelNames = mu.Models, mu.ModelCapabilities, cleanNames(mu.ModelNames, mu.Models)
+				ds.modelDetails = advertisedDetails(mu.Models, mu.ModelDetails)
 				if mu.MaxConcurrency != 0 {
 					ds.maxConc = min(mu.MaxConcurrency, g.cfg.MaxConc)
 					ds.grantLocked() // a raise starts queued requests now
@@ -742,6 +719,17 @@ func removeS(xs []string, x string) []string {
 	for _, v := range xs {
 		if v != x {
 			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// Unlisted details must never expose models excluded by a link policy.
+func advertisedDetails(models []string, in map[string]lmbp.ModelDetails) map[string]lmbp.ModelDetails {
+	out := make(map[string]lmbp.ModelDetails)
+	for _, id := range models {
+		if detail, ok := in[id]; ok {
+			out[id] = detail
 		}
 	}
 	return out

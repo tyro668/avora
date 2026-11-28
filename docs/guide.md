@@ -42,8 +42,8 @@ Avora 让你授权的 SaaS 调用你自己的模型（Codex / Grok Build / Antig
 | 服务 | 需要填写 | 说明 |
 |---|---|---|
 | OpenAI Codex（订阅） | Codex CLI 路径（默认 `codex`）、模型 | 使用本机官方 Codex CLI。可点「连接订阅」登录或点「检查登录」。模型目录声明支持图片时，可以在已配对的应用中粘贴截图或上传图片文件 |
-| Grok Build（CLI） | CLI 路径（默认 `grok`）、模型 | 先在终端运行 `grok login`，再点「获取模型」；只支持纯文本 |
-| Antigravity CLI | CLI 路径（默认 `agy`）、模型 | 先在终端运行 `agy` 并登录，再点「获取模型」；只支持纯文本 |
+| Grok Build（CLI） | CLI 路径（默认 `grok`）、模型 | 先运行 `grok login`，再点「获取模型」。支持文字和配对应用提供的工具，工具调用需要 CLI 支持 `--json-schema` |
+| Antigravity CLI | CLI 路径（默认 `agy`）、模型 | 先运行 `agy` 登录，再点「获取模型」。支持文字和配对应用提供的工具，需要 CLI 支持 `--json-schema` |
 | OpenAI 兼容协议 | API 地址、API 密钥、模型 | 适用于 OpenAI 以及 DeepSeek、通义千问等兼容接口 |
 | Anthropic 兼容协议 | API 地址、API 密钥、模型 | 适用于 Anthropic 及其兼容接口 |
 | Ollama 协议（本地模型） | API 地址、模型 | 默认地址 `http://127.0.0.1:11434`，无需 API 密钥，使用本机 Ollama 已下载的模型 |

@@ -202,13 +202,16 @@ func (c *Client) json(ctx context.Context, method, path string, body any, o call
 
 // ---------------- OpenAI-compatible ----------------
 
+type ModelSource = lmbp.ModelSource
+
 // Model is one entry of GET /v1/models.
 type Model struct {
-	ID           string   `json:"id"`
-	Object       string   `json:"object"`
-	OwnedBy      string   `json:"owned_by"`
-	DisplayName  string   `json:"display_name,omitempty"` // optional device-advertised name
-	Capabilities []string `json:"capabilities"`
+	LMBP         *ModelSource `json:"lmbp,omitempty"`
+	ID           string       `json:"id"`
+	Object       string       `json:"object"`
+	OwnedBy      string       `json:"owned_by"`
+	DisplayName  string       `json:"display_name,omitempty"` // optional device-advertised name
+	Capabilities []string     `json:"capabilities"`
 }
 
 // ChatRequest is an OpenAI chat-completions request.

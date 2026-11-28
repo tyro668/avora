@@ -98,8 +98,9 @@ func TestAllowListEnforced(t *testing.T) {
 	if m := (linkExec{x, w}).Models(); len(m) != 2 {
 		t.Fatalf("wildcard %v", m)
 	}
-	if c := (linkExec{x, a}).ModelCapabilities(); len(c) != 1 {
-		t.Fatalf("caps leaked %v", c)
+	catalog := (linkExec{x, a}).ModelCatalog()
+	if len(catalog.ModelCapabilities) != 1 || len(catalog.ModelDetails) != 1 || catalog.ModelDetails["lm/m1"].ModelID != "m1" {
+		t.Fatalf("unexpected authorized catalog %+v", catalog)
 	}
 	noop := func(lmbp.TaskDelta) error { return nil }
 	if _, f := (linkExec{x, a}).Execute(context.Background(), task("t1", "lm/m2"), noop); f == nil || f.Code != lmbp.ErrForbidden {

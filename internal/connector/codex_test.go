@@ -22,7 +22,7 @@ func TestMain(m *testing.M) {
 	// Antigravity model listing can legitimately take longer than the former
 	// five-second background deadline. This CLI double never calls a provider.
 	if len(os.Args) > 1 && os.Args[1] == "--help" {
-		fmt.Println("--agent --disable-slash-commands --sandbox --input-format")
+		fmt.Println("--agent --disable-slash-commands --sandbox --input-format --output-format --json-schema")
 		os.Exit(0)
 	}
 	if len(os.Args) > 1 && os.Args[1] == "models" {

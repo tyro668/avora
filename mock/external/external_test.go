@@ -194,7 +194,7 @@ func TestExternalGateway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.CreateAdapter(connector.AdapterConfig{ID: "lm", Type: "openai_compatible", BaseURL: model.URL, APIKey: "local", Models: []string{"m1"}, Capabilities: []string{"tools", "vision"}, Enabled: true}); err != nil {
+	if _, err := c.CreateAdapter(connector.AdapterConfig{ID: "lm", Name: "Work · Lab", Type: "openai_compatible", BaseURL: model.URL, APIKey: "local", Models: []string{"m1"}, Capabilities: []string{"tools", "vision"}, Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	runCtx, stop := context.WithCancel(ctx)
@@ -203,7 +203,27 @@ func TestExternalGateway(t *testing.T) {
 	full := id.DeviceID + "/lm/m1"
 	for i := 0; ; i++ {
 		_, _, b := e.call("GET", "/v1/models", nil)
-		if strings.Contains(string(b), full) {
+		var catalog struct {
+			Data []struct {
+				ID   string
+				LMBP lmbp.ModelSource
+			}
+		}
+		if err := json.Unmarshal(b, &catalog); err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, item := range catalog.Data {
+			if item.ID != full {
+				continue
+			}
+			info := item.LMBP
+			if info.ModelID != "m1" || info.Scheme != (lmbp.NamedID{ID: "lm", Name: "Work · Lab"}) || info.Device != (lmbp.NamedID{ID: id.DeviceID, Name: "e2e-connector"}) {
+				t.Fatalf("catalog metadata does not match the advertised model: %+v", item)
+			}
+			found = true
+		}
+		if found {
 			break
 		}
 		if i > 100 {

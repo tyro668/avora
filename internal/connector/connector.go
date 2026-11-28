@@ -262,7 +262,7 @@ type published struct {
 }
 
 func announceOf(schemes []published) lmbp.ModelsUpdate {
-	update := lmbp.ModelsUpdate{Models: []string{}, ModelCapabilities: map[string][]string{}, ModelNames: map[string]string{}}
+	update := lmbp.ModelsUpdate{Models: []string{}, ModelCapabilities: map[string][]string{}, ModelNames: map[string]string{}, ModelDetails: map[string]lmbp.ModelDetails{}}
 	for _, scheme := range schemes {
 		a := scheme.a
 		n := strings.TrimSpace(a.Name)
@@ -277,6 +277,7 @@ func announceOf(schemes []published) lmbp.ModelsUpdate {
 			if n == "" {
 				continue
 			}
+			update.ModelDetails[id] = lmbp.ModelDetails{SchemeID: a.ID, SchemeName: n, ModelID: m}
 			if len(a.Models) > 1 {
 				update.ModelNames[id] = n + " · " + m
 			} else {
@@ -377,10 +378,11 @@ func has(xs []string, x string) bool {
 
 // Models lists "adapterID/modelID" for the published models (publishedLocked).
 func (x *Connector) Models() []string {
-	return x.announcement().Models
+	return x.ModelCatalog().Models
 }
 
-func (x *Connector) announcement() lmbp.ModelsUpdate {
+// ModelCatalog takes one snapshot for the announced IDs, capabilities and scheme metadata.
+func (x *Connector) ModelCatalog() lmbp.ModelsUpdate {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	return announceOf(x.publishedLocked())
@@ -389,13 +391,13 @@ func (x *Connector) announcement() lmbp.ModelsUpdate {
 // ModelCapabilities advertises per-model flags (lmbp model_capabilities)
 // for the published models only.
 func (x *Connector) ModelCapabilities() map[string][]string {
-	return x.announcement().ModelCapabilities
+	return x.ModelCatalog().ModelCapabilities
 }
 
 // ModelNames advertises the scheme (adapter) name per published model id
 // (lmbp model_names) so gateways can show it instead of the raw id.
 func (x *Connector) ModelNames() map[string]string {
-	return x.announcement().ModelNames
+	return x.ModelCatalog().ModelNames
 }
 
 // Execute runs one verified (and, for E2EE tasks, already decrypted) task and

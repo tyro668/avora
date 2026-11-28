@@ -87,7 +87,7 @@ func TestAnnouncementFitsOneFrame(t *testing.T) {
 	}
 	defer y.Shutdown()
 	b, _ := json.Marshal(lmbp.Envelope{V: lmbp.Version, Type: lmbp.TypeHello, ID: "h1", Data: func() []byte {
-		d, _ := json.Marshal(lmbp.Hello{DeviceID: "dev_x", Client: "c", Models: y.Models(), ModelCapabilities: y.ModelCapabilities(), ModelNames: y.ModelNames(), MaxConcurrency: 1, Proof: strings.Repeat("p", 600)})
+		d, _ := json.Marshal(lmbp.Hello{DeviceID: "dev_x", Client: "c", Models: y.Models(), ModelCapabilities: y.ModelCapabilities(), ModelNames: y.ModelNames(), ModelDetails: y.ModelCatalog().ModelDetails, MaxConcurrency: 1, Proof: strings.Repeat("p", 600)})
 		return d
 	}()})
 	if len(b) > lmbp.MaxFrameBytes {

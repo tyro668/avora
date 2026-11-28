@@ -42,7 +42,9 @@
     "login_status": true,
     "cloud": true,
     "needs_api_key": false,
-    "capabilities": [],
+    "capabilities": [
+      "tools"
+    ],
     "parameters": [],
     "default_concurrency": 1,
     "max_concurrency": 1,
@@ -75,7 +77,9 @@
     "login_status": true,
     "cloud": true,
     "needs_api_key": false,
-    "capabilities": [],
+    "capabilities": [
+      "tools"
+    ],
     "parameters": [],
     "default_concurrency": 1,
     "max_concurrency": 1,

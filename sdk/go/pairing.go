@@ -50,6 +50,8 @@ type ApproveResult struct {
 	JKT        string
 }
 
+type ModelDetails = lmbp.ModelDetails
+
 // DeviceInfo is one paired device with its live state.
 type DeviceInfo struct {
 	DeviceID          string
@@ -60,6 +62,7 @@ type DeviceInfo struct {
 	Online            bool
 	Models            []string
 	ModelCapabilities map[string][]string
+	ModelDetails      map[string]ModelDetails
 	ModelNames        map[string]string // optional display name per model id
 	PublicKey         []byte            // Ed25519 identity key (verify against your pinned JKT)
 	E2EEKey           string            // device-signed X25519 key statement; "" if none
@@ -149,7 +152,7 @@ func (p *Pairing) ListDevices(ctx context.Context, tenant, endUser string) ([]De
 	for _, d := range ds {
 		l := p.s.gw.Live(d.ID)
 		out = append(out, DeviceInfo{DeviceID: d.ID, Name: d.Name, Status: d.Status, CreatedAt: d.CreatedAt, JKT: lmbp.Thumbprint(d.PublicKey),
-			Online: l.Online, Models: l.Models, ModelCapabilities: l.ModelCapabilities, ModelNames: l.ModelNames, PublicKey: d.PublicKey, E2EEKey: d.E2EEKey})
+			Online: l.Online, Models: l.Models, ModelCapabilities: l.ModelCapabilities, ModelNames: l.ModelNames, ModelDetails: l.ModelDetails, PublicKey: d.PublicKey, E2EEKey: d.E2EEKey})
 	}
 	return out, nil
 }

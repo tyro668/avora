@@ -68,6 +68,45 @@ test('hello max_concurrency 0, 17, missing or "2" is rejected (no clamping); mod
   } finally { await s.close(); }
 });
 
+test('catalog metadata is scoped, refreshed and kept separate from the callable route', async () => {
+  const s = await setup();
+  let device;
+  try {
+    const detail = { scheme_id: 'work', scheme_name: 'Work · Mac', model_id: 'org/vision' };
+    device = await pairAndConnect(s.lmbp, s.base, T, 'u1', {
+      helloPatch: { model_details: { m1: detail, private: detail }, model_names: { m1: 'Legacy composite label' } },
+    });
+    const expectedDevice = { id: device.deviceId, name: 'test-pc' };
+    const routeId = device.deviceId + '/m1';
+    const models = () => s.lmbp.pairing.listModels(T, 'u1');
+    assert.deepEqual(models()[0], {
+      routeId, modelId: 'org/vision', scheme: { id: 'work', name: 'Work · Mac' },
+      device: expectedDevice, capabilities: ['tools'],
+    });
+    assert.deepEqual(s.lmbp.pairing.listModels(T, 'another-user'), []);
+    assert.deepEqual(s.lmbp.pairing.listDevices(T, 'u1')[0].modelDetails, { m1: detail });
+    const list = await (await api(s.base, 'GET', '/v1/models')).json();
+    assert.equal(list.data[0].id, routeId);
+    assert.equal(list.data[0].display_name, 'Legacy composite label');
+    assert.deepEqual(list.data[0].lmbp, { model_id: 'org/vision', scheme: { id: 'work', name: 'Work · Mac' }, device: expectedDevice });
+
+    const renamed = { ...detail, scheme_name: 'Renamed' };
+    device.ws.send(JSON.stringify({ v: L.VERSION, type: 'models.update', id: 'catalog-rename', data: { models: ['m1'], model_details: { m1: renamed } } }));
+    for (let i = 0; i < 100 && models()[0].scheme.name !== 'Renamed'; i++) await sleep(10);
+    assert.equal(models()[0].routeId, routeId);
+    assert.equal(models()[0].scheme.name, 'Renamed');
+
+    device.ws.send(JSON.stringify({ v: L.VERSION, type: 'models.update', id: 'catalog-remove', data: { models: ['org/bare'] } }));
+    for (let i = 0; i < 100 && models()[0].modelId !== 'org/bare'; i++) await sleep(10);
+    assert.equal(models()[0].modelId, 'org/bare');
+    assert.equal(models()[0].scheme, undefined);
+    assert.deepEqual(s.lmbp.pairing.listDevices(T, 'u1')[0].modelDetails, {});
+  } finally {
+    device?.ws.close();
+    await s.close();
+  }
+});
+
 test('models.update with max_concurrency 99 is rejected whole and not applied', async () => {
   const s = await setup();
   try {

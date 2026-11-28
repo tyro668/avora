@@ -66,7 +66,7 @@ func fakeCLI() {
 		return
 	}
 	if has("--help") {
-		fmt.Println("--prompt-file --tools --disallowed-tools --agent --verbatim --permission-mode --disable-web-search")
+		fmt.Println("--json-schema --prompt-file --tools --disallowed-tools --agent --verbatim --permission-mode --disable-web-search")
 		return
 	}
 	if has("models") {
@@ -83,6 +83,10 @@ func fakeCLI() {
 	prompt, err := os.ReadFile(value("--prompt-file"))
 	if d, ok := clitest.Find(string(prompt)); ok {
 		os.Exit(clitest.Play(d, os.Stdout, wire{}))
+	}
+	if value("--json-schema") != "" {
+		playClientTools(prompt, value("--json-schema"), value("--model"))
+		return
 	}
 	if err != nil || !strings.Contains(string(prompt), "[user]\nhello") {
 		os.Exit(42)

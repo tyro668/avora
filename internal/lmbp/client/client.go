@@ -43,6 +43,11 @@ type NameReporter interface {
 	ModelNames() map[string]string
 }
 
+// CatalogReporter publishes metadata and routing keys from the same snapshot.
+type CatalogReporter interface {
+	ModelCatalog() lmbp.ModelsUpdate
+}
+
 // Identity is what a paired device must persist. PrivateKey must be stored
 // securely by the caller (the desktop core encrypts it at rest).
 type Identity struct {

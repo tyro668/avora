@@ -199,7 +199,7 @@ components:
       name: 'hello'
       title: hello
       contentType: application/json
-      summary: "Device→gateway, first frame. Requires id. The gateway checks, in order: v == 2 (else error VERSION_UNSUPPORTED), data against hello.json (else error BAD_REQUEST; max_concurrency is a required integer 1–16 and is never clamped), the proof (else UNAUTHENTICATED), then flow/e2ee semantics (BAD_REQUEST); every failure closes the connection (§7.4). May carry flow, resume {token, tasks[{task_id, recv_seq}]}, model_capabilities, model_names (display names, 1–128 code points) and e2ee_key."
+      summary: "Device→gateway, first frame. Requires id. The gateway checks, in order: v == 2 (else error VERSION_UNSUPPORTED), data against hello.json (else error BAD_REQUEST; max_concurrency is a required integer 1–16 and is never clamped), the proof (else UNAUTHENTICATED), then flow/e2ee semantics (BAD_REQUEST); every failure closes the connection (§7.4). May carry flow, resume {token, tasks[{task_id, recv_seq}]}, model_capabilities, model_names (display names, 1–128 code points), model_details (scheme and upstream ID) and e2ee_key."
       examples:
         - name: "hello"
           summary: "From spec/testvectors/vectors.json valid_frames (checked by spec/validate.sh)."

@@ -27,7 +27,7 @@ func TestMain(m *testing.M) {
 }
 func fakeCLI() {
 	if os.Args[1] == "--help" {
-		fmt.Fprintln(os.Stderr, "--agent --disable-slash-commands --sandbox --input-format")
+		fmt.Fprintln(os.Stderr, "--agent --disable-slash-commands --sandbox --input-format --output-format --json-schema")
 		return
 	}
 	if os.Args[1] == "models" {
@@ -101,7 +101,7 @@ func fakeCLI() {
 			os.Exit(clitest.Play(d, os.Stdout, &wire{}))
 		}
 	}
-	if input.Event != "user" || !strings.HasPrefix(input.Message.Content, "[user]\nhello") {
+	if input.Event != "user" {
 		os.Exit(43)
 	}
 	if sc.Scan() {
@@ -110,6 +110,13 @@ func fakeCLI() {
 	if value("--effort") != "" {
 		os.Exit(45)
 	} // pinned variants need no override
+	if schemaPath := value("--json-schema"); schemaPath != "" {
+		playStructuredTurn(input.Message.Content, schemaPath, model)
+		return
+	}
+	if !strings.HasPrefix(input.Message.Content, "[user]\nhello") {
+		os.Exit(43)
+	}
 	if _, expected, ok := strings.Cut(input.Message.Content, "expect-model="); ok {
 		if model != strings.Fields(expected)[0] {
 			os.Exit(46)

@@ -21,7 +21,7 @@ public final class Pairing {
 
   /** A paired device as seen by its owner. */
   public record Device(String deviceId, String name, String status, Instant createdAt, String jkt, boolean online, List<Object> models,
-      Map<String, Object> modelCapabilities, String e2eeKey) {}
+      Map<String, Object> modelCapabilities, String e2eeKey, Map<String, Map<String, Object>> modelDetails) {}
 
   /** Failure of approve/deny; {@code code} is BAD_REQUEST, NOT_FOUND, FORBIDDEN, CONSENT_DENIED or RATE_LIMITED. */
   public static final class PairingException extends RuntimeException {
@@ -83,7 +83,7 @@ public final class Pairing {
       for (Store.Device d : s.g.store.listDevices(tenant, endUser)) {
         Gateway.DState o = s.g.online(d.id);
         out.add(new Device(d.id, d.name, d.status, d.created, Lmbp.thumbprint(d.pub), o != null, o == null ? List.of() : java.util.Collections.unmodifiableList(new ArrayList<>(o.models)),
-            o == null ? Map.of() : java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(o.modelCaps)), d.e2eeKey == null ? "" : d.e2eeKey));
+            o == null ? Map.of() : java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(o.modelCaps)), d.e2eeKey == null ? "" : d.e2eeKey, o == null ? Map.of() : Map.copyOf(o.modelDetails)));
       }
     });
     return out;

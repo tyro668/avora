@@ -6,6 +6,7 @@ package gateway
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -111,6 +112,8 @@ type LiveDevice struct {
 	Models            []string
 	ModelCapabilities map[string][]string
 	ModelNames        map[string]string
+	ModelDetails      map[string]lmbp.ModelDetails
+	MaxConcurrency    int
 	Capabilities      []string
 }
 
@@ -126,11 +129,8 @@ func (g *Gateway) Live(id string) LiveDevice {
 	for k, v := range ds.modelCapMap {
 		caps[k] = slices.Clone(v)
 	}
-	names := map[string]string{}
-	for k, v := range ds.modelNames {
-		names[k] = v
-	}
-	return LiveDevice{Online: true, Models: slices.Clone(ds.models), ModelCapabilities: caps, ModelNames: names, Capabilities: slices.Clone(ds.caps)}
+	return LiveDevice{Online: true, Models: append([]string{}, ds.models...), ModelCapabilities: caps, ModelNames: maps.Clone(ds.modelNames),
+		ModelDetails: maps.Clone(ds.modelDetails), MaxConcurrency: ds.maxConc, Capabilities: append([]string{}, ds.caps...)}
 }
 
 // Owns reports whether the gateway serves path (frameworks fall through otherwise).

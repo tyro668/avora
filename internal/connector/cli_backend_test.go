@@ -19,13 +19,17 @@ func TestCLIHistoryCapabilities(t *testing.T) {
 				t.Fatalf("read previous tool result: %+v", fail)
 			}
 			imageResult := lmbp.Message{Role: "tool", ToolCallID: "a", Content: imageMsgs("https://example.test/image.png")[1].Content}
-			for _, r := range []lmbp.TaskRun{
-				{Messages: history.Messages, Tools: weather},
-				{Messages: history.Messages, ToolChoice: json.RawMessage(`"required"`)},
-				{Messages: []lmbp.Message{imageResult}},
-			} {
-				if fail := checkCaps(a, r); fail == nil || fail.Code != lmbp.ErrUnsupported {
-					t.Fatalf("unexpected capabilities for %+v: %+v", r, fail)
+			if fail := checkCaps(a, lmbp.TaskRun{Messages: []lmbp.Message{imageResult}}); fail == nil || fail.Code != lmbp.ErrUnsupported {
+				t.Fatalf("unexpected image support: %+v", fail)
+			}
+			for _, choice := range []json.RawMessage{nil, json.RawMessage(`"required"`)} {
+				fail := checkCaps(a, lmbp.TaskRun{Messages: history.Messages, Tools: weather, ToolChoice: choice})
+				if typ != "codex_app_server" {
+					if fail != nil {
+						t.Fatalf("%s cannot request a client tool: %+v", typ, fail)
+					}
+				} else if fail == nil || fail.Code != lmbp.ErrUnsupported {
+					t.Fatalf("unexpected tool support: %+v", fail)
 				}
 			}
 		})
@@ -46,20 +50,21 @@ func TestCLIConfigurationRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if view.Executable != path || view.Concurrency != 1 || strings.Join(view.Capabilities, ",") != lmbp.ModelCapParams {
+			wantCaps := lmbp.ModelCapTools + "," + lmbp.ModelCapParams
+			if view.Executable != path || view.Concurrency != 1 || strings.Join(view.Capabilities, ",") != wantCaps {
 				t.Fatalf("view %+v", view)
 			}
 			y, err := New(cfg)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := y.ListAdapters(); len(got) != 1 || got[0].Executable != path || got[0].Type != typ {
+			if got := y.ListAdapters(); len(got) != 1 || got[0].Executable != path || got[0].Type != typ || strings.Join(got[0].Capabilities, ",") != wantCaps {
 				t.Fatalf("reload %+v", got)
 			}
-			if _, err = y.PatchAdapter("cli", []byte(`{"name":"renamed"}`)); err != nil {
+			if _, err = y.PatchAdapter("cli", []byte(`{"name":"renamed","capabilities":["tools"]}`)); err != nil {
 				t.Fatal(err)
 			}
-			if got := y.ListAdapters()[0]; got.Executable != path || got.Name != "renamed" {
+			if got := y.ListAdapters()[0]; got.Executable != path || got.Name != "renamed" || strings.Join(got.Capabilities, ",") != wantCaps {
 				t.Fatalf("patch %+v", got)
 			}
 			a.Enabled = true
@@ -73,7 +78,7 @@ func TestCLIConfigurationRoundTrip(t *testing.T) {
 			if h.Health != "unavailable" {
 				t.Fatal(h)
 			}
-			for _, r := range []lmbp.TaskRun{{MaxTokens: 1}, {Tools: []lmbp.Tool{{Type: "function"}}}, {Messages: []lmbp.Message{{Role: "user", Content: lmbp.Content{Parts: []lmbp.ContentPart{{Type: "image_url", ImageURL: &lmbp.ImageURL{URL: "data:image/png;base64,eA=="}}}}}}}} {
+			for _, r := range []lmbp.TaskRun{{MaxTokens: 1}, {Messages: []lmbp.Message{{Role: "user", Content: lmbp.Content{Parts: []lmbp.ContentPart{{Type: "image_url", ImageURL: &lmbp.ImageURL{URL: "data:image/png;base64,eA=="}}}}}}}} {
 				if fail := checkCaps(a, r); fail == nil || fail.Code != lmbp.ErrUnsupported {
 					t.Fatalf("unsupported request accepted: %+v", r)
 				}

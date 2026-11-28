@@ -238,14 +238,34 @@ type SessionToken struct {
 	ExpiresAt   int64  `json:"token_expires_at,omitempty"`
 }
 
+// ModelDetails identifies the scheme and upstream model behind one advertised routing key.
+type ModelDetails struct {
+	SchemeID   string `json:"scheme_id"`
+	SchemeName string `json:"scheme_name"`
+	ModelID    string `json:"model_id"`
+}
+
+type NamedID struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// ModelSource is the structured LMBP extension of an OpenAI model entry.
+type ModelSource struct {
+	ModelID string  `json:"model_id"`
+	Scheme  NamedID `json:"scheme"`
+	Device  NamedID `json:"device"`
+}
+
 type ModelsUpdate struct {
 	Models            []string            `json:"models"`
 	ModelCapabilities map[string][]string `json:"model_capabilities,omitempty"`
 	// ModelNames optionally maps a model id to a human-readable display name
 	// (e.g. the desktop scheme name). Display only; requests use the id.
-	ModelNames     map[string]string `json:"model_names,omitempty"`
-	MaxConcurrency int               `json:"max_concurrency,omitempty"`
-	E2EEKey        string            `json:"e2ee_key,omitempty"`
+	ModelNames     map[string]string       `json:"model_names,omitempty"`
+	ModelDetails   map[string]ModelDetails `json:"model_details,omitempty"`
+	MaxConcurrency int                     `json:"max_concurrency,omitempty"`
+	E2EEKey        string                  `json:"e2ee_key,omitempty"`
 }
 
 // Envelope is the single frame shape on the wire. task.run carries no Data;
@@ -287,12 +307,13 @@ type Hello struct {
 	ModelCapabilities map[string][]string `json:"model_capabilities,omitempty"`
 	// ModelNames optionally maps a model id to a human-readable display name
 	// (e.g. the desktop scheme name). Display only; requests use the id.
-	ModelNames     map[string]string `json:"model_names,omitempty"`
-	MaxConcurrency int               `json:"max_concurrency"`
-	Capabilities   []string          `json:"capabilities,omitempty"`
-	Flow           *Flow             `json:"flow,omitempty"`
-	Resume         *HelloResume      `json:"resume,omitempty"`
-	E2EEKey        string            `json:"e2ee_key,omitempty"`
+	ModelNames     map[string]string       `json:"model_names,omitempty"`
+	ModelDetails   map[string]ModelDetails `json:"model_details,omitempty"`
+	MaxConcurrency int                     `json:"max_concurrency"`
+	Capabilities   []string                `json:"capabilities,omitempty"`
+	Flow           *Flow                   `json:"flow,omitempty"`
+	Resume         *HelloResume            `json:"resume,omitempty"`
+	E2EEKey        string                  `json:"e2ee_key,omitempty"`
 	// Proof is a proof JWT (aud "lmbp:hello", ath = hash of the access token).
 	Proof string `json:"proof"`
 }

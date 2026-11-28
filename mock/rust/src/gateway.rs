@@ -127,6 +127,7 @@ pub struct DState {
     pub models: Vec<Value>,
     pub model_caps: Obj,
     pub model_names: Obj,
+    pub model_details: Obj,
     pub caps: Vec<String>,
     pub max_conc: i64,
     pub token_exp: i64,
@@ -949,6 +950,9 @@ fn list_devices(g: &mut Guard, req: &Req, res: &mut Res, mode: Mode) {
             io.insert("online".into(), true.into());
             io.insert("models".into(), Value::Array(s.models.clone()));
             io.insert("model_capabilities".into(), Value::Object(s.model_caps.clone()));
+            if !s.model_details.is_empty() {
+                io.insert("model_details".into(), Value::Object(s.model_details.clone()));
+            }
             if !s.model_names.is_empty() {
                 io.insert("model_names".into(), Value::Object(s.model_names.clone()));
             }
@@ -1208,6 +1212,7 @@ fn attach_session(g: &mut Guard, wsid: u64, dev: Device, claims: Obj, iss: &str,
             models: vec![],
             model_caps: Obj::new(),
             model_names: Obj::new(),
+            model_details: Obj::new(),
             caps: vec![],
             max_conc: 1,
             token_exp: 0,
@@ -1233,6 +1238,7 @@ fn attach_session(g: &mut Guard, wsid: u64, dev: Device, claims: Obj, iss: &str,
     ds.models = get(hello, "models").as_array().cloned().unwrap_or_default();
     ds.model_caps = get(hello, "model_capabilities").as_object().cloned().unwrap_or_default();
     ds.model_names = clean_names(get(hello, "model_names"), &ds.models);
+    ds.model_details = advertised_details(get(hello, "model_details"), &ds.models);
     ds.caps = caps.clone();
     ds.max_conc = conc;
     ds.token_exp = json::int(claims.get("exp").unwrap_or(&Value::Null));
@@ -1404,6 +1410,7 @@ fn on_session_message(g: &mut Guard, wsid: u64, dsh: u64, dev_id: &str, raw: &st
                 ds.models = ml.clone();
                 ds.model_caps = get(mu, "model_capabilities").as_object().cloned().unwrap_or_default();
                 ds.model_names = clean_names(get(mu, "model_names"), &ml);
+                ds.model_details = advertised_details(get(mu, "model_details"), &ml);
                 if let Some(mx) = get(mu, "max_concurrency").as_i64() {
                     ds.max_conc = mx.min(max_c);
                     wake_slots(g, dsh);
@@ -1623,6 +1630,11 @@ fn models(g: &mut Guard, req: &Req, res: &mut Res, mode: Mode) {
             let c = s.model_caps.get(&json::js_string(m)).cloned().unwrap_or(Value::Null);
             let mut item = obj! {"id" => format!("{}/{}", d.id, json::js_string(m)), "object" => "model", "owned_by" => d.name.clone(),
                 "capabilities" => if truthy(&c) { c } else { Value::Array(vec![]) }};
+            if let Some(detail) = s.model_details.get(&json::js_string(m)) {
+                item["lmbp"] = obj! { "model_id" => detail["model_id"].clone(),
+                    "scheme" => obj! { "id" => detail["scheme_id"].clone(), "name" => detail["scheme_name"].clone() },
+                    "device" => obj! { "id" => d.id.clone(), "name" => d.name.clone() } };
+            }
             if let (Some(n), Some(o)) = (s.model_names.get(&json::js_string(m)).cloned(), item.as_object_mut()) {
                 o.insert("display_name".into(), n);
             }
@@ -2753,6 +2765,13 @@ pub fn task_stream(g: &mut Guard, tk: u64, mut after: i64, signal: &Abort, keepa
     })();
     task_detach(g, tk, sub);
     r
+}
+
+fn advertised_details(details: &Value, models: &[Value]) -> Obj {
+    models.iter().filter_map(|model| {
+        let key = model.as_str()?;
+        Some((key.to_string(), details.get(key)?.clone()))
+    }).collect()
 }
 
 /// Optional display names (model_names), kept only for advertised models.

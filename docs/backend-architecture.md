@@ -31,7 +31,7 @@ internal/backend/
 
 ## CLI 后端
 
-三个 CLI 后端的单方案并发为 1。文本消息带有角色标签，历史工具调用及结果按调用 ID 关联。Codex 还可接收图片，取决于所选模型。请求新工具、音频或不支持的采样参数时返回 `CAPABILITY_UNSUPPORTED`。每个任务使用独立的进程和私有工作区，结束时清理。提示词经私有文件或 stdin 传递，环境变量只传白名单。
+三个 CLI 后端的单方案并发为 1。文本消息带有角色标签，历史工具调用及结果按调用 ID 关联。Codex 还可接收图片，取决于所选模型。Grok Build 和 Antigravity CLI 支持调用客户端提供的工具。三个后端按各自声明的能力校验请求。每个任务使用独立的进程和私有工作区，结束时清理。提示词经私有文件或 stdin 传递，环境变量只传白名单。
 
 进程树：Unix 下 CLI 自成进程组，只在回收前向进程组发信号（避免 PID 复用误杀）；Windows 下挂起启动、加入带 `KILL_ON_JOB_CLOSE` 的 Job Object 再恢复，结束作业即结束整棵树，包括已脱离父进程的孙进程。取消、超时、回调失败、工具调用都会结束整棵树。
 
@@ -50,11 +50,14 @@ Avora 读取 `model/list` 的 `inputModalities`，只为声明 `image` 的模型
 - 临时 `GROK_HOME`，`GROK_AUTH_PATH` 指向官方凭据文件，不读取或复制凭据。禁用自动更新、hooks、记忆和外部配置发现。
 - 参数：私有 agent、`--tools read_file --disallowed-tools read_file,search_tool,use_tool`（得到空工具集，且排除 MCP 入口）、`--no-plan --no-subagents --disable-web-search --permission-mode dontAsk --sandbox read-only --max-turns 1 --verbatim`。
 - 流必须先出现 `available_commands` 且 `tools` 为空列表，之后的 `text` 与 `end` 才被接受；缺少清单或清单非空都返回 `POLICY_DENIED`。`tool_call`、`tool_call_update`、`plan` 一律中止任务。
+- 有客户端工具时，Avora 将工具定义、分角色消息和带调用 ID 的结果写入私有提示文件，用 `--json-schema` 约束本轮回答。只在 CLI 成功退出且终态的 `structuredOutput` 通过校验后返回文字和调用。调用按 LMBP 的 `tool_calls` 交给客户端执行，结果由客户端在下一轮带回。无工具或选择 `none` 时继续逐段返回文本。
 - 用量：`prompt = input_tokens + cache_read_input_tokens + cache_creation_input_tokens`。
 
 ### Antigravity
 
 `agy --agent avora-inference --disable-slash-commands --sandbox --input-format stream-json --output-format stream-json`。私有 agent 只保留 `finish`。`init` 必须选中该 agent 且工作目录正确，之前的任何输出都是 `POLICY_DENIED`；写入一条请求后关闭 stdin。临时文件目录（`TMPDIR`，Windows 为 `TEMP`/`TMP`）指向私有工作区。
+
+客户端提供工具时，Avora 通过 stdin 传入本轮工具定义、分角色消息和带调用 ID 的历史结果，并用 `--json-schema` 指定私有工作区中的响应结构文件。收到同一会话的完整成功终态且 CLI 正常退出后，Avora 从 `result.structured_output` 校验并生成 LMBP `tool_calls`。工具由客户端执行，下一轮通过 `tool_call_id` 带回结果。纯文本请求仍按 `agent_response` 增量输出。
 
 隔离的限制：
 

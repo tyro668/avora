@@ -244,54 +244,41 @@ func (c *Client) control(e lmbp.Envelope) error {
 	return c.writeRaw(b)
 }
 
-// models and modelCaps are the last line of defence for the unique-items
-// rule of hello/models.update (models, model_capabilities values): a repeat
-// would make the gateway reject the whole announcement, so it is dropped here
-// (first occurrence kept) whatever the executor reports.
-func (c *Client) models() []string {
-	m, _ := lmbp.Unique(c.cfg.Executor.Models())
-	return m
-}
-
-func (c *Client) modelCaps() map[string][]string {
-	r, ok := c.cfg.Executor.(CapabilityReporter)
-	if !ok {
-		return nil
-	}
-	in := r.ModelCapabilities()
-	if in == nil {
-		return nil
-	}
-	out := make(map[string][]string, len(in))
-	for m, caps := range in {
-		out[m], _ = lmbp.Unique(caps)
-	}
-	return out
-}
-
-// modelNames returns the executor's display names shaped to the schema
-// (1..128 code points, spec §16.1): the gateway rejects anything else, so
-// labels are trimmed and shortened here, on the device that owns them.
-func (c *Client) modelNames() map[string]string {
-	r, ok := c.cfg.Executor.(NameReporter)
-	if !ok {
-		return nil
-	}
-	var out map[string]string
-	for m, n := range r.ModelNames() {
-		n = strings.TrimSpace(n)
-		if rs := []rune(n); len(rs) > 128 {
-			n = strings.TrimSpace(string(rs[:128]))
+// The catalog is sampled once per frame. Normalize executor output to the wire limits.
+func (c *Client) modelCatalog() lmbp.ModelsUpdate {
+	var catalog lmbp.ModelsUpdate
+	if reporter, ok := c.cfg.Executor.(CatalogReporter); ok {
+		catalog = reporter.ModelCatalog()
+	} else {
+		catalog.Models = c.cfg.Executor.Models()
+		if reporter, ok := c.cfg.Executor.(CapabilityReporter); ok {
+			catalog.ModelCapabilities = reporter.ModelCapabilities()
 		}
-		if n == "" {
-			continue
+		if reporter, ok := c.cfg.Executor.(NameReporter); ok {
+			catalog.ModelNames = reporter.ModelNames()
 		}
-		if out == nil {
-			out = map[string]string{}
-		}
-		out[m] = n
 	}
-	return out
+	catalog.Models, _ = lmbp.Unique(catalog.Models)
+	caps := make(map[string][]string)
+	names := make(map[string]string)
+	details := make(map[string]lmbp.ModelDetails)
+	for _, id := range catalog.Models {
+		if flags, ok := catalog.ModelCapabilities[id]; ok {
+			caps[id], _ = lmbp.Unique(flags)
+		}
+		name := []rune(strings.TrimSpace(catalog.ModelNames[id]))
+		if len(name) > 128 {
+			name = name[:128]
+		}
+		if n := strings.TrimSpace(string(name)); n != "" {
+			names[id] = n
+		}
+		if info, ok := catalog.ModelDetails[id]; ok {
+			details[id] = info
+		}
+	}
+	return lmbp.ModelsUpdate{Models: catalog.Models, ModelCapabilities: caps, ModelNames: names, ModelDetails: details,
+		MaxConcurrency: c.declaredConc(), E2EEKey: c.keyStatement()}
 }
 
 func (c *Client) keyStatement() string {
@@ -371,7 +358,7 @@ func (c *Client) ModelsChanged() {
 		if !live { // before the welcome: the handshake re-checks and resends
 			return
 		}
-		b, _ := json.Marshal(lmbp.ModelsUpdate{Models: c.models(), ModelCapabilities: c.modelCaps(), ModelNames: c.modelNames(), MaxConcurrency: c.declaredConc(), E2EEKey: c.keyStatement()})
+		b, _ := json.Marshal(c.modelCatalog())
 		if announceHook != nil {
 			announceHook(b)
 		}
@@ -456,8 +443,9 @@ func (c *Client) session(ctx context.Context, ready chan<- error) error {
 	if c.xpriv == nil {
 		caps = removeS(caps, lmbp.CapE2EE)
 	}
-	hello := lmbp.Hello{DeviceID: c.id.DeviceID, Client: c.cfg.Client, Models: c.models(), ModelCapabilities: c.modelCaps(), ModelNames: c.modelNames(), MaxConcurrency: c.declaredConc(),
-		Capabilities: caps, E2EEKey: c.keyStatement(), Proof: lmbp.SignProof(c.key, c.id.DeviceID, lmbp.ProofHello, tok, time.Now())}
+	catalog := c.modelCatalog()
+	hello := lmbp.Hello{DeviceID: c.id.DeviceID, Client: c.cfg.Client, Models: catalog.Models, ModelCapabilities: catalog.ModelCapabilities, ModelNames: catalog.ModelNames, ModelDetails: catalog.ModelDetails, MaxConcurrency: catalog.MaxConcurrency,
+		Capabilities: caps, E2EEKey: catalog.E2EEKey, Proof: lmbp.SignProof(c.key, c.id.DeviceID, lmbp.ProofHello, tok, time.Now())}
 	if contains(caps, lmbp.CapFlow) {
 		hello.Flow = c.cfg.Flow
 	}

@@ -481,6 +481,7 @@ final class Gateway {
         item.put("online", true);
         item.put("models", new ArrayList<>(s.models));
         item.put("model_capabilities", new LinkedHashMap<>(s.modelCaps));
+        if (!s.modelDetails.isEmpty()) item.put("model_details", s.modelDetails);
         if (!s.modelNames.isEmpty()) item.put("model_names", new LinkedHashMap<>(s.modelNames));
         item.put("capabilities", new ArrayList<>(s.caps));
         item.put("max_concurrency", (long) s.maxConc);
@@ -641,6 +642,7 @@ final class Gateway {
     Map<String, Object> mcaps = Json.asObj(hello.get("model_capabilities"));
     ds.modelCaps = mcaps != null ? mcaps : new LinkedHashMap<>();
     ds.modelNames = cleanNames(hello.get("model_names"), ds.models);
+    ds.modelDetails = advertisedDetails(hello.get("model_details"), ds.models);
     ds.caps = caps;
     ds.maxConc = conc;
     ds.tokenExp = Json.longOf(claims.get("exp"));
@@ -714,6 +716,7 @@ final class Gateway {
             Map<String, Object> mc = Json.asObj(mu.get("model_capabilities"));
             ds.modelCaps = mc != null ? mc : new LinkedHashMap<>();
             ds.modelNames = cleanNames(mu.get("model_names"), ml);
+            ds.modelDetails = advertisedDetails(mu.get("model_details"), ml);
             Object mx = mu.get("max_concurrency");
             if (mx != null) { ds.maxConc = Math.min(((Number) mx).intValue(), cfg.maxConc); ds.wakeSlots(); }
             if (Json.truthy(mu.get("e2ee_key")) && ds.caps.contains("e2ee")) {
@@ -808,6 +811,12 @@ final class Gateway {
       for (Object m : s.models) {
         Object c = s.modelCaps.get(String.valueOf(m));
         Map<String, Object> item = Json.obj("id", d.id + "/" + m, "object", "model", "owned_by", d.name, "capabilities", Json.truthy(c) ? c : new ArrayList<>());
+        Map<String, Object> detail = s.modelDetails.get(String.valueOf(m));
+        if (detail != null) {
+          item.put("lmbp", Json.obj("model_id", detail.get("model_id"),
+              "scheme", Json.obj("id", detail.get("scheme_id"), "name", detail.get("scheme_name")),
+              "device", Json.obj("id", d.id, "name", d.name)));
+        }
         String dn = s.modelNames.get(String.valueOf(m));
         if (dn != null) item.put("display_name", dn);
         data.add(item);
@@ -1323,6 +1332,7 @@ final class Gateway {
     List<Object> models = new ArrayList<>();
     Map<String, Object> modelCaps = new LinkedHashMap<>();
     Map<String, String> modelNames = new LinkedHashMap<>();
+    Map<String, Map<String, Object>> modelDetails = new LinkedHashMap<>();
     List<String> caps = new ArrayList<>();
     int maxConc = 1;
     long tokenExp;
@@ -1640,6 +1650,19 @@ final class Gateway {
         }
       } finally { detach(sub); }
     }
+  }
+
+  static Map<String, Map<String, Object>> advertisedDetails(Object details, List<Object> models) {
+    Map<String, Map<String, Object>> out = new LinkedHashMap<>();
+    Map<String, Object> entries = Json.asObj(details);
+    if (entries == null) return out;
+    for (Object model : models) {
+      String key = String.valueOf(model);
+      Map<String, Object> detail = Json.asObj(entries.get(key));
+      if (detail != null) out.put(key, Map.of("model_id", detail.get("model_id"),
+          "scheme_id", detail.get("scheme_id"), "scheme_name", detail.get("scheme_name")));
+    }
+    return out;
   }
 
   /** Optional display names (model_names), kept only for advertised models. */

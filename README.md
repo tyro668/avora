@@ -27,7 +27,7 @@ Avora 是 macOS / Windows 桌面应用：让你授权的远端服务（SaaS）�
 
 - 关闭窗口只隐藏界面，内核在后台运行；从系统托盘「配置」重新打开，「退出」停止。
 - 每次请求写入本机审计日志 `audit.db`（不记录对话内容，默认保留 90 天），可在「用量统计」或命令行 `avora usage`、`avora audit` 查看。
-- Codex 订阅方案按所选模型的能力接受文字和上传的图片。Grok Build 和 Antigravity CLI 接受文字。三类 CLI 的请求参数见规范 §16.4。
+- Codex 订阅方案按所选模型的能力接受文字和上传的图片。Grok Build 和 Antigravity CLI 接受文字，并可调用配对应用提供的工具。三类 CLI 的请求参数见规范 §16.4。
 
 Grok Build 请先运行 `grok login`，Antigravity 请先运行 `agy` 完成登录，然后在方案中填写 CLI 路径并点「获取模型」。限制见 [本地后端架构](docs/backend-architecture.md#cli-后端)。
 

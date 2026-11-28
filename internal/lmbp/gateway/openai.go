@@ -18,7 +18,7 @@ import (
 	"github.com/tyro668/avora/internal/lmbp/store"
 )
 
-// models lists "device_id/model" plus bare model names for the caller's own
+// models lists "device_id/model" with their metadata for the caller's own
 // online devices only (tenant + owner scoped).
 func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 	t, user, ok := g.tenantAuth(w, r)
@@ -32,15 +32,17 @@ func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 	}
 	data := []map[string]any{}
 	for _, d := range ds {
-		if s := g.online(d.ID); s != nil && d.Status == "active" {
-			names := s.names()
-			for _, m := range s.modelList() {
-				caps := s.modelCaps()[m]
+		if live := g.Live(d.ID); live.Online && d.Status == "active" {
+			for _, m := range live.Models {
+				caps := live.ModelCapabilities[m]
 				if caps == nil {
 					caps = []string{}
 				}
 				item := map[string]any{"id": d.ID + "/" + m, "object": "model", "owned_by": d.Name, "capabilities": caps}
-				if n := names[m]; n != "" {
+				if detail, ok := live.ModelDetails[m]; ok {
+					item["lmbp"] = lmbp.ModelSource{ModelID: detail.ModelID, Scheme: lmbp.NamedID{ID: detail.SchemeID, Name: detail.SchemeName}, Device: lmbp.NamedID{ID: d.ID, Name: d.Name}}
+				}
+				if n := live.ModelNames[m]; n != "" {
 					item["display_name"] = n
 				}
 				data = append(data, item)

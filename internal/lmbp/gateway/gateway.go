@@ -693,11 +693,14 @@ func (g *Gateway) listDevices(w http.ResponseWriter, r *http.Request) {
 		if d.E2EEKey != "" {
 			item["e2ee_key"] = d.E2EEKey
 		}
-		if s := g.online(d.ID); s != nil {
-			item["online"], item["models"] = true, s.modelList()
-			item["model_capabilities"], item["capabilities"], item["max_concurrency"] = s.modelCaps(), s.capabilities(), s.concurrency()
-			if n := s.names(); len(n) > 0 {
-				item["model_names"] = n
+		if live := g.Live(d.ID); live.Online {
+			item["online"], item["models"] = true, live.Models
+			item["model_capabilities"], item["capabilities"], item["max_concurrency"] = live.ModelCapabilities, live.Capabilities, live.MaxConcurrency
+			if len(live.ModelNames) > 0 {
+				item["model_names"] = live.ModelNames
+			}
+			if len(live.ModelDetails) > 0 {
+				item["model_details"] = live.ModelDetails
 			}
 		}
 		out = append(out, item)

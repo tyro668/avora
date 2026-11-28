@@ -266,6 +266,14 @@ paths:
                         id: { type: string, examples: [dev_0192f5e0/lm/qwen3-8b] }
                         object: { const: model }
                         owned_by: { type: string }
+                        lmbp:
+                          type: object
+                          description: Structured source when the device advertises model_details.
+                          required: [model_id, scheme, device]
+                          properties:
+                            model_id: { $ref: 'schemas/defs.json#/$defs/modelId' }
+                            scheme: { $ref: '#/components/schemas/NamedID' }
+                            device: { $ref: '#/components/schemas/NamedID' }
                         display_name: { type: string, description: "Optional device-advertised display name (model_names); requests still use id." }
                         capabilities: { type: array, items: { $ref: 'schemas/defs.json#/$defs/modelCapability' } }
         '401': { $ref: '#/components/responses/OpenAIError' }
@@ -602,6 +610,12 @@ components:
         device_id: { type: string }
         gateway_key: { $ref: '#/components/schemas/JWK' }
         issuer: { type: string, description: 'Gateway issuer origin (§18.1); devices MUST check it equals the metadata issuer. The token has iss=<issuer>, aud=<issuer>/tenants/<tenant>.' }
+    NamedID:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
     Device:
       type: object
       required: [device_id, name, status, online, models]
@@ -617,6 +631,7 @@ components:
         e2ee_key: { type: string, description: 'Latest E2EE key statement (JWS, typ lmbp-e2ee-key+jwt). Tenants MUST verify it against the jkt they pinned at pairing, never against this response alone.' }
         model_capabilities: { $ref: 'schemas/defs.json#/$defs/modelCapabilities' }
         model_names: { $ref: 'schemas/defs.json#/$defs/modelNames' }
+        model_details: { $ref: 'schemas/defs.json#/$defs/modelDetails' }
         capabilities: { type: array, items: { $ref: 'schemas/defs.json#/$defs/capability' } }
         max_concurrency: { type: integer }
     Problem:

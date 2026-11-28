@@ -6,9 +6,11 @@ import (
 	"github.com/tyro668/avora/internal/backend"
 )
 
-func Validate(a *backend.Config, required bool, executable, label string) error {
-	if len(a.Capabilities) > 0 {
-		return fmt.Errorf("the %s adapter is text-only", label)
+func Validate(a *backend.Config, required bool, executable, label string, allowedCaps ...string) error {
+	for _, cap := range a.Capabilities {
+		if !backend.Has(allowedCaps, cap) {
+			return fmt.Errorf("the %s adapter does not support capability %q", label, cap)
+		}
 	}
 	if a.Executable == "" {
 		a.Executable = executable

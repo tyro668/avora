@@ -449,6 +449,11 @@ class _HomePageState extends State<HomePage> {
               models: [for (final e in entries) e.id],
               notes: {for (final e in entries) e.id: e.note},
               labels: {for (final e in entries) e.id: e.label},
+              types: {
+                for (final e in entries)
+                  if (!e.id.endsWith('/*'))
+                    e.id: types[e.id.split('/').first] ?? '',
+              },
               details: {
                 for (final e in entries)
                   e.id: modelDetail(e.id, adapters, types, model: e.detail),
@@ -727,18 +732,27 @@ class _HomePageState extends State<HomePage> {
             const SizedBox(height: 16),
             _ConsentView(consent: consent!, verified: verified),
             const SizedBox(height: 16),
-            Text(
-              '可调用的模型',
-              style: AppText.sm.copyWith(
-                color: t.fg,
-                fontWeight: AppText.semibold,
-              ),
+            Row(
+              children: [
+                Icon(LucideIcons.cpu, size: 14, color: t.fg3),
+                const SizedBox(width: 6),
+                Text(
+                  '可调用的模型',
+                  style: AppText.xs.copyWith(
+                    color: t.fg2,
+                    fontWeight: AppText.semibold,
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 8),
             ModelAccessEditor(
               access: consentAccess,
               models: concrete,
               labels: schemeLabels(adapters),
+              types: {
+                for (final m in concrete) m: types[m.split('/').first] ?? '',
+              },
               details: {
                 for (final m in concrete)
                   m: adapterTypeLabel(types[m.split('/').first] ?? ''),
@@ -767,31 +781,58 @@ class _HomePageState extends State<HomePage> {
               desc: '在远端服务页面输入此配对码完成连接',
             ),
             const SizedBox(height: 16),
-            AppCard(
-              subtle: true,
-              padding: const EdgeInsets.all(AppSpace.s24),
+            Container(
+              padding: const EdgeInsets.fromLTRB(24, 20, 24, 22),
+              decoration: BoxDecoration(
+                color: t.brand50,
+                borderRadius: BorderRadius.circular(AppRadius.card),
+                border: Border.all(color: t.brand100),
+              ),
               child: Column(
                 children: [
+                  Text(
+                    '一次性配对码',
+                    style: AppText.xs.copyWith(
+                      color: t.brand,
+                      fontWeight: AppText.semibold,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
-                        pairUserCode ?? '',
-                        key: const ValueKey('pair-code'),
-                        style: monoStyle(
-                          AppText.sm.copyWith(
-                            fontSize: 32,
-                            height: 40 / 32,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 6,
-                            color: t.fg,
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 20,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: t.surface,
+                          borderRadius: BorderRadius.circular(
+                            AppRadius.control,
+                          ),
+                          border: Border.all(color: t.brand100),
+                        ),
+                        child: Text(
+                          pairUserCode ?? '',
+                          key: const ValueKey('pair-code'),
+                          style: monoStyle(
+                            AppText.sm.copyWith(
+                              fontSize: 28,
+                              height: 36 / 28,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 6,
+                              color: t.fg,
+                            ),
                           ),
                         ),
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: 10),
                       AppIconButton(
                         icon: LucideIcons.copy,
                         outline: true,
+                        size: 38,
                         tooltip: '复制配对码',
                         onPressed: () {
                           Clipboard.setData(
@@ -802,28 +843,45 @@ class _HomePageState extends State<HomePage> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 14),
                   if (expired)
-                    Text(
+                    const StatusBadge(
                       '配对码已过期，请返回重新开始配对',
-                      style: AppText.sm.copyWith(color: t.danger),
+                      tone: Tone.danger,
+                      height: 24,
                     )
                   else
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const SpinnerArc(),
-                        const SizedBox(width: 8),
-                        Text(
-                          '等待远端确认… ',
-                          style: AppText.sm.copyWith(color: t.fg2),
-                        ),
-                        Text(
-                          '$mm:$ss',
-                          style: monoStyle(AppText.sm.copyWith(color: t.fg)),
-                        ),
-                        Text(' 后过期', style: AppText.sm.copyWith(color: t.fg2)),
-                      ],
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: t.surface,
+                        borderRadius: BorderRadius.circular(AppRadius.badge),
+                        border: Border.all(color: t.border),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const SpinnerArc(),
+                          const SizedBox(width: 8),
+                          Text(
+                            '等待远端确认… ',
+                            style: AppText.xs.copyWith(color: t.fg2),
+                          ),
+                          Text(
+                            '$mm:$ss',
+                            style: monoStyle(
+                              AppText.xs.copyWith(
+                                color: t.fg,
+                                fontWeight: AppText.semibold,
+                              ),
+                            ),
+                          ),
+                          Text(' 后过期', style: AppText.xs.copyWith(color: t.fg2)),
+                        ],
+                      ),
                     ),
                 ],
               ),
@@ -833,6 +891,8 @@ class _HomePageState extends State<HomePage> {
               Center(
                 child: AppButton(
                   label: '在浏览器中打开确认页 ›',
+                  icon: LucideIcons.externalLink,
+                  variant: ButtonVariant.primary,
                   onPressed: () => openExternal(pairLinkUrl!),
                 ),
               ),
@@ -857,6 +917,7 @@ class _HomePageState extends State<HomePage> {
           onModels: editPolicy,
         );
       default: // 输入地址
+        final pairErr = '${status?['pairing_error'] ?? ''}';
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -866,34 +927,85 @@ class _HomePageState extends State<HomePage> {
               desc: '粘贴 SaaS 提供的服务地址或配对链接',
             ),
             const SizedBox(height: 16),
-            Text(
-              '服务地址',
-              style: AppText.sm.copyWith(
-                color: t.fg,
-                fontWeight: AppText.medium,
+            Container(
+              decoration: BoxDecoration(
+                color: t.surface,
+                borderRadius: BorderRadius.circular(AppRadius.card),
+                border: Border.all(color: t.border),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    height: 36,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    decoration: BoxDecoration(
+                      color: t.subtle,
+                      border: Border(bottom: BorderSide(color: t.border)),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(LucideIcons.globe, size: 14, color: t.fg3),
+                        const SizedBox(width: 8),
+                        Text(
+                          '服务地址',
+                          style: AppText.xs.copyWith(
+                            color: t.fg2,
+                            fontWeight: AppText.semibold,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        appTextField(
+                          context,
+                          controller: remoteUrl,
+                          placeholder: '输入服务地址（https://…）或配对链接（lmbp://pair?…）',
+                          clear: true,
+                          onSubmitted: (_) {
+                            if (!busy) prepareConnection();
+                          },
+                        ),
+                        const SizedBox(height: 10),
+                        if (pairErr.isNotEmpty)
+                          AppAlert(
+                            tone: Tone.danger,
+                            compact: true,
+                            message: pairErr,
+                          )
+                        else
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(top: 1),
+                                child: Icon(
+                                  LucideIcons.shieldCheck,
+                                  size: 14,
+                                  color: t.fg3,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  '支持 https://… 或 lmbp://pair?… 两种格式。本机只会主动外连，无需开放端口。',
+                                  style: AppText.xs.copyWith(color: t.fg3),
+                                ),
+                              ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
-            const SizedBox(height: 6),
-            appTextField(
-              context,
-              controller: remoteUrl,
-              placeholder: '输入服务地址（https://…）或配对链接（lmbp://pair?…）',
-              clear: true,
-              onSubmitted: (_) {
-                if (!busy) prepareConnection();
-              },
-            ),
-            const SizedBox(height: 4),
-            if ((status?['pairing_error'] ?? '') != '')
-              Text(
-                '${status?['pairing_error']}',
-                style: AppText.xs.copyWith(color: t.danger),
-              )
-            else
-              Text(
-                '支持 https://… 或 lmbp://pair?… 两种格式。本机只会主动外连，无需开放端口。',
-                style: AppText.xs.copyWith(color: t.fg3),
-              ),
           ],
         );
     }
@@ -1283,8 +1395,7 @@ class _KernelErrorPageState extends State<KernelErrorPage> {
   }
 }
 
-/// Numbered rail for the connect dialog's 4 steps (24px circles, 56px per
-/// step, 2px connector that turns brand once the step is done).
+/// Numbered rail for the connect dialog's 4 steps inside a framed sidebar card.
 class _StepRail extends StatelessWidget {
   const _StepRail({required this.current});
 
@@ -1294,75 +1405,97 @@ class _StepRail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = AppTokens.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (var i = 0; i < _labels.length; i++)
-          SizedBox(
-            height: 56,
-            child: Stack(
-              children: [
-                if (i < _labels.length - 1)
-                  Positioned(
-                    left: 11,
-                    top: 28,
-                    bottom: 4,
-                    child: Container(
-                      width: 2,
-                      color: i < current ? t.brand : t.border,
-                    ),
-                  ),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      width: 24,
-                      height: 24,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: i < current ? t.brand : t.surface,
-                        border: Border.all(
-                          width: 2,
-                          color: i <= current ? t.brand : t.border,
-                        ),
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 12, 10, 8),
+      decoration: BoxDecoration(
+        color: t.subtle,
+        borderRadius: BorderRadius.circular(AppRadius.card),
+        border: Border.all(color: t.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < _labels.length; i++)
+            SizedBox(
+              height: i < _labels.length - 1 ? 52 : 36,
+              child: Stack(
+                children: [
+                  if (i < _labels.length - 1)
+                    Positioned(
+                      left: 17,
+                      top: 32,
+                      bottom: 2,
+                      child: Container(
+                        width: 2,
+                        color: i < current ? t.brand : t.border,
                       ),
-                      child: i < current
-                          ? Icon(LucideIcons.check, size: 12, color: t.brandFg)
-                          : Text(
-                              '${i + 1}',
-                              style: AppText.xs.copyWith(
-                                height: 1,
-                                fontWeight: AppText.semibold,
-                                color: i == current ? t.brand : t.fg3,
-                              ),
-                            ),
                     ),
-                    const SizedBox(width: 12),
-                    SizedBox(
-                      height: 24,
-                      child: Center(
-                        child: Text(
-                          _labels[i],
-                          style: AppText.sm.copyWith(
-                            color: i == current
-                                ? t.fg
-                                : i < current
-                                ? t.fg2
-                                : t.fg3,
-                            fontWeight: i == current
-                                ? AppText.semibold
-                                : AppText.regular,
+                  Container(
+                    height: 34,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    decoration: BoxDecoration(
+                      color: i == current ? t.brand50 : null,
+                      borderRadius: BorderRadius.circular(AppRadius.control),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 22,
+                          height: 22,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: i < current
+                                ? t.brand
+                                : i == current
+                                ? t.surface
+                                : t.surface,
+                            border: Border.all(
+                              width: 1.5,
+                              color: i <= current ? t.brand : t.border,
+                            ),
+                          ),
+                          child: i < current
+                              ? Icon(
+                                  LucideIcons.check,
+                                  size: 12,
+                                  color: t.brandFg,
+                                )
+                              : Text(
+                                  '${i + 1}',
+                                  style: AppText.xs.copyWith(
+                                    height: 1,
+                                    fontWeight: AppText.semibold,
+                                    color: i == current ? t.brand : t.fg3,
+                                  ),
+                                ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            _labels[i],
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppText.sm.copyWith(
+                              color: i == current
+                                  ? t.brand
+                                  : i < current
+                                  ? t.fg2
+                                  : t.fg3,
+                              fontWeight: i == current
+                                  ? AppText.semibold
+                                  : AppText.regular,
+                            ),
                           ),
                         ),
-                      ),
+                      ],
                     ),
-                  ],
-                ),
-              ],
+                  ),
+                ],
+              ),
             ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -2025,72 +2158,106 @@ class _ConsentView extends StatelessWidget {
     final homepage = '${saas['homepage_uri'] ?? ''}';
     final policy = '${saas['policy_uri'] ?? ''}';
     final site = host(homepage).isNotEmpty ? host(homepage) : host(gateway);
-    return AppCard(
+    final rows = <(String, String, bool)>[
+      ('网关', gateway, true),
+      ('租户', '${consent['tenant'] ?? ''}', true),
+      if (homepage.isNotEmpty && homepage != gateway) ('主页', homepage, true),
+      if (policy.isNotEmpty) ('隐私政策', policy, true),
+      if (scopes.isNotEmpty) ('请求权限', scopes, false),
+      ('网关密钥', '${consent['gateway_key_id'] ?? ''}', true),
+    ];
+    return Container(
       key: const ValueKey('consent-saas'),
-      subtle: true,
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      decoration: BoxDecoration(
+        color: t.surface,
+        borderRadius: BorderRadius.circular(AppRadius.card),
+        border: Border.all(color: t.border),
+      ),
+      clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Container(
-                width: 36,
-                height: 36,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: t.brand,
-                  borderRadius: BorderRadius.circular(AppRadius.control),
-                ),
-                child: Text(
-                  name.isEmpty ? '?' : name.characters.first.toUpperCase(),
-                  style: AppText.md.copyWith(
-                    color: t.brandFg,
-                    fontWeight: AppText.semibold,
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+            decoration: BoxDecoration(
+              color: t.subtle,
+              border: Border(bottom: BorderSide(color: t.border)),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: t.brand,
+                    borderRadius: BorderRadius.circular(AppRadius.control),
+                  ),
+                  child: Text(
+                    name.isEmpty ? '?' : name.characters.first.toUpperCase(),
+                    style: AppText.md.copyWith(
+                      color: t.brandFg,
+                      fontWeight: AppText.semibold,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      name.isEmpty ? '未命名服务' : name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppText.md.copyWith(
-                        color: t.fg,
-                        fontWeight: AppText.semibold,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name.isEmpty ? '未命名服务' : name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppText.md.copyWith(
+                          color: t.fg,
+                          fontWeight: AppText.semibold,
+                        ),
                       ),
-                    ),
-                    if (site.isNotEmpty)
-                      Text(site, style: AppText.xs.copyWith(color: t.fg2)),
-                  ],
+                      if (site.isNotEmpty)
+                        Text(
+                          site,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: monoStyle(AppText.xs.copyWith(color: t.fg2)),
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              verified
-                  ? const StatusBadge(
-                      '签名已校验',
-                      tone: Tone.success,
-                      icon: LucideIcons.check,
-                    )
-                  : const StatusBadge('身份未校验', tone: Tone.warning),
-            ],
+                const SizedBox(width: 12),
+                verified
+                    ? const StatusBadge(
+                        '签名已校验',
+                        tone: Tone.success,
+                        icon: LucideIcons.check,
+                        height: 24,
+                      )
+                    : const StatusBadge(
+                        '身份未校验',
+                        tone: Tone.warning,
+                        height: 24,
+                      ),
+              ],
+            ),
           ),
-          const SizedBox(height: 10),
-          const Hairline(),
-          const SizedBox(height: 4),
           // docs/lmbp-spec.md §19: gateway, tenant, homepage, privacy
           // policy, scopes and gateway key must be shown before approval.
-          _StatRow('网关', gateway),
-          _StatRow('租户', '${consent['tenant'] ?? ''}'),
-          if (homepage.isNotEmpty && homepage != gateway)
-            _StatRow('主页', homepage),
-          if (policy.isNotEmpty) _StatRow('隐私政策', policy),
-          if (scopes.isNotEmpty) _StatRow('请求权限', scopes),
-          _StatRow('网关密钥', '${consent['gateway_key_id'] ?? ''}'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < rows.length; i++)
+                  _StatRow(
+                    rows[i].$1,
+                    rows[i].$2,
+                    mono: rows[i].$3,
+                    divider: i < rows.length - 1,
+                  ),
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -2179,83 +2346,120 @@ class ModelChecklist extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = AppTokens.of(context);
     if (models.isEmpty) {
-      return Text(
-        '还没有启用的模型方案，可稍后添加方案后在连接列表中授权。',
-        style: AppText.sm.copyWith(color: t.fg2),
+      return Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: t.subtle,
+          borderRadius: BorderRadius.circular(AppRadius.card),
+          border: Border.all(color: t.border),
+        ),
+        child: Text(
+          '还没有启用的模型方案，可稍后添加方案后在连接列表中授权。',
+          style: AppText.sm.copyWith(color: t.fg2),
+        ),
       );
     }
     bool isOn(String m) =>
         allLocked || (lockedBy?.call(m) ?? false) || selected.contains(m);
     final count = models.where(isOn).length;
     final all = count == models.length;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Flexible(
-              fit: allLocked ? FlexFit.loose : FlexFit.tight,
-              child: Text.rich(
-                TextSpan(
-                  children: [
-                    if (title != null)
-                      TextSpan(
-                        text: '$title ',
-                        style: TextStyle(
-                          color: t.fg,
-                          fontWeight: AppText.semibold,
-                        ),
-                      ),
-                    TextSpan(
-                      text: title != null
-                          ? '· 已选 $count / ${models.length}'
-                          : '已选 $count / ${models.length}',
-                    ),
-                  ],
-                ),
-                key: const ValueKey('model-count'),
-                style: AppText.sm.copyWith(color: t.fg2),
-              ),
+    return Container(
+      decoration: BoxDecoration(
+        color: t.surface,
+        borderRadius: BorderRadius.circular(AppRadius.card),
+        border: Border.all(color: t.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            height: 38,
+            padding: const EdgeInsets.fromLTRB(14, 0, 8, 0),
+            decoration: BoxDecoration(
+              color: t.subtle,
+              border: Border(bottom: BorderSide(color: t.border)),
             ),
-            if (allLocked) ...[
-              const SizedBox(width: 8),
-              const StatusBadge(
-                '已锁定',
-                key: ValueKey('model-locked'),
-                tone: Tone.brand,
-                icon: LucideIcons.lock,
-              ),
-            ],
-            if (allLocked) const Spacer(),
-            if (onAll != null) ...[
-              AppButton(
-                label: '全选',
-                variant: ButtonVariant.ghost,
-                small: true,
-                onPressed: all || allLocked ? null : () => onAll!(true),
-              ),
-              AppButton(
-                label: '清空',
-                variant: ButtonVariant.ghost,
-                small: true,
-                onPressed: count == 0 || allLocked ? null : () => onAll!(false),
-              ),
-            ],
-          ],
-        ),
-        const SizedBox(height: 4),
-        Opacity(
-          opacity: allLocked ? 0.5 : 1,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [for (final m in models) _row(context, t, m)],
+            child: Row(
+              children: [
+                Flexible(
+                  fit: allLocked ? FlexFit.loose : FlexFit.tight,
+                  child: Text.rich(
+                    TextSpan(
+                      children: [
+                        if (title != null)
+                          TextSpan(
+                            text: '$title ',
+                            style: TextStyle(
+                              color: t.fg,
+                              fontWeight: AppText.semibold,
+                            ),
+                          ),
+                        TextSpan(
+                          text: title != null
+                              ? '· 已选 $count / ${models.length}'
+                              : '已选 $count / ${models.length}',
+                        ),
+                      ],
+                    ),
+                    key: const ValueKey('model-count'),
+                    style: AppText.xs.copyWith(
+                      color: t.fg2,
+                      fontWeight: AppText.medium,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+                if (allLocked) ...[
+                  const SizedBox(width: 8),
+                  const StatusBadge(
+                    '已锁定',
+                    key: ValueKey('model-locked'),
+                    tone: Tone.brand,
+                    icon: LucideIcons.lock,
+                  ),
+                ],
+                if (allLocked) const Spacer(),
+                if (onAll != null) ...[
+                  AppButton(
+                    label: '全选',
+                    variant: ButtonVariant.ghost,
+                    small: true,
+                    onPressed: all || allLocked ? null : () => onAll!(true),
+                  ),
+                  AppButton(
+                    label: '清空',
+                    variant: ButtonVariant.ghost,
+                    small: true,
+                    onPressed: count == 0 || allLocked
+                        ? null
+                        : () => onAll!(false),
+                  ),
+                ],
+              ],
+            ),
           ),
-        ),
-      ],
+          Opacity(
+            opacity: allLocked ? 0.5 : 1,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < models.length; i++)
+                  _row(context, t, models[i], divider: i < models.length - 1),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
-  Widget _row(BuildContext context, AppTokens t, String m) {
+  Widget _row(
+    BuildContext context,
+    AppTokens t,
+    String m, {
+    required bool divider,
+  }) {
     final locked = allLocked || (lockedBy?.call(m) ?? false);
     final note = allLocked
         ? ''
@@ -2277,53 +2481,62 @@ class ModelChecklist extends StatelessWidget {
       overflow: TextOverflow.ellipsis,
       style: AppText.sm.copyWith(color: t.fg, fontWeight: AppText.semibold),
     );
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: locked ? null : () => onChanged(m, !on),
-      child: Container(
-        key: ValueKey('model-$m'),
-        constraints: const BoxConstraints(minHeight: 44),
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        decoration: BoxDecoration(
-          border: Border(bottom: BorderSide(color: t.border)),
-        ),
-        child: Row(
-          children: [
-            AppCheckbox(
-              checked: on,
-              onChanged: locked ? null : (v) => onChanged(m, v),
-            ),
-            const SizedBox(width: 12),
-            if (type.isNotEmpty) ...[TypeMark(type), const SizedBox(width: 12)],
-            Expanded(
-              child: inlineDetail
-                  ? Row(
-                      children: [
-                        Flexible(child: main),
-                        if (detail.isNotEmpty)
-                          Text(
-                            ' · $detail',
-                            style: AppText.xs.copyWith(color: t.fg2),
-                          ),
-                      ],
-                    )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        main,
-                        if (detail.isNotEmpty)
-                          Text(
-                            detail,
-                            style: AppText.xs.copyWith(color: t.fg2),
-                          ),
-                      ],
-                    ),
-            ),
-            if (badge.isNotEmpty) ...[
-              const SizedBox(width: 8),
-              StatusBadge(badgeText(badge)),
+    return MouseRegion(
+      cursor: locked ? SystemMouseCursors.basic : SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: locked ? null : () => onChanged(m, !on),
+        child: Container(
+          key: ValueKey('model-$m'),
+          constraints: const BoxConstraints(minHeight: 46),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          decoration: BoxDecoration(
+            color: t.surface,
+            border: divider
+                ? Border(bottom: BorderSide(color: t.border))
+                : null,
+          ),
+          child: Row(
+            children: [
+              AppCheckbox(
+                checked: on,
+                onChanged: locked ? null : (v) => onChanged(m, v),
+              ),
+              const SizedBox(width: 12),
+              if (type.isNotEmpty) ...[
+                TypeMark(type),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                child: inlineDetail
+                    ? Row(
+                        children: [
+                          Flexible(child: main),
+                          if (detail.isNotEmpty)
+                            Text(
+                              ' · $detail',
+                              style: AppText.xs.copyWith(color: t.fg2),
+                            ),
+                        ],
+                      )
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          main,
+                          if (detail.isNotEmpty)
+                            Text(
+                              detail,
+                              style: AppText.xs.copyWith(color: t.fg2),
+                            ),
+                        ],
+                      ),
+              ),
+              if (badge.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                StatusBadge(badgeText(badge)),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

@@ -39,41 +39,59 @@ type localIdentity struct {
 	// JournalKey is the upstream app's name for the same key (dda2be5 sealed
 	// adapters.enc with it). It is kept on disk so a downgrade still works,
 	// and tried as a legacy key when it differs from DataKey.
-	JournalKey string `json:"journal_key,omitempty"`
+	JournalKey string   `json:"journal_key,omitempty"`
+	backupKeys []string // keys read from this installation's v1 identity backup
 }
 
-// loadIdentity reads identity.json. An upstream file (journal_key only)
-// adopts that key as the data key; a new key is generated only when the
-// file has no key at all, and existing fields are never discarded.
+// Keep the installation's current data key, or adopt the first historical
+// key when upgrading an identity that has none. Never restore bindings
+// from the v1 backup: the user may already have revoked them.
 func loadIdentity(dir string) (localIdentity, error) {
 	var id localIdentity
 	f := filepath.Join(dir, "identity.json")
 	if err := durable.ReadJSON(f, &id); err != nil {
 		return id, err
 	}
-	switch {
-	case id.DataKey != "":
+	var backup localIdentity
+	if err := durable.ReadJSON(f+".v1.bak", &backup); err == nil && (backup.DataKey != "" || backup.JournalKey != "") {
+		id.backupKeys = []string{backup.DataKey, backup.JournalKey}
+	} else if err != nil && id.DataKey == "" && id.JournalKey == "" {
+		return id, fmt.Errorf("read historical identity: %w", err)
+	}
+	if id.DataKey != "" {
 		return id, migrateV1(dir, &id)
-	case id.JournalKey != "":
-		id.DataKey = id.JournalKey
-	default:
+	}
+	if keys := id.legacyKeys(); len(keys) > 0 {
+		for _, key := range keys {
+			if _, err := durable.NewCipher(key); err == nil {
+				id.DataKey = key
+				break
+			}
+		}
+		if id.DataKey == "" {
+			return id, errors.New("invalid historical data key in the local identity files")
+		}
+	} else {
 		key := make([]byte, 32)
 		if _, err := rand.Read(key); err != nil {
 			return id, err
 		}
 		id.DataKey = hex.EncodeToString(key)
 	}
-	if err := durable.WriteJSON(f, id); err != nil {
-		return id, err
+	if id.Version < storeVersion {
+		return id, migrateV1(dir, &id) // backs up the original identity before writing v2
 	}
-	return id, migrateV1(dir, &id)
+	return id, durable.WriteJSON(f, id)
 }
 
 func (id localIdentity) legacyKeys() []string {
-	if id.JournalKey != "" && id.JournalKey != id.DataKey {
-		return []string{id.JournalKey}
+	var keys []string
+	for _, k := range append([]string{id.JournalKey}, id.backupKeys...) {
+		if k != "" && k != id.DataKey && !slices.Contains(keys, k) {
+			keys = append(keys, k)
+		}
 	}
-	return nil
+	return keys
 }
 
 const deviceKeyFile = "device_key.enc"
@@ -409,16 +427,19 @@ func start(raw string) string {
 	}
 	dir := input.DataDir
 	if dir == "" {
-		userDir, err := os.UserConfigDir()
+		var err error
+		dir, err = DefaultDataDir()
 		if err != nil {
 			return result(nil, err)
 		}
-		dir = filepath.Join(userDir, DataDirName)
 	}
 	runtime.Lock()
 	defer runtime.Unlock()
 	if runtime.core != nil {
 		return result(statusLocked(), nil)
+	}
+	if err := MigrateDefaultDataDir(dir); err != nil {
+		return result(nil, err)
 	}
 	runtime.pairs, runtime.lastPair = map[string]*pairSession{}, ""
 	lock, err := lockDir(dir)

@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -813,6 +814,15 @@ func loadRecoveryNotice(adapterFile string) map[string]any {
 	b, err := os.ReadFile(recoveryFile(adapterFile))
 	if err != nil || json.Unmarshal(b, &n) != nil || n.Acknowledged || n.Backup == "" {
 		return nil
+	}
+	// A copied pre-rename profile also contains the ciphertext backup.
+	// Point the notice at that copy after the original directory is archived.
+	name := filepath.Base(n.Backup)
+	local := filepath.Join(filepath.Dir(adapterFile), name)
+	if local != n.Backup && strings.HasPrefix(name, filepath.Base(adapterFile)+".bak-") {
+		if info, err := os.Lstat(local); err == nil && info.Mode().IsRegular() {
+			n.Backup = local
+		}
 	}
 	return n.view()
 }

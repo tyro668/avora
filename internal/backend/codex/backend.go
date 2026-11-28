@@ -13,7 +13,8 @@ type Adapter struct{ config backend.Config }
 func Definition() backend.Definition {
 	return backend.Definition{
 		Type: "codex_app_server", Name: "Codex", Label: "OpenAI Codex（订阅）", Short: "codex", Executable: "codex", LoginCommand: "codex login", Cloud: true,
-		Efforts: []string{"off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}, EffortAliases: map[string]string{"off": "none"}, EffortPassthrough: true, DefaultConcurrency: 1, MaxConcurrency: 1,
+		TextToolHistory: true,
+		Efforts:         []string{"off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}, EffortAliases: map[string]string{"off": "none"}, EffortPassthrough: true, DefaultConcurrency: 1, MaxConcurrency: 1,
 		Validate: func(a *backend.Config, required bool) error {
 			if len(a.Capabilities) > 0 {
 				return errors.New("the Codex adapter is text-only")

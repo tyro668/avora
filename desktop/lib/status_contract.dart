@@ -245,6 +245,12 @@ String cleanError(Object e) {
 /// Plain-language hint for well-known kernel start failures, or null.
 ({String title, String message})? kernelErrorHint(String error) {
   final e = error.toLowerCase();
+  if (e.contains('historical profile in use')) {
+    return (
+      title: '旧版 LocalSubProxy 正在使用历史数据',
+      message: '请退出旧版桌面应用或停止 localsubproxy serve，再点「重试」。Avora 会自动迁移。',
+    );
+  }
   if (e.contains('data directory in use')) {
     return (
       title: '数据目录正被另一个 Avora 使用',

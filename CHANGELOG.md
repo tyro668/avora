@@ -1,6 +1,12 @@
 # 更新记录
 
-## 未发布
+## 2.1.5
+
+- 在已有工具调用记录的对话中切换到 Codex、Grok Build 或 Antigravity CLI 后可以继续提问。CLI 方案能按调用 ID 读取先前的工具参数、返回值和错误信息。
+
+## 2.1.4
+
+- Avora 启动时自动迁移旧版 LocalSubProxy 的模型方案、已保存的 API 密钥、设备配对和审计记录。迁移会自动使用本机身份文件或其 v1 备份中的密钥，保留原目录备份。已有模型方案、配对或审计记录的 Avora 配置优先。
 
 协议加固（2026-10-29 协议审查的 P1 / P2 项，Go 内核与参考网关、Node / Python / Java SDK、Java / Rust / Node / Python 模拟网关、mock SaaS 与 mock/web 同步修改）：
 

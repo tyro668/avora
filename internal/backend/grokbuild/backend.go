@@ -24,7 +24,8 @@ type Adapter struct {
 func Definition() backend.Definition {
 	return backend.Definition{
 		Type: "grok_build", Name: "Grok Build", Label: "Grok Build（CLI）", Short: "grok", Executable: "grok", LoginCommand: "grok login", Cloud: true,
-		Efforts: []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}, EffortAliases: map[string]string{"off": ""}, DefaultConcurrency: 1, MaxConcurrency: 1,
+		TextToolHistory: true,
+		Efforts:         []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}, EffortAliases: map[string]string{"off": ""}, DefaultConcurrency: 1, MaxConcurrency: 1,
 		// Grok Build reads max_completion_tokens per model from config.toml
 		// (user guide, configuration: [model.<id>]); Avora writes it into the
 		// isolated GROK_HOME. It has no context-window cap: context_window

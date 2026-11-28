@@ -111,7 +111,7 @@ func migrateV1(dir string, id *localIdentity) error {
 			id.DeviceID, id.Version = "", storeVersion
 			return writeJSON(f, id)
 		}
-		if v, err := openKey(raw, id.DataKey); err == nil {
+		if v, _, err := openStoredDevice(raw, *id); err == nil {
 			b.Issuer, b.Tenant, b.SaaSName = v.Issuer, v.Tenant, v.SaaSName
 		}
 		if err := os.MkdirAll(filepath.Join(dir, "bindings", bid), 0o700); err != nil {
@@ -168,6 +168,21 @@ func openKey(raw []byte, dataKey string) (*client.Identity, error) {
 	return &v, nil
 }
 
+// The returned flag means the device key must be sealed with the current
+// data key before a later start can dispense with the historical keys.
+func openStoredDevice(raw []byte, id localIdentity) (*client.Identity, bool, error) {
+	device, err := openKey(raw, id.DataKey)
+	if err == nil {
+		return device, false, nil
+	}
+	for _, old := range id.legacyKeys() {
+		if device, err := openKey(raw, old); err == nil {
+			return device, true, nil
+		}
+	}
+	return nil, false, err
+}
+
 func loadBinding(dir string, id localIdentity, b binding) (*client.Identity, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, b.KeyFile))
 	if errors.Is(err, os.ErrNotExist) {
@@ -176,7 +191,11 @@ func loadBinding(dir string, id localIdentity, b binding) (*client.Identity, err
 	if err != nil {
 		return nil, err
 	}
-	return openKey(raw, id.DataKey)
+	device, migrated, err := openStoredDevice(raw, id)
+	if migrated {
+		err = saveBinding(dir, id, b, *device)
+	}
+	return device, err
 }
 
 func saveBinding(dir string, id localIdentity, b binding, v client.Identity) error {

@@ -21,11 +21,12 @@ func (r *Registry) CheckRequest(a Config, run lmbp.TaskRun) *lmbp.ErrorBody {
 			return unsupported("model does not support the " + flag + " parameter")
 		}
 	}
-	if (len(run.Tools) > 0 || len(run.ToolChoice) > 0) && !Has(caps, lmbp.ModelCapTools) {
+	supportsTools := Has(caps, lmbp.ModelCapTools)
+	if (len(run.Tools) > 0 || len(run.ToolChoice) > 0) && !supportsTools {
 		return unsupported("model does not support tools")
 	}
 	for _, m := range run.Messages {
-		if (m.Role == "tool" || len(m.ToolCalls) > 0) && !Has(caps, lmbp.ModelCapTools) {
+		if isToolHistory(m) && !supportsTools && !d.TextToolHistory {
 			return unsupported("model does not support tool messages")
 		}
 		for _, p := range m.Content.Parts {

@@ -2,12 +2,35 @@ package connector
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/tyro668/avora/internal/lmbp"
 )
+
+func TestCLIHistoryCapabilities(t *testing.T) {
+	for _, typ := range []string{"codex_app_server", "grok_build", "antigravity_cli"} {
+		t.Run(typ, func(t *testing.T) {
+			a := AdapterConfig{Type: typ}
+			history := lmbp.TaskRun{Messages: toolRound()}
+			if fail := checkCaps(a, history); fail != nil {
+				t.Fatalf("read previous tool result: %+v", fail)
+			}
+			imageResult := lmbp.Message{Role: "tool", ToolCallID: "a", Content: imageMsgs("https://example.test/image.png")[1].Content}
+			for _, r := range []lmbp.TaskRun{
+				{Messages: history.Messages, Tools: weather},
+				{Messages: history.Messages, ToolChoice: json.RawMessage(`"required"`)},
+				{Messages: []lmbp.Message{imageResult}},
+			} {
+				if fail := checkCaps(a, r); fail == nil || fail.Code != lmbp.ErrUnsupported {
+					t.Fatalf("unexpected capabilities for %+v: %+v", r, fail)
+				}
+			}
+		})
+	}
+}
 
 func TestCLIConfigurationRoundTrip(t *testing.T) {
 	for _, typ := range []string{"grok_build", "antigravity_cli"} {

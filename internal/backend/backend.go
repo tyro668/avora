@@ -49,6 +49,8 @@ type Definition struct {
 	Parameters                         []string
 	DefaultConcurrency, MaxConcurrency int
 	InlineImagesOnly, Audio            bool
+	// TextToolHistory lets a backend read past tool exchanges through TextInput.
+	TextToolHistory bool
 	// Efforts are the reasoning_effort values a scheme may store besides
 	// "" and "default". EffortAliases rewrite one before use (Codex: off is
 	// none). With EffortPassthrough an effort the live catalog cannot

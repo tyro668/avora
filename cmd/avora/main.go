@@ -246,6 +246,11 @@ func auditCmd(name string, args []string) error {
 	asJSON := f.Bool("json", false, "print JSON")
 	purge := f.Duration("purge-older-than", 0, "audit: delete rows older than this and exit")
 	_ = f.Parse(args)
+	if *db == filepath.Join(dataDir, "audit.db") {
+		if err := native.MigrateDefaultDataDir(dataDir); err != nil {
+			return err
+		}
+	}
 	l, err := audit.Open(*db)
 	if err != nil {
 		return err

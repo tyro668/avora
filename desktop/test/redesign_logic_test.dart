@@ -100,6 +100,10 @@ void main() {
     expect(cleanError(Exception('boom')), 'boom');
     expect(kernelErrorHint('open x: database is locked')!.title, '本机数据库被占用');
     expect(
+      kernelErrorHint('historical profile in use: data directory in use')!.title,
+      contains('LocalSubProxy'),
+    );
+    expect(
       kernelErrorHint(
         'data directory in use: /d is used by another Avora process',
       )!.title,

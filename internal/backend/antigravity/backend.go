@@ -43,7 +43,8 @@ type Adapter struct {
 func Definition() backend.Definition {
 	return backend.Definition{
 		Type: "antigravity_cli", Name: "Antigravity", Label: "Antigravity CLI", Short: "antigravity", Aliases: []string{"agy"}, Executable: "agy", LoginCommand: "agy", Cloud: true,
-		Efforts: []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}, EffortAliases: map[string]string{"off": ""}, DefaultConcurrency: 1, MaxConcurrency: 1,
+		TextToolHistory: true,
+		Efforts:         []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}, EffortAliases: map[string]string{"off": ""}, DefaultConcurrency: 1, MaxConcurrency: 1,
 		Validate: func(a *backend.Config, required bool) error {
 			return cliruntime.Validate(a, required, "agy", "Antigravity")
 		},

@@ -2,15 +2,41 @@ package backend
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 
 	"github.com/tyro668/avora/internal/lmbp"
 )
 
+func isToolHistory(m lmbp.Message) bool {
+	return m.Role == "tool" || len(m.ToolCalls) > 0
+}
+
 // TextInput renders a conversation as role-tagged text for CLI backends.
 func TextInput(messages []lmbp.Message) string {
 	var b strings.Builder
+	callNames := make(map[string]string)
+	encoder := json.NewEncoder(&b)
 	for _, m := range messages {
+		if isToolHistory(m) {
+			for _, call := range m.ToolCalls {
+				if call.ID != "" {
+					callNames[call.ID] = call.Function.Name
+				}
+			}
+			if m.Role == "tool" {
+				if name := callNames[m.ToolCallID]; name != "" {
+					m.Name = name
+				}
+				delete(callNames, m.ToolCallID)
+			}
+			// One JSON record per message keeps newlines and role labels in
+			// returned data inside the value, including errors from prior tools.
+			b.WriteString("[historical tool message]\n")
+			_ = encoder.Encode(m)
+			b.WriteByte('\n')
+			continue
+		}
 		b.WriteString("[" + m.Role + "]\n")
 		b.WriteString(m.Content.PlainText())
 		b.WriteString("\n\n")

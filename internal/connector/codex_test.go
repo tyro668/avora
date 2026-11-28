@@ -335,6 +335,10 @@ func TestCodexTaskThroughExecutor(t *testing.T) {
 	if done.Usage == nil || done.Usage.PromptTokens != 11 || done.Usage.CompletionTokens != 7 {
 		t.Fatalf("usage not reported: %+v", done.Usage)
 	}
+	run.Messages = append(toolRound(), lmbp.Message{Role: "user", Content: lmbp.Text("Use the earlier result")})
+	if done, fail := x.Execute(ctx, run, func(lmbp.TaskDelta) error { return nil }); fail != nil || done == nil || done.FinishReason != "stop" {
+		t.Fatalf("Codex with historical tool results: done=%v fail=%v", done, fail)
+	}
 	run.Tools = []lmbp.Tool{{Type: "function", Function: lmbp.FunctionDef{Name: "f"}}}
 	if _, fail := x.Execute(ctx, run, func(lmbp.TaskDelta) error { return nil }); fail == nil || fail.Code != lmbp.ErrUnsupported {
 		t.Fatalf("tools on codex: %v", fail)

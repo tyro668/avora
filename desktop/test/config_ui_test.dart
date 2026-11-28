@@ -1008,4 +1008,24 @@ void main() {
     expect(find.text('思考强度'), findsNothing); // no efforts besides default
     expect(find.text('API 密钥'), findsOneWidget);
   });
+
+  testWidgets('切换服务时清除旧的错误提示和测试结果', (tester) async {
+    NativeApi.debugTransport = (_) => throw StateError('cli missing');
+    addTearDown(() => NativeApi.debugTransport = null);
+    await pumpWorkspace(tester);
+    await tester.tap(find.text('添加方案').first);
+    await tester.pumpAndSettle();
+    final state = tester.state(find.byType(ProfileWorkspace)) as dynamic;
+    state.changeProvider('grok');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('获取模型'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('editor-error')), findsOneWidget);
+
+    state.changeProvider('antigravity');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('editor-error')), findsNothing);
+    expect(state.error, isNull);
+    expect(state.editorTest, isNull);
+  });
 }

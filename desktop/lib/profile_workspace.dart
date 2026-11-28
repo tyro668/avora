@@ -634,6 +634,8 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
       skipModelProbe = false;
       apiKey.clear();
       testStatus = null;
+      editorTest = null;
+      error = null;
       providerModels = [];
       dirty = true;
     });

@@ -343,6 +343,13 @@ class _HomePageState extends State<HomePage> {
     return id;
   }
 
+  String? _schemeType(String id) {
+    for (final a in adapters) {
+      if (a['id'] == id) return a['type'] as String?;
+    }
+    return null;
+  }
+
   Future<void> pollPairing() async {
     if (pairUserCode == null || !awaitingCode) return;
     try {
@@ -500,15 +507,7 @@ class _HomePageState extends State<HomePage> {
           host: this,
           title: '用量统计',
           subtitle: '近 7 天 · 本机',
-          maxWidth: 560,
-          headerActions: () => [
-            AppIconButton(
-              key: const ValueKey('usage-refresh'),
-              icon: LucideIcons.refreshCw,
-              tooltip: '刷新用量',
-              onPressed: loadUsage,
-            ),
-          ],
+          maxWidth: 600,
           content: usageCard,
         ),
       ),
@@ -533,6 +532,7 @@ class _HomePageState extends State<HomePage> {
             ((b['prompt_tokens'] ?? 0) as num).toInt(),
             ((b['completion_tokens'] ?? 0) as num).toInt(),
             ((b['total_tokens'] ?? 0) as num).toInt(),
+            type: _schemeType('${b['adapter'] ?? ''}'),
           ),
     ],
   );
@@ -1382,27 +1382,44 @@ class ConnectionSummaryHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final t = AppTokens.of(context);
     final sum = connectionSummary(status);
     final errors = status.stale
         ? 0
         : status.connections.where((c) => c.failed).length;
     final tone = summaryTone(sum.kind);
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: StatusBadge(
-        errors > 0 ? '${sum.title} · $errors 个错误' : sum.title,
-        key: ValueKey('summary-${sum.kind.name}'),
-        tone: tone,
-        height: 24,
-        icon: switch (sum.kind) {
-          ConnSummaryKind.online => LucideIcons.circleCheck,
-          ConnSummaryKind.partial => LucideIcons.triangleAlert,
-          ConnSummaryKind.connecting => LucideIcons.loader,
-          ConnSummaryKind.error => LucideIcons.triangleAlert,
-          ConnSummaryKind.revoked => LucideIcons.ban,
-          _ => LucideIcons.unplug,
-        },
-      ),
+    final total = status.connections.length;
+    return Row(
+      children: [
+        StatusBadge(
+          errors > 0 ? '${sum.title} · $errors 个错误' : sum.title,
+          key: ValueKey('summary-${sum.kind.name}'),
+          tone: tone,
+          height: 26,
+          icon: switch (sum.kind) {
+            ConnSummaryKind.online => LucideIcons.circleCheck,
+            ConnSummaryKind.partial => LucideIcons.triangleAlert,
+            ConnSummaryKind.connecting => LucideIcons.loader,
+            ConnSummaryKind.error => LucideIcons.triangleAlert,
+            ConnSummaryKind.revoked => LucideIcons.ban,
+            _ => LucideIcons.unplug,
+          },
+        ),
+        if (total > 0) ...[
+          const SizedBox(width: 10),
+          Flexible(
+            child: Text(
+              '共 $total 个远端服务',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppText.xs.copyWith(
+                color: t.fg3,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
@@ -1444,7 +1461,6 @@ class _DialogRelay extends StatefulWidget {
     required this.content,
     this.subtitle,
     this.footer,
-    this.headerActions,
     this.maxWidth = 420,
     this.scrollContent = true,
   });
@@ -1454,7 +1470,6 @@ class _DialogRelay extends StatefulWidget {
   final String? subtitle;
   final Widget Function() content;
   final Widget Function()? footer;
-  final List<Widget> Function()? headerActions;
   final double maxWidth;
   final bool scrollContent;
 
@@ -1486,7 +1501,6 @@ class _DialogRelayState extends State<_DialogRelay> {
     maxWidth: widget.maxWidth,
     scrollContent: widget.scrollContent,
     footer: widget.footer?.call(),
-    headerActions: widget.headerActions?.call(),
     child: widget.content(),
   );
 }
@@ -1553,11 +1567,14 @@ class ConnectionsPanel extends StatelessWidget {
     builder: (context) {
       final t = AppTokens.of(context);
       final ds = DesktopStatus.parse(status);
-      final style = AppText.sm.copyWith(color: t.fg2);
+      final style = AppText.sm.copyWith(
+        color: t.fg2,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      );
       return Row(
         key: const ValueKey('connection-footer'),
         children: [
-          Icon(LucideIcons.monitor, size: 16, color: t.fg2),
+          Icon(LucideIcons.monitor, size: 15, color: t.fg3),
           const SizedBox(width: 6),
           Flexible(
             child: Text(
@@ -1567,8 +1584,10 @@ class ConnectionsPanel extends StatelessWidget {
               style: style,
             ),
           ),
-          const SizedBox(width: 16),
-          Icon(LucideIcons.list, size: 16, color: t.fg2),
+          const SizedBox(width: 14),
+          const Hairline(vertical: true, length: 16),
+          const SizedBox(width: 14),
+          Icon(LucideIcons.list, size: 15, color: t.fg3),
           const SizedBox(width: 6),
           Text(
             '${ds.stale ? '—' : status?['running_tasks'] ?? 0} 个任务',
@@ -1599,6 +1618,7 @@ class ConnectionsPanel extends StatelessWidget {
             AppButton(
               label: '添加连接',
               icon: LucideIcons.plus,
+              variant: ButtonVariant.primary,
               onPressed: busy ? null : onAdd,
             ),
           ],
@@ -1612,17 +1632,19 @@ class ConnectionsPanel extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final c in ds.connections)
+                for (var i = 0; i < ds.connections.length; i++)
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
+                    padding: EdgeInsets.only(
+                      bottom: i == ds.connections.length - 1 ? 0 : 10,
+                    ),
                     child: _ConnectionTile(
-                      key: ValueKey('conn-${c.id}'),
+                      key: ValueKey('conn-${ds.connections[i].id}'),
                       adapters: adapters,
-                      c: c,
+                      c: ds.connections[i],
                       busy: busy,
-                      onToggle: () => onToggle(c),
-                      onRevoke: () => onRevoke(c),
-                      onModels: () => onModels(c),
+                      onToggle: () => onToggle(ds.connections[i]),
+                      onRevoke: () => onRevoke(ds.connections[i]),
+                      onModels: () => onModels(ds.connections[i]),
                     ),
                   ),
               ],
@@ -1661,29 +1683,48 @@ class LabeledField extends StatelessWidget {
 }
 
 class _StatRow extends StatelessWidget {
-  const _StatRow(this.label, this.value);
+  const _StatRow(
+    this.label,
+    this.value, {
+    this.mono = false,
+    this.trailing,
+    this.divider = true,
+  });
 
   final String label;
   final String value;
+  final bool mono;
+  final Widget? trailing;
+  final bool divider;
+
   @override
   Widget build(BuildContext context) {
     final t = AppTokens.of(context);
-    return SizedBox(
-      height: 32,
+    final baseStyle = AppText.sm.copyWith(
+      color: t.fg,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    return Container(
+      constraints: const BoxConstraints(minHeight: 36),
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      decoration: divider
+          ? BoxDecoration(border: Border(bottom: BorderSide(color: t.border)))
+          : null,
       child: Row(
         children: [
           SizedBox(
             width: 72,
-            child: Text(label, style: AppText.sm.copyWith(color: t.fg2)),
+            child: Text(label, style: AppText.xs.copyWith(color: t.fg3)),
           ),
           Expanded(
             child: Text(
               value,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: AppText.sm.copyWith(color: t.fg),
+              style: mono ? monoStyle(baseStyle) : baseStyle,
             ),
           ),
+          if (trailing != null) ...[const SizedBox(width: 8), trailing!],
         ],
       ),
     );
@@ -1851,6 +1892,9 @@ class _AdapterDialogState extends State<AdapterDialog> {
                       value: type,
                       enabled: creating,
                       constraints: const BoxConstraints(minWidth: 460),
+                      popoverAlignment: Alignment.topLeft,
+                      popoverAnchorAlignment: Alignment.bottomLeft,
+                      popupWidthConstraint: PopoverConstraint.anchorFixedSize,
                       placeholder: const Text('选择类型'),
                       itemBuilder: (context, item) =>
                           Text(adapterTypeLabel(item)),
@@ -2487,105 +2531,226 @@ class _ConnectionTileState extends State<_ConnectionTile> {
     final c = widget.c;
     final busy = widget.busy;
     final tone = levelTone(c.level);
+    final tc = ToneColors.of(context, tone);
     final allow = allowSummary(c.allow, widget.adapters).replaceAll(', ', '、');
+    final hasError = c.failed || (c.lastError.isNotEmpty && !c.connected);
     final revoke = AppButton(
       label: '撤销',
+      icon: LucideIcons.trash2,
       variant: ButtonVariant.dangerOutline,
       small: true,
       onPressed: busy ? null : widget.onRevoke,
     );
-    return AppCard(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+    return Container(
+      decoration: BoxDecoration(
+        color: t.surface,
+        borderRadius: BorderRadius.circular(AppRadius.card),
+        border: Border.all(color: expanded ? t.checkboxBorder : t.border),
+      ),
+      clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              StatusDot(tone),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      c.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppText.md.copyWith(
-                        color: t.fg,
-                        fontWeight: AppText.semibold,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+            child: Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: tc.bg,
+                    borderRadius: BorderRadius.circular(AppRadius.control),
+                    border: Border.all(color: tc.border),
+                  ),
+                  child: Icon(
+                    c.failed
+                        ? LucideIcons.triangleAlert
+                        : c.connected
+                        ? LucideIcons.globe
+                        : c.paused
+                        ? LucideIcons.pause
+                        : LucideIcons.loader,
+                    size: 16,
+                    color: tc.fg,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => setState(() => expanded = !expanded),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  c.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppText.md.copyWith(
+                                    color: t.fg,
+                                    fontWeight: AppText.semibold,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              StatusBadge(c.stateLabel, tone: tone, dot: true),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              Icon(LucideIcons.layers, size: 12, color: t.fg3),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  '模型：$allow',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppText.xs.copyWith(color: t.fg2),
+                                ),
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                ),
+                                child: Text(
+                                  '·',
+                                  style: AppText.xs.copyWith(color: t.fg3),
+                                ),
+                              ),
+                              Text(
+                                '任务 ${c.runningTasks}/${c.maxConcurrency}',
+                                style: AppText.xs.copyWith(
+                                  color: t.fg2,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '模型：$allow · 任务 ${c.runningTasks}/${c.maxConcurrency}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppText.xs.copyWith(color: t.fg2),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              StatusBadge(c.stateLabel, tone: tone),
-              const SizedBox(width: 12),
-              AppButton(
-                label: '模型',
-                small: true,
-                onPressed: busy ? null : widget.onModels,
-              ),
-              if (!c.failed) ...[
-                const SizedBox(width: 8),
+                const SizedBox(width: 12),
                 AppButton(
-                  label: c.paused ? '连接' : '断开',
+                  label: '模型',
+                  icon: LucideIcons.slidersHorizontal,
                   small: true,
-                  onPressed: busy ? null : widget.onToggle,
+                  onPressed: busy ? null : widget.onModels,
                 ),
-              ] else ...[
-                const SizedBox(width: 8),
-                revoke,
+                if (!c.failed) ...[
+                  const SizedBox(width: 8),
+                  AppButton(
+                    label: c.paused ? '连接' : '断开',
+                    small: true,
+                    onPressed: busy ? null : widget.onToggle,
+                  ),
+                ] else ...[
+                  const SizedBox(width: 8),
+                  revoke,
+                ],
+                const SizedBox(width: 4),
+                AppIconButton(
+                  key: ValueKey('conn-expand-${c.id}'),
+                  icon: expanded
+                      ? LucideIcons.chevronUp
+                      : LucideIcons.chevronDown,
+                  tooltip: expanded ? '收起' : '详情',
+                  onPressed: () => setState(() => expanded = !expanded),
+                ),
               ],
-              const SizedBox(width: 8),
-              AppIconButton(
-                key: ValueKey('conn-expand-${c.id}'),
-                icon: expanded
-                    ? LucideIcons.chevronUp
-                    : LucideIcons.chevronDown,
-                tooltip: expanded ? '收起' : '详情',
-                onPressed: () => setState(() => expanded = !expanded),
-              ),
-            ],
+            ),
           ),
-          if (c.failed || (c.lastError.isNotEmpty && !c.connected)) ...[
-            const SizedBox(height: 12),
-            AppAlert(
-              tone: Tone.danger,
-              compact: true,
-              inline: true,
-              title: connErrorTitle(c),
-              message: c.lastError.isEmpty
-                  ? '请撤销后重新配对。'
-                  : '${c.lastError}${c.failed ? '。请撤销后重新配对。' : ''}',
+          if (hasError)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+              child: AppAlert(
+                tone: Tone.danger,
+                compact: true,
+                inline: true,
+                title: connErrorTitle(c),
+                message: c.lastError.isEmpty
+                    ? '请撤销后重新配对。'
+                    : '${c.lastError}${c.failed ? '。请撤销后重新配对。' : ''}',
+              ),
             ),
-          ],
-          if (expanded) ...[
-            const SizedBox(height: 8),
-            const Hairline(),
-            const SizedBox(height: 4),
-            _StatRow('网关', c.issuer),
-            _StatRow('租户', c.tenant),
-            if (c.displayUrl.isNotEmpty) _StatRow('地址', c.displayUrl),
-            _StatRow(
-              '传输',
-              '${_transportLabel(c.transport)}${c.e2ee ? ' · 端到端加密' : ''}',
+          if (expanded)
+            Container(
+              decoration: BoxDecoration(
+                color: t.subtle,
+                border: Border(top: BorderSide(color: t.border)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 4,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _StatRow('网关', c.issuer, mono: true),
+                        _StatRow('租户', c.tenant, mono: true),
+                        if (c.displayUrl.isNotEmpty)
+                          _StatRow('地址', c.displayUrl, mono: true),
+                        _StatRow(
+                          '传输',
+                          _transportLabel(c.transport),
+                          trailing: c.e2ee
+                              ? const StatusBadge(
+                                  '端到端加密',
+                                  tone: Tone.success,
+                                  icon: LucideIcons.shieldCheck,
+                                )
+                              : null,
+                        ),
+                        _StatRow('模型', allow),
+                        _StatRow(
+                          '任务',
+                          '${c.runningTasks} 个（上限 ${c.maxConcurrency}）',
+                          divider: false,
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (!c.failed)
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                      decoration: BoxDecoration(
+                        border: Border(top: BorderSide(color: t.border)),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(LucideIcons.info, size: 14, color: t.fg3),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              '撤销将删除本机为该服务保存的设备私钥，再次使用需重新配对。',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppText.xs.copyWith(color: t.fg3),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          revoke,
+                        ],
+                      ),
+                    ),
+                ],
+              ),
             ),
-            _StatRow('模型', allow),
-            _StatRow('任务', '${c.runningTasks} 个（上限 ${c.maxConcurrency}）'),
-            if (!c.failed) ...[
-              const SizedBox(height: 8),
-              Align(alignment: Alignment.centerRight, child: revoke),
-            ],
-          ],
         ],
       ),
     );
@@ -2594,15 +2759,26 @@ class _ConnectionTileState extends State<_ConnectionTile> {
 
 /// One scheme row of the usage table.
 class UsageRow {
-  const UsageRow(this.name, this.input, this.output, this.total);
+  const UsageRow(this.name, this.input, this.output, this.total, {this.type});
   final String name;
   final int input, output, total;
+  final String? type;
 }
 
-/// 用量统计: 3 summary cards, per-scheme table with share bars, total row.
+/// 用量统计: 3 summary cards, framed per-scheme table with share bars, total row.
 class UsagePanel extends StatelessWidget {
   const UsagePanel({super.key, required this.rows});
   final List<UsageRow> rows;
+
+  static String _fmtPercent(int part, int whole) {
+    if (whole <= 0 || part <= 0) return '0%';
+    final pct = part * 100 / whole;
+    if (pct < 0.1) return '<0.1%';
+    if (pct >= 99.95) return '100%';
+    return pct >= 10
+        ? '${pct.toStringAsFixed(0)}%'
+        : '${pct.toStringAsFixed(1)}%';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -2621,82 +2797,248 @@ class UsagePanel extends StatelessWidget {
     final inSum = rows.fold<int>(0, (s, r) => s + r.input);
     final outSum = rows.fold<int>(0, (s, r) => s + r.output);
     final total = rows.fold<int>(0, (s, r) => s + r.total);
-    final head = AppText.xs.copyWith(color: t.fg2);
-    final cell = AppText.sm.copyWith(color: t.fg);
-    Widget num(String v, TextStyle s) => SizedBox(
-      width: 88,
-      child: Text(v, textAlign: TextAlign.right, style: s),
+    const tabular = [FontFeature.tabularFigures()];
+    final head = AppText.xs.copyWith(
+      color: t.fg2,
+      fontWeight: AppText.medium,
     );
-    Widget card(String label, String value) => Expanded(
-      child: AppCard(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+    final cell = AppText.sm.copyWith(color: t.fg, fontFeatures: tabular);
+    final mutedNum = AppText.sm.copyWith(color: t.fg2, fontFeatures: tabular);
+    final boldNum = cell.copyWith(fontWeight: AppText.semibold);
+    Widget numCol(String v, TextStyle s) => SizedBox(
+      width: 78,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 10),
+        child: Text(
+          v,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.right,
+          style: s,
+        ),
+      ),
+    );
+    Widget summaryCard({
+      required String label,
+      required String value,
+      required IconData icon,
+      String? note,
+      bool primary = false,
+    }) => Expanded(
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+        decoration: BoxDecoration(
+          color: primary ? t.brand50 : t.subtle,
+          borderRadius: BorderRadius.circular(AppRadius.card),
+          border: Border.all(color: primary ? t.brand100 : t.border),
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(label, style: AppText.xs.copyWith(color: t.fg2)),
-            Text(value, style: AppText.xl.copyWith(color: t.fg)),
+            Row(
+              children: [
+                Icon(icon, size: 14, color: primary ? t.brand : t.fg3),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.xs.copyWith(
+                      color: primary ? t.brand : t.fg2,
+                      fontWeight: AppText.medium,
+                    ),
+                  ),
+                ),
+                if (note != null) ...[
+                  const SizedBox(width: 6),
+                  Text(
+                    note,
+                    style: AppText.xs.copyWith(
+                      color: primary ? t.brand : t.fg3,
+                      fontFeatures: tabular,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppText.xl.copyWith(
+                color: primary ? t.brand : t.fg,
+                fontFeatures: tabular,
+              ),
+            ),
           ],
         ),
       ),
     );
-    final bold = cell.copyWith(fontWeight: AppText.semibold);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
           children: [
-            card('总计 Token', fmtTokens(total)),
+            summaryCard(
+              label: '总计 Token',
+              value: fmtTokens(total),
+              icon: LucideIcons.chartColumn,
+              note: '${sorted.length} 个方案',
+              primary: true,
+            ),
             const SizedBox(width: 12),
-            card('输入', fmtTokens(inSum)),
+            summaryCard(
+              label: '输入',
+              value: fmtTokens(inSum),
+              icon: LucideIcons.arrowUpRight,
+              note: _fmtPercent(inSum, total),
+            ),
             const SizedBox(width: 12),
-            card('输出', fmtTokens(outSum)),
+            summaryCard(
+              label: '输出',
+              value: fmtTokens(outSum),
+              icon: LucideIcons.arrowDownLeft,
+              note: _fmtPercent(outSum, total),
+            ),
           ],
         ),
         const SizedBox(height: 16),
         Container(
-          height: 32,
           decoration: BoxDecoration(
-            border: Border(bottom: BorderSide(color: t.border)),
+            color: t.surface,
+            borderRadius: BorderRadius.circular(AppRadius.card),
+            border: Border.all(color: t.border),
           ),
-          child: Row(
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(child: Text('方案', style: head)),
-              num('输入', head),
-              num('输出', head),
-              num('总计', head),
-            ],
-          ),
-        ),
-        for (final r in sorted)
-          Container(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: t.border)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
+              Container(
+                height: 36,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                decoration: BoxDecoration(
+                  color: t.subtle,
+                  border: Border(bottom: BorderSide(color: t.border)),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(child: Text('方案', style: head)),
+                    numCol('输入', head),
+                    numCol('输出', head),
+                    numCol('总计', head),
+                  ],
+                ),
+              ),
+              for (var i = 0; i < sorted.length; i++)
+                _usageRow(
+                  t,
+                  sorted[i],
+                  total,
+                  cell,
+                  mutedNum,
+                  boldNum,
+                  numCol,
+                  bottomBorder: i < sorted.length - 1,
+                ),
+              Container(
+                height: 42,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                decoration: BoxDecoration(
+                  color: t.subtle,
+                  border: Border(top: BorderSide(color: t.border)),
+                ),
+                child: Row(
                   children: [
                     Expanded(
                       child: Text(
-                        r.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: cell,
+                        '合计',
+                        style: AppText.sm.copyWith(
+                          color: t.fg,
+                          fontWeight: AppText.semibold,
+                        ),
                       ),
                     ),
-                    num(fmtTokens(r.input), cell),
-                    num(fmtTokens(r.output), cell),
-                    num(fmtTokens(r.total), bold),
+                    numCol(fmtTokens(inSum), boldNum),
+                    numCol(fmtTokens(outSum), boldNum),
+                    numCol(fmtTokens(total), boldNum),
                   ],
                 ),
-                const SizedBox(height: 4),
-                FractionallySizedBox(
-                  alignment: Alignment.centerLeft,
-                  widthFactor: 0.45,
-                  child: Container(
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Icon(LucideIcons.shieldCheck, size: 14, color: t.fg3),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                '只统计 token 数，不记录对话内容。',
+                style: AppText.xs.copyWith(color: t.fg3),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _usageRow(
+    AppTokens t,
+    UsageRow r,
+    int total,
+    TextStyle cell,
+    TextStyle mutedNum,
+    TextStyle boldNum,
+    Widget Function(String, TextStyle) numCol, {
+    required bool bottomBorder,
+  }) {
+    final share = total == 0 ? 0.0 : (r.total / total).clamp(0.0, 1.0);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      decoration: bottomBorder
+          ? BoxDecoration(border: Border(bottom: BorderSide(color: t.border)))
+          : null,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(right: 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      if (r.type != null) ...[
+                        TypeMark(r.type),
+                        const SizedBox(width: 8),
+                      ],
+                      Expanded(
+                        child: Text(
+                          r.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: cell.copyWith(fontWeight: AppText.medium),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        _fmtPercent(r.total, total),
+                        style: AppText.xs.copyWith(
+                          color: t.fg3,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Container(
                     height: 4,
                     decoration: BoxDecoration(
                       color: t.brand100,
@@ -2704,9 +3046,7 @@ class UsagePanel extends StatelessWidget {
                     ),
                     alignment: Alignment.centerLeft,
                     child: FractionallySizedBox(
-                      widthFactor: total == 0
-                          ? 0
-                          : (r.total / total).clamp(0.01, 1.0),
+                      widthFactor: r.total == 0 ? 0 : share.clamp(0.02, 1.0),
                       child: Container(
                         decoration: BoxDecoration(
                           color: t.brand,
@@ -2715,24 +3055,15 @@ class UsagePanel extends StatelessWidget {
                       ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
-        SizedBox(
-          height: 40,
-          child: Row(
-            children: [
-              Expanded(child: Text('合计', style: bold)),
-              num(fmtTokens(inSum), bold),
-              num(fmtTokens(outSum), bold),
-              num(fmtTokens(total), bold),
-            ],
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text('只统计 token 数，不记录对话内容。', style: AppText.xs.copyWith(color: t.fg2)),
-      ],
+          numCol(fmtTokens(r.input), mutedNum),
+          numCol(fmtTokens(r.output), mutedNum),
+          numCol(fmtTokens(r.total), boldNum),
+        ],
+      ),
     );
   }
 }

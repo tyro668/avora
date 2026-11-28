@@ -406,6 +406,7 @@ void main() {
     await pumpApp(t);
     await tap(t, find.text('用量统计'));
     expect(find.text('近 7 天 · 本机'), findsOneWidget);
+    expect(find.byKey(const ValueKey('usage-refresh')), findsNothing);
     expect(find.text('1.99M'), findsWidgets);
     expect(find.text('合计'), findsOneWidget);
     await shot(t, '11_usage');
@@ -456,6 +457,10 @@ void main() {
     await tapMenu(t, find.byType(Select<String>).first);
     expect(find.text('Anthropic 兼容协议'), findsWidgets);
     expect(find.text('OpenAI Codex（订阅）'), findsWidgets);
+    final triggerRect = t.getRect(find.byType(Select<String>).first);
+    final popupRect = t.getRect(find.byWidgetPredicate((w) => w is SelectPopup));
+    expect(popupRect.width, closeTo(triggerRect.width, 2));
+    expect(popupRect.left, closeTo(triggerRect.left, 2));
     await shot(t, '15b_add_scheme_service');
     await unmount(t);
   }, variant: desktop);

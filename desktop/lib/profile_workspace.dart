@@ -1330,24 +1330,49 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
       constraints: const BoxConstraints(minHeight: AppSize.input),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
       borderRadius: BorderRadius.circular(AppRadius.control),
-      popupWidthConstraint: PopoverConstraint.anchorMinSize,
+      popoverAlignment: Alignment.topLeft,
+      popoverAnchorAlignment: Alignment.bottomLeft,
+      popupWidthConstraint: PopoverConstraint.anchorFixedSize,
+      popupConstraints: const BoxConstraints(maxHeight: 320),
       itemBuilder: (context, value) => Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           TypeMark(backendForProvider(value).type),
           const SizedBox(width: 8),
-          Text(
-            backendForProvider(value).label,
-            style: AppText.md.copyWith(color: t.fg),
+          Flexible(
+            child: Text(
+              backendForProvider(value).label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppText.md.copyWith(color: t.fg),
+            ),
           ),
         ],
       ),
       onChanged: changeProvider,
       popup: SelectPopup(
+        surfaceOpacity: 1.0,
         items: SelectItemList(
           children: [
             for (final item in backendProfiles)
-              SelectItemButton(value: item.provider, child: Text(item.label)),
+              SelectItemButton(
+                value: item.provider,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TypeMark(item.type),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        item.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppText.sm.copyWith(color: t.fg),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
           ],
         ),
       ),
@@ -1412,10 +1437,14 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
         constraints: const BoxConstraints(minHeight: AppSize.input),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
         borderRadius: BorderRadius.circular(AppRadius.control),
-        popupWidthConstraint: PopoverConstraint.anchorMinSize,
-        popupConstraints: const BoxConstraints(maxHeight: 280, minWidth: 230),
+        popoverAlignment: Alignment.topLeft,
+        popoverAnchorAlignment: Alignment.bottomLeft,
+        popupWidthConstraint: PopoverConstraint.anchorFixedSize,
+        popupConstraints: const BoxConstraints(maxHeight: 280),
         itemBuilder: (context, value) => Text(
           value == _customItem ? '+ 自定义模型…' : value,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: AppText.md.copyWith(color: t.fg),
         ),
         onChanged: (value) {
@@ -1427,13 +1456,30 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
           _selectModel(value);
         },
         popup: SelectPopup.noVirtualization(
+          surfaceOpacity: 1.0,
           items: SelectItemList(
             children: [
               for (final choice in choices)
-                SelectItemButton(value: choice, child: Text(choice)),
-              const SelectItemButton(
+                SelectItemButton(
+                  value: choice,
+                  child: Text(
+                    choice,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.sm.copyWith(color: t.fg),
+                  ),
+                ),
+              SelectItemButton(
                 value: _customItem,
-                child: Text('+ 自定义模型…'),
+                child: Text(
+                  '+ 自定义模型…',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.sm.copyWith(
+                    color: t.brand,
+                    fontWeight: AppText.medium,
+                  ),
+                ),
               ),
             ],
           ),

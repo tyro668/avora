@@ -1,82 +1,77 @@
-# 桌面端发布（GitHub Actions）
+# 构建与发布
 
-工作流：`.github/workflows/desktop-release.yml`
+桌面端自动构建与发布由 `.github/workflows/desktop-release.yml` 驱动。
 
-## 触发方式
+## 触发与发版
 
-| 触发 | 行为 |
+| 触发方式 | 行为 |
 |---|---|
-| 推送 tag `v*`（如 `v1.2.0`、`v1.3.0-beta.1`） | 构建 macOS + Windows，创建 GitHub Release 并附上安装包；带 `-` 的版本标记为 prerelease |
-| Actions 页面手动运行（workflow_dispatch） | 只构建、上传 artifact；可选是否跑快速测试、可指定版本号 |
-| PR（改动 desktop/cmd/internal/打包相关文件） | 只构建、上传 artifact |
-| 推送到 `ci-*` / `ci/**` 分支 | 只构建，用于合并前验证 |
+| 推送 `v*` tag（如 `v2.1.11`、`v2.2.0-beta.1`） | 构建 macOS + Windows 并发布 GitHub Release（含 `-` 自动标为 prerelease） |
+| 手动触发（`workflow_dispatch`） | 仅构建并上传 Artifact，可自定义版本号及是否跳过快速测试 |
+| PR（涉及 desktop / cmd / internal / 打包文件）或 `ci-*` / `ci/**` 分支 | 仅构建验证，不创建 Release |
 
-发版：
+推送 tag 发版（版本号自动取 tag 去掉 `v`，同时注入 `--build-name` 与 `AVORA_VERSION`）：
 
 ```sh
-# 可选：同步更新 desktop/pubspec.yaml 的 version
-git tag v1.2.0 && git push origin v1.2.0
+git tag v2.1.11 && git push origin v2.1.11
 ```
-
-版本号取自 tag（去掉 `v`），通过 `--build-name` 写入 App；`--build-number` 为 Actions 运行序号。
 
 ## LMBP 2.0 升级
 
-2.0 拒绝 1.x，没有兼容模式：网关（Go 参考网关或基于 SDK 的网关）、SDK 与桌面端必须一起升级。
+LMBP 2.0 不兼容 1.x 且无降级模式：网关（参考网关或各语言 SDK）、服务端集成与桌面端**必须一起升级**。
 
-- 1.x 桌面端连到 2.0 网关：`hello` 的 `v` 不是 2，得到 `VERSION_UNSUPPORTED` 后被断开；
-- 2.0 桌面端遇到 1.x 网关：`protocol_versions` 不含 `"2.0"`，不配对、不连接；`v` 不是 2 的配对链接被拒绝。
+- 1.x 桌面端连接 2.0 网关：`hello` 的 `v` 非 `2`，返回 `VERSION_UNSUPPORTED` 后断开。
+- 2.0 桌面端连接 1.x 网关：元数据 `protocol_versions` 不含 `"2.0"` 或配对链接 `v` 非 `2`，直接拒绝配对与连接。
 
-建议同一维护窗口内先升级网关与 SDK，再发布桌面端新版本；期间未升级的一端无法连接。
+建议在同一维护窗口内先升级网关与 SDK，再推送新版桌面端。
 
-## 产物
+## 发布产物
 
-| 平台 | 文件 |
+| 平台 | 产物 |
 |---|---|
-| macOS（universal：arm64 + x86_64） | `Avora-<ver>-macos-universal.dmg`、`Avora-<ver>-macos-universal.zip` |
-| Windows x64 | `Avora-<ver>-windows-x64-setup.exe`（Inno Setup，默认按用户安装，无需管理员）、`Avora-<ver>-windows-x64.zip`（便携版） |
-| Release | 以上文件 + `SHA256SUMS.txt` |
+| macOS（universal: arm64 + x86_64） | `Avora-<ver>-macos-universal.dmg`、`Avora-<ver>-macos-universal.zip` |
+| Windows x64 | `Avora-<ver>-windows-x64-setup.exe`（Inno Setup 用户级安装）、`Avora-<ver>-windows-x64.zip`（便携版） |
+| 校验文件 | `SHA256SUMS.txt` |
 
-Artifact 名：`Avora-<ver>-macos`、`Avora-<ver>-windows`。
-
-App 内容：Go 内核 `libavora.dylib` 放在 `Avora.app/Contents/Frameworks/`，`avora.dll` 放在 `Avora.exe` 同目录（对应 `desktop/lib/native_api.dart` 的加载路径）；CLI 分别为 `Contents/MacOS/avora-cli`、`avora-cli.exe`。
-
-## Secrets（全部可选）
-
-| Secret | 用途 |
-|---|---|
-| `MACOS_CERT_P12` | Developer ID Application 证书 .p12 的 base64（`base64 -i cert.p12 \| pbcopy`） |
-| `MACOS_CERT_PASSWORD` | .p12 密码 |
-| `MACOS_SIGN_IDENTITY` | 签名身份，如 `Developer ID Application: Name (TEAMID)` |
-| `APPLE_ID` / `APPLE_TEAM_ID` / `APPLE_APP_PASSWORD` | notarytool 公证（App 专用密码）；需同时配置上面三项 |
-| `WINDOWS_CERT_PFX` | 代码签名证书 .pfx 的 base64 |
-| `WINDOWS_CERT_PASSWORD` | .pfx 密码 |
-
-未配置 macOS 证书时使用 ad-hoc 签名；配置后启用 Hardened Runtime（`desktop/macos/Runner/Release.entitlements`），四项 Apple 公证 secret 齐全时自动公证并 staple（.app 与 .dmg）。未配置 Windows 证书时不签名。
-
-## 未签名构建的注意事项
-
-- **macOS**：ad-hoc 签名的 App 会被 Gatekeeper 拦截（"无法验证开发者"/"已损坏"）。在 Finder 中右键 App →「打开」→ 再点「打开」；或到「系统设置 → 隐私与安全性」点「仍要打开」。从浏览器下载后若提示已损坏，可执行 `xattr -dr com.apple.quarantine /Applications/Avora.app`。
-- **Windows**：未签名安装包会触发 SmartScreen「Windows 已保护你的电脑」，点「更多信息」→「仍要运行」。
+打包布局：Go 共享库位于 `Avora.app/Contents/Frameworks/libavora.dylib`（Windows 为 `Avora.exe` 同目录 `avora.dll`）；内置 CLI 为 `Contents/MacOS/avora-cli` / `avora-cli.exe`。
 
 ## 本地构建
 
+工具链要求：Go ≥ 1.24.6、Flutter 3.47.7（版本号默认读取 `desktop/pubspec.yaml`，可通过参数覆盖）。
+
 ```sh
-# macOS（需要 Xcode、Go ≥ 1.24.6、Flutter 3.47.7）
-PACKAGE=1 BUILD_NAME=1.2.0 ./scripts/build-macos.sh          # 产物在 dist/
+# macOS（需 Xcode；产物输出至 dist/）
+PACKAGE=1 BUILD_NAME=2.1.11 ./scripts/build-macos.sh
 ```
 
 ```powershell
-# Windows（需要 VS 2022 C++ 工作负载、mingw-w64 gcc、Go、Flutter、Inno Setup 6）
+# Windows（需 VS 2022 C++ 工作负载、mingw-w64 gcc、Inno Setup 6；产物输出至 dist\）
 $env:CGO_ENABLED = '1'
-./scripts/build-windows.ps1 -BuildName 1.2.0 -Package          # 产物在 dist\
+./scripts/build-windows.ps1 -BuildName 2.1.11 -Package
 ```
 
-工具链版本：Go 用 `1.24.x` 最新补丁（≥ 1.24.6），Flutter 固定 `3.47.7`，在工作流 `env` 中统一修改。
+调试模式启动：macOS `./scripts/debug-macos.sh`，Windows `.\scripts\debug-windows.ps1`。
 
-## Windows 兼容性说明
+## 代码签名与公证（可选 Secrets）
 
-- `internal/durable` 在 Windows 上不再对目录执行 fsync（目录句柄无法 `FlushFileBuffers`，会返回 Access is denied，导致保存报错）；文件内容仍在 rename 前 fsync，rename 使用 `os.Rename`（MoveFileEx + REPLACE_EXISTING）。
-- `spec/testvectors/**` 通过 `.gitattributes` 保持 LF，避免 Windows 检出后向量比对失败。
-- Windows 与 macOS 任务都会运行 `go test -short ./internal/... ./cmd/...` 和 `flutter test`；Windows 上跳过依赖 POSIX 可执行权限的用例。
-- `ci-*` / `ci/**` 分支推送触发只构建不发布，用于验证打包流程，可按需删除。
+| Secret | 说明 |
+|---|---|
+| `MACOS_CERT_P12` / `MACOS_CERT_PASSWORD` / `MACOS_SIGN_IDENTITY` | Developer ID Application 证书（base64）、密码与身份名 |
+| `APPLE_ID` / `APPLE_TEAM_ID` / `APPLE_APP_PASSWORD` | `notarytool` 公证凭据（需同时配置上述 macOS 签名项） |
+| `WINDOWS_CERT_PFX` / `WINDOWS_CERT_PASSWORD` | Windows 代码签名证书（base64）与密码 |
+
+未配置证书时，macOS 自动回退为 ad-hoc 签名，Windows 不签名；配置齐全后自动启用 Hardened Runtime 并完成 `.app` / `.dmg` 公证与 staple。
+
+## 未签名构建的注意事项
+
+- **macOS**：首次打开被 Gatekeeper 拦截时，右键 App →「打开」，或前往「系统设置 → 隐私与安全性」点击「仍要打开」。若提示「已损坏」，在终端执行：
+  ```sh
+  xattr -dr com.apple.quarantine /Applications/Avora.app
+  ```
+- **Windows**：触发 SmartScreen 拦截时，点击「更多信息」→「仍要运行」。
+
+## Windows 平台说明
+
+- `internal/durable` 在 Windows 上跳过目录 `fsync`（Windows 目录句柄不支持 `FlushFileBuffers`），文件内容仍在 `os.Rename` 前完成刷盘。
+- `spec/testvectors/**` 通过 `.gitattributes` 强制 LF 行尾，避免 Windows 检出导致向量校验失败。
+- CI 在 Windows 上会自动跳过依赖 POSIX 可执行权限的测试。

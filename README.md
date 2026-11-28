@@ -1,37 +1,47 @@
 # Avora
 
-Avora 是 macOS / Windows 桌面应用：让你授权的远端服务（SaaS）调用你本机的模型——已登录的 Codex、Grok Build、Antigravity CLI，本地运行的 Ollama 模型，或你配置的 OpenAI / Anthropic 兼容 API。密钥和模型都留在本机，SaaS 只能用你允许的模型。
+Avora 是一款 macOS / Windows 桌面应用（同时提供跨平台无界面 CLI），让你授权的远端服务（SaaS）安全调用本机模型——支持 **OpenAI Codex**、**Grok Build**、**Antigravity CLI**、本地 **Ollama**，以及 **OpenAI / Anthropic 兼容 API**。
 
-## 工作原理
+API 密钥与订阅凭据始终留在本机，本机无需开放端口，SaaS 只能调用你显式授权的模型。
 
 ![Avora 架构图](docs/images/architecture.svg)
 
-桌面端主动连出到网关，本机无需开放端口。设备与网关之间使用开放协议 **LMBP 2.0**（正式版），见 [规范](docs/lmbp-spec.md)。2.0 不兼容 1.x：网关（含 SDK 实现）与桌面端必须一起升级，见 [发布说明](docs/release.md#lmbp-20-升级)。
+> 设备主动通过 **LMBP 2.0** 协议（[规范](docs/lmbp-spec.md)）连出到网关。2.0 不兼容 1.x，升级前请先阅读 [LMBP 2.0 升级说明](docs/release.md#lmbp-20-升级)。
 
 ## 快速上手
 
-1. **安装**：从 [Releases](https://github.com/tyro668/avora/releases) 下载安装包（macOS `.dmg`，Windows `setup.exe`）。安装包暂未签名，首次打开的处理方法见 [docs/release.md](docs/release.md#未签名构建的注意事项)。
-2. **添加方案**：点「添加方案」，选择 Codex、Grok Build、Antigravity CLI、OpenAI / Anthropic 兼容协议或 Ollama，填好后点「测试连接」再「保存」。
+1. **安装**：从 [Releases](https://github.com/tyro668/avora/releases) 下载对应安装包（macOS `.dmg` / Windows `setup.exe`）。首次打开如遇未签名拦截，见 [未签名构建处理方式](docs/release.md#未签名构建的注意事项)。
+2. **添加方案**：点击「添加方案」，选择模型服务并填写配置，点击「测试连接」通过后保存。
+   - **Codex / Grok Build / Antigravity CLI**：需先在本机使用官方 CLI 完成登录（如 `grok login`、`agy`），再在方案中「获取模型」。
+   - **OpenAI / Anthropic / Ollama**：填写 API 地址（及密钥）并获取模型。
 
    ![测试连接通过的方案](docs/images/guide/03-openai-tested.png)
 
-3. **连接 SaaS**：点状态栏的「立即连接 ›」，粘贴 SaaS 的地址或 `lmbp://pair?…` 链接。确认 SaaS 身份并勾选允许它使用的模型，再把显示的配对码填到 SaaS 页面上。
+3. **连接 SaaS**：点击底部状态栏「立即连接 ›」，输入 SaaS 地址或 `lmbp://pair?v=2&…` 链接，核对 SaaS 身份并勾选允许使用的模型，最后在 SaaS 页面填入配对码即可。
 
    ![确认身份并选择模型](docs/images/guide/08-pair-consent.png)
 
-4. **查看连接**：点状态栏左侧的状态标签。每个 SaaS 有自己的模型授权，可以随时断开或撤销；断线会自动重连。
+4. **管理连接与用量**：点击状态栏左侧状态标签可查看连接、调整授权模型、随时断开或撤销；点击右侧「用量统计」可查看本机近 7 天 Token 用量（本地 `audit.db` 不记录对话原文，默认保留 90 天）。
 
    ![连接列表](docs/images/guide/10-connections.png)
 
-完整图文教程（方案管理、状态说明、用量统计、常见错误等）见 **[docs/guide.md](docs/guide.md)**。
+完整图文操作与排障指南见 **[docs/guide.md](docs/guide.md)**；关闭窗口默认退至系统托盘后台运行。
 
-- 关闭窗口只隐藏界面，内核在后台运行；从系统托盘「配置」重新打开，「退出」停止。
-- 每次请求写入本机审计日志 `audit.db`（不记录对话内容，默认保留 90 天），可在「用量统计」或命令行 `avora usage`、`avora audit` 查看。
-- Codex 订阅方案按所选模型的能力接受文字和上传的图片。Grok Build 和 Antigravity CLI 接受文字，并可调用配对应用提供的工具。三类 CLI 的请求参数见规范 §16.4。
+## 支持的模型后端
 
-Grok Build 请先运行 `grok login`，Antigravity 请先运行 `agy` 完成登录，然后在方案中填写 CLI 路径并点「获取模型」。限制见 [本地后端架构](docs/backend-architecture.md#cli-后端)。
+| 类型 | 认证方式 | 能力说明 |
+|---|---|---|
+| OpenAI / Anthropic 兼容 | API Key | 文本、工具调用、多模态与完整采样参数 |
+| Ollama（本地模型） | 无需密钥 | 本机模型推理、工具调用、自动检测上下文窗口 |
+| OpenAI Codex（订阅） | 官方 CLI 登录 | 文本；模型目录声明图片能力时支持图片上传 |
+| Grok Build（CLI） | `grok login` | 文本与客户端工具调用（需 CLI 支持 `--json-schema`） |
+| Antigravity CLI | `agy` 登录 | 文本与客户端工具调用（需 CLI 支持 `--json-schema`） |
 
-## SaaS 开发者：选一个 SDK
+CLI 方案的隔离边界与限制见 [本地后端架构](docs/backend-architecture.md#cli-后端)，参数支持见 [规范 §16.4](docs/lmbp-spec.md#164-请求参数能力)。
+
+## SaaS 开发者接入
+
+接入 SDK 后即可处理配对与协议通信，业务代码直接使用官方 `openai` / `anthropic` 客户端调用：
 
 | 语言 | SDK | 示例 |
 |---|---|---|
@@ -40,13 +50,18 @@ Grok Build 请先运行 `grok login`，Antigravity 请先运行 `agy` 完成登�
 | Python（ASGI） | [sdk/python](sdk/python/README.md) | [examples/fastapi](examples/fastapi) |
 | Java（Spring Boot） | [sdk/java](sdk/java/README.md) | [examples/spring-boot-demo](examples/spring-boot-demo/README.md) |
 
-SDK 负责配对和协议，你的业务代码用官方 `openai` / `anthropic` 客户端调用即可。各实现的差异见 [docs/implementations.md](docs/implementations.md)。本机联调（假模型 + 网关 + 聊天页）：`scripts/mock-start.sh [go|node|python|java|rust]`，详见 [mock/README.md](mock/README.md)。
+- 各语言实现差异与成熟度：[docs/implementations.md](docs/implementations.md)
+- 本机一键联调（假模型 + 网关 + 聊天页）：`scripts/mock-start.sh [go|node|python|java|rust]`，见 [mock/README.md](mock/README.md)
 
-## 文档
+## 文档导航
 
-完整索引见 [docs/README.md](docs/README.md)。服务器或无桌面环境请用命令行的无界面模式：[docs/headless.md](docs/headless.md)。
+完整文档目录见 **[docs/README.md](docs/README.md)**。常用入口：
 
-## 从源码构建与测试
+- 桌面端教程：[docs/guide.md](docs/guide.md) · 无界面服务器模式：[docs/headless.md](docs/headless.md)
+- LMBP 2.0 协议规范：[docs/lmbp-spec.md](docs/lmbp-spec.md) · 网关实现指南：[docs/implementers-guide.md](docs/implementers-guide.md)
+- 后端适配架构：[docs/backend-architecture.md](docs/backend-architecture.md) · 构建与发布：[docs/release.md](docs/release.md)
 
-- 构建：macOS `./scripts/build-macos.sh`，Windows `.\scripts\build-windows.ps1`（需要 Go ≥ 1.24.6、Flutter）。发布流程见 [docs/release.md](docs/release.md)。
-- 全量校验：`scripts/verify-all.sh`（14 步，覆盖各语言 SDK、mock、规范校验、互通测试和聊天页 E2E，任何跳过都判失败）。
+## 从源码构建与验证
+
+- **桌面端构建**：macOS `./scripts/build-macos.sh`，Windows `.\scripts\build-windows.ps1`（需 Go ≥ 1.24.6、Flutter），详见 [docs/release.md](docs/release.md)。
+- **全量校验**：`scripts/verify-all.sh`（覆盖路由检查、规范与测试向量、全语言 SDK / mock、互通测试及聊天页 E2E，任何跳过均判失败）。

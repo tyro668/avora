@@ -1,20 +1,17 @@
-# Desktop kernel ↔ UI contract (multi-SaaS)
+# 桌面端内核 ↔ UI 契约（多 SaaS）
 
-The Flutter app talks to the Go kernel (`cmd/avora_native`) through
-`AVORA_Start(json)` / `AVORA_Call(json)` / `AVORA_Free(ptr)`. Every reply is
-`{"ok":true,"data":…}` or `{"ok":false,"error":"…"}`. The Dart side parses
-status with `desktop/lib/status_contract.dart` (test:
-`desktop/test/status_contract_test.dart`).
+Flutter 桌面端通过 FFI（`AVORA_Start(json)` / `AVORA_Call(json)` / `AVORA_Free(ptr)`）调用 Go 内核（`cmd/avora_native`）。所有响应统一为：
 
-## Connections
+- 成功：`{"ok": true, "data": ...}`
+- 失败：`{"ok": false, "error": "..."}`
 
-One desktop can be paired with several SaaS gateways at the same time. Each
-pairing is a **binding** (`connections[].id`, a local id such as
-`b_7f3a91`). Each binding has its own device key, its own lmbp WebSocket
-session, its own model allow-list and its own concurrency cap. Device ids are
-only unique per gateway, so always address a connection by `id`.
+Dart 侧解析实现位于 `desktop/lib/status_contract.dart`（测试：`desktop/test/status_contract_test.dart`）。
 
-## `status`
+## 多连接模型
+
+单台桌面端可同时与多个 SaaS 网关配对。每条配对称为一个 **binding**（本地唯一 `connections[].id`，如 `b_7f3a91`），拥有独立的设备私钥、LMBP WebSocket 会话、模型白名单与并发上限。`device_id` 仅在同一网关内唯一，因此所有连接操作必须通过 `id` 定位。
+
+## `status` 响应结构
 
 ```json
 {
@@ -31,180 +28,93 @@ only unique per gateway, so always address a connection by `id`.
   "pair_id": "",
   "connections": [
     {
-      "id": "b_7f3a91", "saas_name": "Acme Chat", "issuer": "https://gw.acme.example", "tenant": "acme",
-      "device_id": "dev_01HZX8", "display_url": "https://chat.acme.example", "remote_url": "", "server_url": "https://gw.acme.example",
-      "state": "online", "connected": true, "remote_connected": true, "gateway_connected": true, "discovery": "ok",
-      "transport": "wss", "e2ee": true, "running_tasks": 2, "max_concurrency": 2,
-      "allow": ["ollama/*", "openai/gpt-4o-mini"], "paused": false, "last_error": "", "paired_at": "2026-10-01T09:12:00Z"
-    },
-    {
-      "id": "b_c20e44", "saas_name": "Beta Notes", "issuer": "https://lmbp.beta.example", "tenant": "t_9921",
-      "state": "revoked", "connected": false, "running_tasks": 1, "max_concurrency": 1, "allow": [],
-      "last_error": "device credential rejected (revoked or unknown); pair again"
+      "id": "b_7f3a91",
+      "saas_name": "Acme Chat",
+      "issuer": "https://gw.acme.example",
+      "tenant": "acme",
+      "device_id": "dev_01HZX8",
+      "display_url": "https://chat.acme.example",
+      "remote_url": "",
+      "server_url": "https://gw.acme.example",
+      "state": "online",
+      "connected": true,
+      "remote_connected": true,
+      "gateway_connected": true,
+      "discovery": "ok",
+      "transport": "wss",
+      "e2ee": true,
+      "running_tasks": 2,
+      "max_concurrency": 2,
+      "allow": ["ollama/*", "openai/gpt-4o-mini"],
+      "paused": false,
+      "last_error": "",
+      "paired_at": "2026-10-01T09:12:00Z"
     }
-  ],
-  "connection_id": "b_7f3a91",
-  "connected": true, "remote_connected": true, "gateway_connected": true,
-  "issuer": "https://gw.acme.example", "saas_name": "Acme Chat", "tenant": "acme",
-  "device_id": "dev_01HZX8", "server_url": "https://gw.acme.example", "remote_url": "https://chat.acme.example",
-  "transport": "wss", "e2ee": true, "last_error": ""
+  ]
 }
 ```
 
-- `connections[].state` is one of:
-  - `online`
-  - `connecting`
-  - `disconnected` (paused by the user; the pairing is kept)
-  - `revoked` (the gateway rejected the device credential)
-  - `error` (the key file could not be opened, or a broken binding — see
-    below; `last_error` says why. It can always be revoked and re-paired.)
-  - `unknown` (UI only: the last status refresh failed, see `stale`)
-- `state` is decided by the LMBP session alone. `discovery` is display-only:
-  `ok` / `unavailable` (the optional `/.well-known/avora` probe of
-  `remote_url` succeeded / failed) or `none` (no `remote_url`). A missing
-  discovery document never makes a connection look offline.
-- `allow` uses `adapter/model`, `adapter/*` or `*`. An empty list denies
-  everything. New pairings start empty, and the user picks models on the
-  consent screen.
-- **Transition:** the flat fields (`connected`, `issuer`, `tenant`, …) mirror
-  the **first** connection, so older UI code keeps working. New code reads
-  `connections[]`. The flat fields will be removed after the UI migration.
-- The status bar shows `已连接 n/m`, where n is `connections_online` and m is
-  `connections_total`.
+> 兼容说明：顶层扁平字段（`connection_id`、`connected`、`issuer`、`tenant` 等）镜像首个连接供旧版兼容，新代码一律读取 `connections[]`。
 
-### Status fields added by the review fixes
+### 连接状态与告警字段
 
-| field | meaning |
-|---|---|
-| `stale` (UI-side) | Set by the desktop when a status refresh fails. Every connection is shown as `unknown` / 状态未知 and `connected=false` until a refresh succeeds. Never sent by the kernel. |
-| `cleanup_pending[]` | Data-dir relative paths of private-key files of **removed** connections that are still on disk (`bindings/<id>`, and `device_key.enc.v1.bak` for a migrated binding). Persisted in `identity.json` as `pending_cleanup` and retried at every start. |
-| `cleanup_errors[]` | Why those deletions (and orphan key dirs) failed last time. |
-| `warning` | Present while `cleanup_pending` or orphan leftovers exist; stays until a retry succeeds. |
-| `storage_warning` | The last `identity.json` write was committed and verified, but the directory fsync failed (durability not guaranteed). |
-| `adapter_storage_warning` | Same for `adapters.enc`. If an `adapters.enc` save cannot be verified, the previous content is written back. If that also fails, adapter changes are refused until restart. |
-| `connection_revoke` reply `removed: true` | The connection is gone. A `warning` in the same reply means the key cleanup failed; the UI shows two results (已移除连接 / 本机私钥清理失败). |
+- **`connections[].state`**：仅由 LMBP 会话状态决定（`discovery` 的 `ok` / `unavailable` / `none` 仅供展示，不影响在线判断）：
+  - `online`：会话在线，可承接任务。
+  - `connecting`：建连或自动重连中。
+  - `disconnected`：用户主动暂停（保留配对）。
+  - `revoked`：网关已吊销设备凭据。
+  - `error`：本地密钥缺失或绑定损坏（详见 `last_error`，可随时撤销重建）。
+  - `unknown`：仅 UI 侧在轮询失败（`stale = true`）时展示。
+- **`allow` 规则**：支持 `adapter/model`、`adapter/*`、`*`；空数组表示全部拒绝（新配对默认空，由同意页勾选）。
+- **告警与清理字段**：
+  - `cleanup_pending[]` / `cleanup_errors[]` / `warning`：已撤销连接未能立即删除的私钥路径（持久化于 `identity.json` 的 `pending_cleanup`，每次启动自动重试）；存在未清理项时顶层展示告警条。
+  - `storage_warning` / `adapter_storage_warning`：`identity.json` 或 `adapters.enc` 已校验落盘但目录 `fsync` 失败；若 `adapters.enc` 回读校验失败则回滚旧内容，回滚亦失败时拒绝后续方案变更直至重启。
 
-**Broken bindings.** A binding whose key cannot be loaded (e.g. a v1
-migration whose `device_key.enc` no longer exists) is kept in `connections[]`
-with `state: "error"` instead of blocking startup. Only a missing file
-(`ENOENT`) is treated that way; a permission or I/O error while reading the
-v1 key aborts the migration without changing anything, and the next start
-retries it.
+## FFI 动作一览
 
-## Actions
-
-| action | parameters | effect |
+| 动作 | 关键参数 | 说明 |
 |---|---|---|
-| `pair_start` / `pair_prepare` | `remote_url` or `link` (lmbp://pair) | Verifies the gateway's signed metadata. Returns `{pair_id, consent, available_models}`. Allowed while other SaaS are paired. A second binding to the same gateway + tenant is rejected. |
-| `pair_approve` | `pair_id`, `allow[]`, `max_concurrency?` | Takes the user's consent and model choice, then returns `user_code` |
-| `pair_deny` / `pair_cancel` / `pair_status` | `pair_id` (default: latest) | |
-| `connections_list` | | `{connections:[…]}` |
-| `connection_disconnect` / `connection_connect` | `connection_id` | Pauses or resumes one SaaS; keys are kept |
-| `connection_revoke` (legacy: `disconnect`) | `connection_id` (optional when exactly one) | Stops that session and deletes its local device keys. Other SaaS keep running. |
-| `connection_policy_set` | `connection_id`, `policy:{allow?, max_concurrency?}` | **Patch:** only the fields present change (allow-only keeps `max_concurrency`, and vice versa). The UI sends `allow` only and keeps wildcards, disabled-adapter models and unknown entries it did not touch. A concurrency change applies to the running session (`models.update.max_concurrency`) without reconnecting and is used by every later hello; a change made during a reconnect handshake is re-sent after the welcome. |
-| `pair_approve` failure | The consent request stays retryable: `pair_status` keeps `state: "consent"` with the same `pair_id`, and `pair_approve` can be sent again. While the request is in flight the state is `approving`. The UI retries on the same page, or restarts pairing when the state is not `consent`. |
-| `usage_stats` / `audit_list` | `filter{gateway, saas_name, tenant, connection_id, …}`, or a top-level `connection_id` | `group_by: ["saas"]` gives one bucket per gateway + tenant |
+| `pair_start` / `pair_prepare` | `remote_url` 或 `link`（`lmbp://pair?v=2&…`） | 校验网关签名元数据，返回 `{pair_id, consent, available_models}`；拒绝同网关同租户重复配对 |
+| `pair_approve` | `pair_id`, `allow[]`, `max_concurrency?` | 提交用户同意与模型白名单，返回 `user_code`；失败时保持 `consent` 状态可直接重试 |
+| `pair_deny` / `pair_cancel` / `pair_status` | `pair_id`（默认最近一次） | 拒绝、取消或查询配对进度 |
+| `connections_list` | — | 返回 `{connections: [...]}` |
+| `connection_disconnect` / `connection_connect` | `connection_id` | 暂停或恢复指定连接，保留设备私钥 |
+| `connection_revoke`（旧名 `disconnect`） | `connection_id` | 停止会话并删除私钥；返回 `removed: true`，若私钥清理失败同附 `warning` |
+| `connection_policy_set` | `connection_id`, `policy: {allow?, max_concurrency?}` | **增量更新（Patch）**：仅修改传入字段；并发调整通过 `models.update` 实时生效无需重连 |
+| `backends` / `login_status` | — | 获取后端描述表与 CLI 登录状态 |
+| `list_adapters` / `create_adapter` / `update_adapter` / `delete_adapter` / `test_adapter` | 方案字段 / `id` | 方案增删改查与连接探测 |
+| `usage_stats` / `audit_list` / `audit_purge` | `filter{gateway, saas_name, tenant, connection_id, ...}`, `group_by` | 审计与用量查询；`group_by: ["connection"]` 按 `gateway + tenant + device_id` 聚合 |
 
-## Limits
+## 并发与公平调度
 
-- The global `max_concurrency` (default 4) is shared by all connections.
-- The per-connection cap is `policy.max_concurrency`.
-- **Fair share:** with n active connections, each connection is guaranteed
-  max(1, global/n) slots. A connection can go above its share only while the
-  slots still owed to the other connections stay free.
-- Running tasks are keyed by `(connection id, task id)`. Two gateways can
-  use the same `task_id` without colliding.
+- 全局并发上限 `max_concurrency`（默认 `4`）由全部活跃连接共享，单个连接另受 `policy.max_concurrency` 约束。
+- **公平份额**：`n` 个活跃连接各自保证 `max(1, global / n)` 个槽位，仅在其他连接仍有空闲配额时可借用。
+- 运行中任务以 `(connection_id, task_id)` 为复合键，避免多网关 `task_id` 冲突。
 
-## Storage (`identity.json` v2)
+## 持久化、迁移与提交顺序
 
-```json
-{"version":2,"data_key":"…","journal_key":"…","bindings":[
-  {"id":"b_7f3a91","device_id":"dev_01HZX8","issuer":"https://gw.acme.example","tenant":"acme","saas_name":"Acme Chat",
-   "remote_url":"https://chat.acme.example","key_file":"bindings/b_7f3a91/device_key.enc","paired_at":"…","policy":{"allow":["ollama/*"]}}]}
-```
+### `identity.json` v2 与 v1 迁移
 
-**Migration from v1.** A v1 install (`device_id` plus `device_key.enc`) is
-migrated on the first start:
-1. `identity.json` is copied to `identity.json.v1.bak`.
-2. `device_key.enc` is copied to `device_key.enc.v1.bak`.
-3. The key is copied to the new binding file and verified byte for byte.
-4. The new `identity.json` is written, and the v1 `device_key.enc` is removed.
-   The backup copy stays.
+`identity.json` v2 保存 `data_key`、`journal_key` 与 `bindings[]`（每个绑定指向独立 `bindings/<id>/device_key.enc`）。首次从 v1 升级时自动备份 `identity.json.v1.bak` 与 `device_key.enc.v1.bak`，逐字节校验迁移密钥后写入 v2，并默认保留 `allow: ["*"]`；撤销该迁移绑定时会一并清理 v1 密钥备份。
 
-The migrated binding keeps serving every local model (`allow: ["*"]`), as it
-did before. Revoking that binding also deletes the v1 key backup.
+若迁移绑定对应的密钥文件缺失（`ENOENT`），该连接以 `state: "error"` 保留展示而不阻塞启动；若遇权限或 I/O 错误则中止迁移等待下次重试。
 
-## Commit order and failures
+### 先落盘后生效（`durable.Write`）
 
-Every change is written to `identity.json` first and applied to the running
-kernel only after the write. `durable.Write` reports how far it got:
+所有状态变更均先原子写盘，再应用到内存内核：
 
-- **not committed** (failure before or at the rename): the old file is intact.
-  The change is not applied. A new pairing's key file is deleted, and a
-  revoke releases the connection again.
-- **committed, directory sync failed**: the file is read back. If it holds
-  the new state, the write counts as committed and `storage_warning` is set.
-  If it holds the old state, the write counts as not committed.
-- **uncertain** (the read-back fails or shows neither state): nothing
-  destructive happens.
-  - A pairing keeps its key file; at the next start the disk decides, and
-    orphan cleanup removes the key if it is unreferenced.
-  - A revoke leaves the connection closing (no new tasks) and keeps its
-    keys. Retrying the revoke completes it.
+- **未提交**（重命名前失败）：原文件完好，不应用内存变更，清理新建密钥文件。
+- **已提交但目录 `fsync` 失败**：回读确认已生效后设置 `storage_warning`。
+- **状态不确定**（回读异常）：不做破坏性删除；后续任何变更前先从磁盘 `reconcile` 对齐内存状态，防止覆盖已落盘变更。
 
-After an uncertain write the kernel **reconciles before any further change**
-(pairing, policy, pause/connect, revoke): it re-reads `identity.json` and
-makes its in-memory bindings match the disk, so a later change can never
-write back a binding the disk already dropped. While the file cannot be read,
-every change is refused with an error. A connection closed by an uncertain
-revoke stays closed: a retry that fails before writing does not reopen it,
-and if reconcile shows the revoke landed, the retry reports `removed: true`.
-The v1 migration uses the same phases: it never deletes a key copy that a
-committed v2 file may reference.
+典型动作顺序：
+- **配对**：写私钥 → 写 `identity.json` → 启动连接（启动失败则回滚删除绑定）。
+- **撤销**：停止接新任务（有运行任务时拒绝）→ 从 `identity.json` 移除绑定并记入 `pending_cleanup` → 停会话待任务结束 → 删密钥文件 → 清除 `pending_cleanup`。
+- **暂停 / 策略变更**：写 `identity.json` → 应用到运行时（应用失败则写回旧状态）。
+- **任务清理**：远端吊销或内核停止时取消在途任务；瞬时断线保留任务待续传。`models.update` 在单锁下串行发送，防止旧并发覆盖新值。
 
-`models.update` announcements are serialized: the config is read and sent
-under one lock, so a stale concurrency value cannot overtake a newer one.
+## 线程模型与方案命名
 
-The cleanup `warning` is shown in the app's shared outer layout, so it stays
-visible on the pairing page after the last connection is revoked.
-
-Order per action:
-- **Pairing:** key file → `identity.json` → start link. If the link fails, the
-  binding is removed again. If that rollback write also fails, the binding
-  stays as a broken binding.
-- **Revoke:** stop admitting tasks (refused while tasks run) → `identity.json`
-  without the binding and with its key paths in `pending_cleanup` → stop the
-  session and wait for task cleanup → delete files → drop the deleted paths
-  from `pending_cleanup`.
-- **Pause and policy:** `identity.json` → apply. If applying fails, the old
-  state is written back. If that rollback write fails too, the error says so;
-  runtime state matches the disk, and the next start applies the saved
-  setting.
-
-On a remote revoke (credential rejected) or a kernel stop, the connection's
-in-flight tasks are cancelled. A transient disconnect keeps them for resume.
-
-## Threading
-
-- `status` and `list_adapters` are polled from a background isolate, never
-  on the UI thread.
-- `test_adapter`, `codex_models`, `create_adapter` / `update_adapter` (model
-  probes) and the network part of `pair_approve` run without the kernel's
-  global lock, so status stays responsive while they wait.
-- `stop` closes the audit log. The next `start` opens `audit.db` in its own
-  `data_dir`.
-
-## Usage and audit
-
-- `group_by: ["connection"]` returns one bucket per gateway + tenant + device
-  id (`connection`, `connection_gateway`, `connection_tenant`). Device ids are
-  only unique per gateway.
-- `e2ee` in audit records is true for tasks that arrived end-to-end encrypted,
-  even though the run is decrypted before it executes.
-
-## Scheme (adapter) names
-
-- Names are unique among schemes, compared trimmed and case-insensitively. `adapter_create` / `adapter_update` (full or partial) reject a name used by another scheme with an error containing `scheme name already exists`; a scheme may keep its own name in any case.
-- An empty name gets the default: the first model itself when free (e.g. `gpt-6.1-sol`), otherwise `<model>_<n>` with the smallest free `n >= 2` (`gpt-6.1-sol_2`, `gpt-6.1-sol_3`, …). The desktop editor shows the same default for a new scheme and keeps it in step with the chosen model until the user types a name.
-- Older `adapters.enc` files with repeated names still load; later duplicates (by id) are shown as `name (2)`, `name (3)`, … and that name is saved on the next adapter change.
-- Display only: the connection model dialog, consent checklist and connection tile show scheme names (`schemeLabels`, model as secondary text); `allow` keeps the `adapter/model` ids. The device advertises names to gateways as `model_names` (lmbp-spec §16.1); requests still use the ids.
+- **非阻塞轮询**：`status` 与 `list_adapters` 在后台 Isolate 轮询，不阻塞 UI 线程；`test_adapter`、模型探测与 `pair_approve` 网络请求均在内核全局锁外执行。
+- **方案名唯一性**：去除首尾空白后大小写不敏感判重，冲突返回 `scheme name already exists`；留空时默认取首个模型名（重名自动加 `_2`、`_3`）。名称仅用于展示（设备通过 `model_names` 通告给网关），`allow` 与推理请求始终使用 `adapter/model` ID。
+- **审计标记**：即使任务在执行前已解密，端到端加密任务的审计记录仍标记 `e2ee: true`。

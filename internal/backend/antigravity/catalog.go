@@ -10,22 +10,37 @@ import (
 )
 
 func (a *Adapter) Catalog(ctx context.Context) ([]backend.ModelInfo, error) {
-	o, cleanup, err := a.prepareWorkspace()
+	w, cleanup, err := a.prepareWorkspace()
 	if err != nil {
 		return nil, err
 	}
 	defer cleanup()
-	return readCatalog(ctx, o)
+	return readCatalog(ctx, w)
 }
 
 // The models subcommand reads account metadata without starting an agent.
-func readCatalog(ctx context.Context, o cliruntime.Options) ([]backend.ModelInfo, error) {
-	o.Args = []string{"models"}
-	data, err := cliruntime.Output(ctx, o)
+func readCatalog(ctx context.Context, w cliWorkspace) ([]backend.ModelInfo, error) {
+	data, diagnostic, err := cliruntime.OutputWithDiagnostics(ctx, w.command("models"))
 	if err != nil {
-		return nil, fmt.Errorf("Antigravity model discovery failed: %w", err)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, catalogError(diagnostic, err)
 	}
 	return parseCatalog(string(data))
+}
+
+func catalogError(diagnostic string, err error) error {
+	// Raw stderr can contain account details. Return only known, actionable causes.
+	message := strings.ToLower(diagnostic)
+	switch {
+	case strings.Contains(message, "please sign in"), strings.Contains(message, "not authenticated"):
+		return backend.Failure("AUTH_REQUIRED: run agy in a terminal and sign in, then fetch models again")
+	case strings.Contains(message, "gemini_dir") && (strings.Contains(message, "not defined") || strings.Contains(message, "unknown flag")):
+		return backend.Failure("CAPABILITY_UNSUPPORTED: update Antigravity CLI to a version that supports --gemini_dir")
+	default:
+		return fmt.Errorf("Antigravity model discovery failed: %w (run agy models in a terminal for details)", err)
+	}
 }
 
 // agy publishes pinned effort variants as model IDs. Offer only sibling

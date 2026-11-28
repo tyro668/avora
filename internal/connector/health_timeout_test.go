@@ -3,16 +3,23 @@ package connector
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestSlowCLIRemainsAvailableAfterManualTest(t *testing.T) {
-	// The official CLI's global configuration is unrelated to this fixture.
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	configDir := filepath.Join(home, ".gemini", "config")
+	if err := os.MkdirAll(configDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, "mcp_config.json"), []byte(`{"mcpServers":{"docs":{"command":"fixture-mcp"}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	oldInterval, oldKick, oldRound := healthInterval, healthKick, healthRound
 	kick, rounds := make(chan struct{}), make(chan struct{}, 4)
 	healthInterval, healthKick, healthRound = time.Hour, kick, func() { rounds <- struct{}{} }

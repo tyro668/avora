@@ -25,7 +25,7 @@ func TestMain(m *testing.M) {
 		fmt.Println("--agent --disable-slash-commands --sandbox --input-format --output-format --json-schema")
 		os.Exit(0)
 	}
-	if len(os.Args) > 1 && os.Args[1] == "models" {
+	if len(os.Args) == 3 && strings.HasPrefix(os.Args[1], "--gemini_dir=") && os.Args[2] == "models" {
 		time.Sleep(6 * time.Second)
 		fmt.Println("gemini-3.8-flash-high\tGemini 3.8 Flash (High)")
 		os.Exit(0)

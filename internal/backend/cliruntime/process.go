@@ -76,27 +76,47 @@ func Exchange(ctx context.Context, o Options, initial []byte, consume func([]byt
 }
 
 type boundedBuffer struct {
-	bytes.Buffer
+	buf   bytes.Buffer
 	limit int
 }
 
 func (b *boundedBuffer) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > b.limit {
+	if b.buf.Len()+len(p) > b.limit {
 		return 0, errors.New("CLI output limit exceeded")
 	}
-	return b.Buffer.Write(p)
-}
-func Output(ctx context.Context, o Options) ([]byte, error) {
-	return output(ctx, o, false)
+	return b.buf.Write(p)
 }
 
-func output(ctx context.Context, o Options, includeStderr bool) ([]byte, error) {
-	p := Command(ctx, o)
-	b := &boundedBuffer{limit: 1 << 20}
-	p.Cmd.Stdout = b
-	if includeStderr {
-		p.Cmd.Stderr = b
+func Output(ctx context.Context, o Options) ([]byte, error) {
+	return runOutput(ctx, o, &boundedBuffer{limit: MaxLine}, io.Discard)
+}
+
+// OutputWithDiagnostics keeps model listings on stdout separate from CLI
+// progress on stderr. Use the diagnostic tail only to classify known errors.
+func OutputWithDiagnostics(ctx context.Context, o Options) ([]byte, string, error) {
+	var diagnostics diagnosticTail
+	out, err := runOutput(ctx, o, &boundedBuffer{limit: MaxLine}, &diagnostics)
+	if err != nil {
+		return out, diagnostics.buf.String(), err
 	}
+	return out, "", nil
+}
+
+type diagnosticTail struct{ buf bytes.Buffer }
+
+func (d *diagnosticTail) Write(p []byte) (int, error) {
+	const limit = 8192
+	n := len(p)
+	p = p[max(0, n-limit):]
+	d.buf.Next(max(0, d.buf.Len()+len(p)-limit))
+	d.buf.Write(p)
+	return n, nil
+}
+
+func runOutput(ctx context.Context, o Options, stdout *boundedBuffer, stderr io.Writer) ([]byte, error) {
+	p := Command(ctx, o)
+	p.Cmd.Stdout = stdout
+	p.Cmd.Stderr = stderr
 	err := p.Start()
 	if err == nil {
 		err = p.Wait()
@@ -104,7 +124,7 @@ func output(ctx context.Context, o Options, includeStderr bool) ([]byte, error) 
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	return b.Bytes(), err
+	return stdout.buf.Bytes(), err
 }
 func Environment(extra ...string) []string {
 	return EnvironmentFor(runtime.GOOS, os.Environ(), extra...)
@@ -175,7 +195,8 @@ func helpText(ctx context.Context, o Options) (string, error) {
 	o.Args = append(append([]string(nil), o.Args...), "--help")
 	// Go-based CLIs commonly print --help to stderr. Only capture it for
 	// capability discovery, before a prompt or credential is supplied.
-	data, err := output(ctx, o, true)
+	help := &boundedBuffer{limit: MaxLine}
+	data, err := runOutput(ctx, o, help, help)
 	if err != nil {
 		return "", fmt.Errorf("CLI capability check failed: %w", err)
 	}

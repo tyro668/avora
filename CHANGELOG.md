@@ -1,6 +1,18 @@
 # 更新记录
 
-## 未发布
+## 2.1.14
+
+- 修复 AGY 模型在 Sophon 对话中报 `unknown Antigravity step type` 的问题。Avora 识别 AGY 的 `finish` 步骤，继续读取最终回复及客户端工具调用，并支持根据工具返回值完成下一轮对话。
+
+## 2.1.13
+
+- 修复已登录 AGY 的用户在 2.1.12 中获取模型和测试连接时遇到 `exit status 1` 的问题。Avora 使用 AGY 的独立配置目录并保留系统登录环境。登录已失效时，模型目录会提示在终端登录。
+
+## 2.1.12
+
+- 修复 Antigravity 方案在启用了全局 MCP 时测试连接和对话报 `POLICY_DENIED` 的问题。Avora 启动的 AGY 使用独立配置目录，个人 MCP 可以继续启用。
+
+## 2.1.11
 
 - Antigravity CLI（`agy`）方案支持调用配对应用提供的工具，可以接收执行结果并继续多步任务。
 - 修复配置了全局 MCP 时，Avora 错误拦截 Antigravity 模型目录和登录状态查询的问题。

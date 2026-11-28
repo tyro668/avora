@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -59,44 +58,45 @@ func Definition() backend.Definition {
 		},
 	}
 }
-func (a *Adapter) prepareWorkspace() (cliruntime.Options, func(), error) {
+
+type cliWorkspace struct {
+	cliruntime.Options
+	geminiDir string
+}
+
+// AGY parses global options before the subcommand. Its top-level --help is
+// independent of the profile and can be cached per executable.
+func (w cliWorkspace) command(args ...string) cliruntime.Options {
+	o := w.Options
+	o.Args = append([]string{"--gemini_dir=" + w.geminiDir}, args...)
+	return o
+}
+
+func (a *Adapter) prepareWorkspace() (cliWorkspace, func(), error) {
 	bin, err := cliruntime.Resolve(a.config.Executable, "Antigravity")
 	if err != nil {
-		return cliruntime.Options{}, nil, err
+		return cliWorkspace{}, nil, err
 	}
 	dir, err := cliruntime.Workspace("antigravity")
 	if err != nil {
-		return cliruntime.Options{}, nil, err
+		return cliWorkspace{}, nil, err
 	}
-	cleanup := func() { _ = os.RemoveAll(dir) }
-	// agy keeps credentials and its keyring under the real HOME, so HOME
-	// stays; scratch files go to the private workspace instead of the shared
-	// temporary directory.
-	tmp := filepath.Join(dir, ".tmp")
-	if err = os.MkdirAll(tmp, 0700); err != nil {
-		cleanup()
-		return cliruntime.Options{}, nil, err
-	}
-	env := cliruntime.Environment()
-	keys := []string{"TMPDIR"}
-	if runtime.GOOS == "windows" {
-		keys = []string{"TEMP", "TMP"}
-	}
-	for _, k := range keys {
-		env = cliruntime.SetEnv(env, k, tmp)
-	}
-	return cliruntime.Options{Executable: bin, Dir: dir, Env: env}, cleanup, nil
-}
-
-func (a *Adapter) checkInference(ctx context.Context, o cliruntime.Options, requiredFlags []string) error {
-	home, err := a.userHomeDir()
+	// Keep the CLI profile outside the agent's working tree.
+	profile, err := os.MkdirTemp("", "avora-antigravity-profile-*")
 	if err != nil {
-		return err
+		_ = os.RemoveAll(dir)
+		return cliWorkspace{}, nil, err
 	}
-	if err := checkCustomizations(home); err != nil {
-		return err
+	cleanup := func() {
+		_ = os.RemoveAll(profile)
+		_ = os.RemoveAll(dir)
 	}
-	return cliruntime.CheckFlags(ctx, o, requiredFlags...)
+	env, err := a.profileEnvironment(profile, filepath.Join(dir, ".tmp"))
+	if err != nil {
+		cleanup()
+		return cliWorkspace{}, nil, err
+	}
+	return cliWorkspace{Options: cliruntime.Options{Executable: bin, Dir: dir, Env: env}, geminiDir: profile}, cleanup, nil
 }
 
 func writeInferenceAgent(dir string) error {
@@ -128,15 +128,15 @@ func parseModels(text string) ([]string, error) {
 }
 func (a *Adapter) Probe(ctx context.Context) backend.Health {
 	return backend.ProbeCLI(ctx, a.config, func(ctx context.Context) ([]string, error) {
-		o, cleanup, err := a.prepareWorkspace()
+		w, cleanup, err := a.prepareWorkspace()
 		if err != nil {
 			return nil, err
 		}
 		defer cleanup()
-		if err := a.checkInference(ctx, o, toolFlags); err != nil {
+		if err := cliruntime.CheckFlags(ctx, w.Options, toolFlags...); err != nil {
 			return nil, err
 		}
-		models, err := readCatalog(ctx, o)
+		models, err := readCatalog(ctx, w)
 		return backend.ModelIDs(models), err
 	})
 }
@@ -145,7 +145,7 @@ func (a *Adapter) Execute(ctx context.Context, r lmbp.TaskRun, out *backend.Emit
 	if err != nil {
 		return nil, err
 	}
-	o, cleanup, err := a.prepareWorkspace()
+	w, cleanup, err := a.prepareWorkspace()
 	if err != nil {
 		return nil, err
 	}
@@ -154,12 +154,12 @@ func (a *Adapter) Execute(ctx context.Context, r lmbp.TaskRun, out *backend.Emit
 	if tools != nil {
 		requiredFlags = toolFlags
 	}
-	if err := a.checkInference(ctx, o, requiredFlags); err != nil {
+	if err := cliruntime.CheckFlags(ctx, w.Options, requiredFlags...); err != nil {
 		return nil, err
 	}
 	model := r.Model
 	if effort := Definition().Effort(a.config.ReasoningEffort); effort != "" {
-		catalog, err := readCatalog(ctx, o)
+		catalog, err := readCatalog(ctx, w)
 		if err != nil {
 			return nil, err
 		}
@@ -168,10 +168,10 @@ func (a *Adapter) Execute(ctx context.Context, r lmbp.TaskRun, out *backend.Emit
 			return nil, err
 		}
 	}
-	if err := writeInferenceAgent(o.Dir); err != nil {
+	if err := writeInferenceAgent(w.Dir); err != nil {
 		return nil, err
 	}
-	o.Args = []string{"--agent", agentName, "--disable-slash-commands", "--sandbox", "--input-format", "stream-json", "--output-format", "stream-json", "--model", model, "--print-timeout", "10m"}
+	o := w.command("--agent", agentName, "--disable-slash-commands", "--sandbox", "--input-format", "stream-json", "--output-format", "stream-json", "--model", model, "--print-timeout", "10m")
 	if tools != nil {
 		schemaPath := filepath.Join(o.Dir, "response.schema.json")
 		if err := os.WriteFile(schemaPath, []byte(tools.ResponseSchema()), 0600); err != nil {
@@ -224,6 +224,27 @@ type stream struct {
 	structuredOutput json.RawMessage
 }
 
+type streamStep struct {
+	Session  string `json:"conversation_id"`
+	Type     string `json:"step_type"`
+	Tool     string `json:"tool_name"`
+	Text     string `json:"text_delta"`
+	ToolInfo *struct {
+		Name string `json:"name"`
+	} `json:"tool_info"`
+	SubagentInfo *struct{} `json:"subagent_info"`
+}
+
+func (step streamStep) hasLocalAction() bool {
+	if step.SubagentInfo != nil || (step.ToolInfo != nil && step.ToolInfo.Name != "finish") {
+		return true
+	}
+	if step.Type == "tool" {
+		return step.Tool != "finish"
+	}
+	return step.Tool != "" && step.Tool != "finish"
+}
+
 func (s *stream) consume(line []byte) error {
 	var e struct {
 		Event   string `json:"event"`
@@ -232,12 +253,7 @@ func (s *stream) consume(line []byte) error {
 			Agent string `json:"agent"`
 			Cwd   string `json:"cwd"`
 		} `json:"init"`
-		Step struct {
-			Session string `json:"conversation_id"`
-			Type    string `json:"step_type"`
-			Tool    string `json:"tool_name"`
-			Text    string `json:"text_delta"`
-		} `json:"step_update"`
+		Step   streamStep `json:"step_update"`
 		Result struct {
 			Session          string          `json:"conversation_id"`
 			Status           string          `json:"status"`
@@ -287,6 +303,9 @@ func (s *stream) consume(line []byte) error {
 		if e.Step.Session != s.session {
 			return backend.Failure("PROTOCOL_MISMATCH: unexpected Antigravity session")
 		}
+		if e.Step.hasLocalAction() {
+			return backend.Failure("POLICY_DENIED: Antigravity attempted a local action")
+		}
 		switch e.Step.Type {
 		case "agent_response":
 			if s.structured {
@@ -296,13 +315,11 @@ func (s *stream) consume(line []byte) error {
 				return err
 			}
 			s.text.WriteString(e.Step.Text)
-		case "tool":
-			if e.Step.Tool != "finish" {
-				return backend.Failure("POLICY_DENIED: Antigravity attempted a local action")
-			}
-		case "user_input", "checkpoint":
+		case "user_input", "checkpoint", "tool", "finish":
+			// A native finish step precedes the result carrying structured_output.
+			// Wait for that result even when the step itself is marked DONE.
 		default:
-			return backend.Failure("PROTOCOL_MISMATCH: unknown Antigravity step type")
+			return backend.Failure(fmt.Sprintf("PROTOCOL_MISMATCH: unknown Antigravity step type %.64q", e.Step.Type))
 		}
 	case "result":
 		if !s.initialized {

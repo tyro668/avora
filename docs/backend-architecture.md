@@ -55,16 +55,16 @@ Avora 读取 `model/list` 的 `inputModalities`，只为声明 `image` 的模型
 
 ### Antigravity
 
-「获取模型」和登录状态查询在私有工作区执行 `agy models`，读取当前账号的模型目录。该子命令无需启动 agent，也无需推理参数。
+「获取模型」、登录状态、方案探测和推理共用同一套配置。每次操作创建独立的 Gemini 配置目录和工作区，结束后清理。目录查询执行 `agy --gemini_dir=<配置目录> models`。该参数必须位于子命令前。方案探测还会核对当前 CLI 的推理参数及选定模型。
 
-`agy --agent avora-inference --disable-slash-commands --sandbox --input-format stream-json --output-format stream-json`。私有 agent 只保留 `finish`。`init` 必须选中该 agent 且工作目录正确，之前的任何输出都是 `POLICY_DENIED`；写入一条请求后关闭 stdin。临时文件目录（`TMPDIR`，Windows 为 `TEMP`/`TMP`）指向私有工作区。
+`agy --gemini_dir=<配置目录> --agent avora-inference --disable-slash-commands --sandbox --input-format stream-json --output-format stream-json`。私有 agent 只保留 `finish`。`init` 必须选中该 agent 且工作目录正确，之后才允许发送请求。写入一条请求后关闭 stdin。临时文件目录（`TMPDIR`，Windows 为 `TEMP`/`TMP`）指向私有工作区。
 
-客户端提供工具时，Avora 通过 stdin 传入本轮工具定义、分角色消息和带调用 ID 的历史结果，并用 `--json-schema` 指定私有工作区中的响应结构文件。收到同一会话的完整成功终态且 CLI 正常退出后，Avora 从 `result.structured_output` 校验并生成 LMBP `tool_calls`。工具由客户端执行，下一轮通过 `tool_call_id` 带回结果。纯文本请求仍按 `agent_response` 增量输出。
+客户端提供工具时，Avora 通过 stdin 传入本轮工具定义、分角色消息和带调用 ID 的历史结果，并用 `--json-schema` 指定私有工作区中的响应结构文件。AGY 可在最终结果前发送独立的 `finish` 步骤。Avora 继续等待同一会话的 `result` 与 CLI 正常退出，再从 `result.structured_output` 校验并生成 LMBP 回复和 `tool_calls`。工具由客户端执行，下一轮通过 `tool_call_id` 带回结果。纯文本请求仍按 `agent_response` 增量输出。
 
 隔离的限制：
 
-- `HOME` 不能替换。凭据、钥匙串和设置在 `~/.gemini` 下，替换后无法登录。agy 可能在那里保存会话历史，Avora 无法改变。
-- 方案可用性检测和实际推理都会检查全局 hooks、MCP、插件、规则和技能。发现会影响推理隔离的自定义配置时，Avora 返回 `POLICY_DENIED` 和对应路径。
+- `--gemini_dir` 指向工作区以外的临时目录，个人 Gemini 配置中的 MCP、hooks、插件、规则和会话记录留在原处。AGY 保留系统用户的主目录和登录环境。
+- 登录由 AGY 管理。Linux 桌面保留访问 Secret Service 所需的会话环境。如果官方 CLI 使用文件保存登录，Avora 只将已有的 `antigravity-oauth-token` 链接到临时 Gemini 目录，刷新仍由 CLI 写回原文件。参见 [Antigravity 登录文档](https://antigravity.google/docs/install/?tab=cli)。
 - 工具步骤在执行后才报告。私有 agent 不提供工具，`--sandbox` 再限制终端；若仍出现工具步骤，任务立即中止，但已执行的动作无法撤回。
 
 这些限制依赖官方 CLI 的语义，不是操作系统级隔离；CLI 升级后需重新验证。

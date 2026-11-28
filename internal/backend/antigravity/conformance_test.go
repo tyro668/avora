@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -41,9 +42,12 @@ func (x *wire) Unknown(w io.Writer) { x.line(w, map[string]any{"event": "future_
 
 func TestConformance(t *testing.T) {
 	clitest.Run(t, clitest.Harness{
-		Open:       func(t *testing.T) backend.Backend { return fixture(t) },
-		Model:      "m",
-		EnvAllowed: cliruntime.EnvAllowed,
+		Open:  func(t *testing.T) backend.Backend { return fixture(t) },
+		Model: "m",
+		EnvAllowed: func(key string) bool {
+			return cliruntime.EnvAllowed(key) || key == "AGY_CLI_DISABLE_AUTO_UPDATE" ||
+				runtime.GOOS == "linux" && (key == "DBUS_SESSION_BUS_ADDRESS" || key == "XDG_RUNTIME_DIR")
+		},
 		NotApplicable: map[string]string{
 			"length":      "agy result has no max-token status",
 			"exposed":     "init precedes the prompt; see TestInitIsTheManifest",

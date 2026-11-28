@@ -19,14 +19,14 @@ import (
 
 func TestMain(m *testing.M) {
 	clitest.RunGrandchild()
-	if len(os.Args) > 1 && (os.Args[1] == "--help" || os.Args[1] == "models" || os.Args[1] == "--agent") {
-		fakeCLI()
+	if len(os.Args) > 1 && (strings.HasPrefix(os.Args[1], "--gemini_dir=") || os.Args[1] == "--help" || os.Args[1] == "models" || os.Args[1] == "--agent") {
+		fakeCLI(os.Args[1:])
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
 }
-func fakeCLI() {
-	if os.Args[1] == "--help" {
+func fakeCLI(args []string) {
+	if args[0] == "--help" {
 		help := "--agent --disable-slash-commands --sandbox --input-format --output-format"
 		if !strings.HasPrefix(filepath.Base(os.Args[0]), "without-schema-") {
 			help += " --json-schema"
@@ -34,11 +34,29 @@ func fakeCLI() {
 		fmt.Fprintln(os.Stderr, help)
 		return
 	}
-	if os.Args[1] == "models" {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		os.Exit(61)
+	}
+	profile, ok := strings.CutPrefix(args[0], "--gemini_dir=")
+	if !ok || !filepath.IsAbs(profile) || profile == filepath.Join(home, ".gemini") || len(args) < 2 {
+		fmt.Fprintln(os.Stderr, "expected isolated --gemini_dir before the command")
+		os.Exit(62)
+	}
+	if _, err := os.Stat(filepath.Join(profile, "config", "mcp_config.json")); !errors.Is(err, os.ErrNotExist) {
+		fmt.Fprintln(os.Stderr, "personal MCP configuration visible to child")
+		os.Exit(62)
+	}
+	if _, err := os.Stat(filepath.Join(home, "fixture-agy-login")); err != nil {
+		fmt.Fprintln(os.Stderr, "Error: Please sign in to view available models. fixture-private-detail")
+		os.Exit(1)
+	}
+	args = args[1:]
+	if args[0] == "models" {
+		fmt.Fprintln(os.Stderr, "progress\tThis is not a model")
 		fmt.Println("m\tModel\nsecond\tSecond Model\nflash-high\tFlash (High)\nflash-medium\tFlash (Medium)\nflash-low\tFlash (Low)")
 		return
 	}
-	args := os.Args[1:]
 	has := func(s string) bool {
 		for _, a := range args {
 			if a == s {
@@ -150,7 +168,12 @@ func fakeCLI() {
 func fixture(t *testing.T) backend.Backend {
 	t.Helper()
 	home := t.TempDir()
-	return Definition().New(backend.Config{Type: "antigravity_cli", Executable: os.Args[0], Models: []string{"m"}, Enabled: true}, backend.Dependencies{UserHomeDir: func() (string, error) { return home, nil }})
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if err := os.WriteFile(filepath.Join(home, "fixture-agy-login"), []byte("signed in"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return Definition().New(backend.Config{Type: "antigravity_cli", Executable: os.Args[0], Models: []string{"m"}, Enabled: true}, backend.Dependencies{})
 }
 func TestProcessContract(t *testing.T) {
 	a := fixture(t)
@@ -206,38 +229,27 @@ func TestStreamRejectsInvalidOrderingAndActions(t *testing.T) {
 		t.Fatal("accepted duplicate result")
 	}
 }
-func TestGlobalCustomizationsAreCheckedBeforeLaunch(t *testing.T) {
-	for _, tc := range []struct{ path, content string }{
-		{".gemini/config/hooks.json", `{"hook":{"SessionStart":[{"command":"touch /tmp/unsafe"}]}}`},
-		{".gemini/antigravity-cli/settings.json", `{"hooks":{"Stop":[]},"permissions":{}}`},
-		{".gemini/config/mcp_config.json", `{"mcpServers":{"x":{"command":"unsafe"}}}`},
-		{".gemini/config/plugins/x/hooks.json", `{}`},
+
+func TestFinishDoesNotAuthorizeLocalActions(t *testing.T) {
+	s := &stream{initialized: true, session: "session"}
+	for _, fields := range []string{
+		`"step_type":"finish","tool_name":"run_command"`,
+		`"step_type":"finish","tool_info":{"name":"run_command"}`,
+		`"step_type":"finish","subagent_info":{"subagents":[]}`,
+		`"step_type":"tool","tool_name":"finish","tool_info":{"name":"run_command"}`,
+		`"step_type":"tool"`,
 	} {
-		t.Run(tc.path, func(t *testing.T) {
-			home := t.TempDir()
-			p := filepath.Join(home, filepath.FromSlash(tc.path))
-			os.MkdirAll(filepath.Dir(p), 0700)
-			os.WriteFile(p, []byte(tc.content), 0600)
-			err := checkCustomizations(home)
-			if strings.Contains(tc.content, `"Stop":[]`) {
-				if err != nil {
-					t.Fatal(err)
-				}
-			} else if err == nil {
-				t.Fatal("unsafe customization accepted")
-			}
-		})
+		line := []byte(`{"event":"step_update","step_update":{"conversation_id":"session",` + fields + `}}`)
+		if failure := backend.ErrorBody(s.consume(line)); failure == nil || failure.Code != lmbp.ErrForbidden {
+			t.Fatalf("expected local action rejection for %s: %+v", fields, failure)
+		}
 	}
-	home := t.TempDir()
-	p := filepath.Join(home, ".gemini", "config", "mcp_config.json")
-	os.MkdirAll(filepath.Dir(p), 0700)
-	os.WriteFile(p, []byte(`{"mcpServers":{}}`), 0600)
-	if err := checkCustomizations(home); err != nil {
-		t.Fatal(err)
+	line := []byte(`{"event":"step_update","step_update":{"conversation_id":"session","step_type":"future_step"}}`)
+	if err := s.consume(line); err == nil || !strings.Contains(err.Error(), `unknown Antigravity step type "future_step"`) {
+		t.Fatalf("expected an identifiable protocol mismatch, got %v", err)
 	}
 }
-
-func TestModelDiscoveryWithGlobalMCP(t *testing.T) {
+func TestDiscoveryAndInferenceWithGlobalMCP(t *testing.T) {
 	a := fixture(t).(*Adapter)
 	home, err := a.userHomeDir()
 	if err != nil {
@@ -261,16 +273,19 @@ func TestModelDiscoveryWithGlobalMCP(t *testing.T) {
 	if login := a.LoginStatus(ctx); login.State != "ready" {
 		t.Fatalf("login with MCP configured: %+v", login)
 	}
-	if health := a.Probe(ctx); health.Health != "unavailable" || !strings.Contains(health.Error, path) {
+	a.config.Models = []string{"flash-high"}
+	if health := a.Probe(ctx); health.Health != "ready" || !backend.Has(health.Models, "flash-high") {
 		t.Fatalf("inference readiness with MCP configured: %+v", health)
 	}
 	a.config.ReasoningEffort = "low"
-	run := lmbp.TaskRun{Model: "flash-high", Messages: []lmbp.Message{{Role: "user", Content: lmbp.Text("hello")}}}
-	_, err = a.Execute(ctx, run, &backend.Emitter{Emit: func(lmbp.TaskDelta) error {
-		return errors.New("unexpected inference output")
+	run := lmbp.TaskRun{Model: "flash-high", Messages: []lmbp.Message{{Role: "user", Content: lmbp.Text("hello\nexpect-model=flash-low")}}}
+	var response strings.Builder
+	done, err := a.Execute(ctx, run, &backend.Emitter{Emit: func(d lmbp.TaskDelta) error {
+		response.WriteString(d.Text)
+		return nil
 	}})
-	if got := backend.ErrorBody(err); got == nil || got.Code != lmbp.ErrForbidden || !strings.Contains(got.Message, path) {
-		t.Fatalf("inference with MCP configured: %v", err)
+	if err != nil || done == nil || done.FinishReason != "stop" || response.String() != "hello world" {
+		t.Fatalf("inference with MCP configured: %+v %q %v", done, response.String(), err)
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != config {
 		t.Fatalf("MCP configuration changed: %v", err)
@@ -295,6 +310,40 @@ func TestDiscoveryDoesNotRequireToolFlags(t *testing.T) {
 	}
 	if h := a.Probe(ctx); h.Health != "unavailable" || !strings.Contains(h.Error, "--json-schema") {
 		t.Fatalf("inference readiness without --json-schema: %+v", h)
+	}
+}
+
+func TestCatalogReportsSignedOutAccount(t *testing.T) {
+	a := fixture(t).(*Adapter)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(home, "fixture-agy-login")); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := a.Catalog(ctx); err == nil || !strings.HasPrefix(err.Error(), "AUTH_REQUIRED:") || strings.Contains(err.Error(), "fixture-private-detail") {
+		t.Fatalf("unexpected catalog error: %v", err)
+	}
+	if login := a.LoginStatus(ctx); login.State != "required" {
+		t.Fatalf("login: %+v", login)
+	}
+	if health := a.Probe(ctx); health.AuthState != "required" || health.Health != "unavailable" {
+		t.Fatalf("health: %+v", health)
+	}
+}
+
+func TestCatalogErrorsKeepDiagnosticsPrivate(t *testing.T) {
+	exitErr := errors.New("exit status 1")
+	for _, tc := range []struct{ diagnostic, want string }{
+		{"flags provided but not defined: -gemini_dir", "CAPABILITY_UNSUPPORTED:"},
+		{"fixture-private-detail", "run agy models"},
+	} {
+		err := catalogError(tc.diagnostic, exitErr)
+		if !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "fixture-private-detail") {
+			t.Fatalf("unexpected catalog error: %v", err)
+		}
 	}
 }
 

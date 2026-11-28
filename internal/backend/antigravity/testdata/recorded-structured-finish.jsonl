@@ -1,0 +1,5 @@
+{"event":"init","conversation_id":"session","init":{"cwd":"/home/user/project","agent":"avora-inference"}}
+{"event":"step_update","step_update":{"conversation_id":"session","state":"DONE","step_type":"user_input","step_index":0}}
+{"event":"step_update","step_update":{"conversation_id":"session","state":"DONE","step_type":"agent_response","step_index":1,"text_delta":"synthetic intermediate text"}}
+{"event":"step_update","step_update":{"conversation_id":"session","state":"DONE","step_type":"finish","step_index":2}}
+{"event":"result","result":{"conversation_id":"session","status":"SUCCESS","response":"{\"text\":\"\",\"tool_calls\":[{\"arguments\":{\"label\":\"demo\"},\"name\":\"lookup_test_value\"}]}\n","structured_output":{"text":"","tool_calls":[{"arguments":{"label":"demo"},"name":"lookup_test_value"}]},"usage":{"input_tokens":2993,"output_tokens":329,"thinking_tokens":287,"cache_read_tokens":0,"total_tokens":3322}}}

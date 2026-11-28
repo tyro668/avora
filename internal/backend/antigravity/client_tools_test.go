@@ -43,6 +43,10 @@ func playStructuredTurn(prompt, schemaPath, model string) {
 
 	// These channels can both contain JSON-looking text unrelated to the typed result.
 	fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"session","step_type":"agent_response","text_delta":"intermediate commentary"}}`)
+	if model == "finish-without-result" {
+		fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"session","step_type":"finish","state":"DONE"}}`)
+		return
+	}
 	fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"session","step_type":"tool","tool_name":"finish"}}`)
 	result := map[string]any{
 		"conversation_id": "session", "status": "SUCCESS", "response": string(reply),
@@ -108,7 +112,7 @@ func TestClientToolsContinueFromResult(t *testing.T) {
 func TestClientToolsRequireSuccessfulStructuredResult(t *testing.T) {
 	for model, code := range map[string]string{
 		"missing-structured": lmbp.ErrUpstream, "exit-after-result": lmbp.ErrUpstream,
-		"wrong-session": lmbp.ErrUpstream, "cancelled": lmbp.ErrCancelled, "partial": lmbp.ErrTimeout,
+		"wrong-session": lmbp.ErrUpstream, "cancelled": lmbp.ErrCancelled, "partial": lmbp.ErrTimeout, "finish-without-result": lmbp.ErrUpstream,
 	} {
 		t.Run(model, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -123,5 +127,29 @@ func TestClientToolsRequireSuccessfulStructuredResult(t *testing.T) {
 				t.Fatalf("failure: %+v, want %s", fail, code)
 			}
 		})
+	}
+}
+
+func TestRecordedStructuredFinish(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	run := lmbp.TaskRun{
+		Model:    "sample-recorded-structured-finish",
+		Messages: []lmbp.Message{{Role: "user", Content: lmbp.Text("Look up demo")}},
+		Tools:    []lmbp.Tool{{Type: "function", Function: lmbp.FunctionDef{Name: "lookup_test_value"}}},
+	}
+	var calls []lmbp.ToolCall
+	done, err := fixture(t).Execute(ctx, run, &backend.Emitter{Emit: func(d lmbp.TaskDelta) error {
+		if d.Text != "" {
+			t.Fatalf("unexpected intermediate text: %q", d.Text)
+		}
+		calls = append(calls, d.ToolCalls...)
+		return nil
+	}})
+	if err != nil || done == nil || done.FinishReason != "tool_calls" || len(calls) != 1 {
+		t.Fatalf("recorded turn: %+v, %v calls, %v", done, len(calls), err)
+	}
+	if calls[0].ID == "" || calls[0].Function.Name != "lookup_test_value" || calls[0].Function.Arguments != `{"label":"demo"}` {
+		t.Fatalf("unexpected client call: %+v", calls[0])
 	}
 }

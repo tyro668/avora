@@ -27,7 +27,11 @@ func TestMain(m *testing.M) {
 }
 func fakeCLI() {
 	if os.Args[1] == "--help" {
-		fmt.Fprintln(os.Stderr, "--agent --disable-slash-commands --sandbox --input-format --output-format --json-schema")
+		help := "--agent --disable-slash-commands --sandbox --input-format --output-format"
+		if !strings.HasPrefix(filepath.Base(os.Args[0]), "without-schema-") {
+			help += " --json-schema"
+		}
+		fmt.Fprintln(os.Stderr, help)
 		return
 	}
 	if os.Args[1] == "models" {
@@ -230,6 +234,67 @@ func TestGlobalCustomizationsAreCheckedBeforeLaunch(t *testing.T) {
 	os.WriteFile(p, []byte(`{"mcpServers":{}}`), 0600)
 	if err := checkCustomizations(home); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestModelDiscoveryWithGlobalMCP(t *testing.T) {
+	a := fixture(t).(*Adapter)
+	home, err := a.userHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, ".gemini", "config", "mcp_config.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const config = `{"mcpServers":{"docs":{"command":"fixture-mcp"}}}`
+	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	models, err := a.Catalog(ctx)
+	if err != nil || !backend.Has(backend.ModelIDs(models), "flash-high") {
+		t.Fatalf("catalog with MCP configured: %+v, %v", models, err)
+	}
+	if login := a.LoginStatus(ctx); login.State != "ready" {
+		t.Fatalf("login with MCP configured: %+v", login)
+	}
+	if health := a.Probe(ctx); health.Health != "unavailable" || !strings.Contains(health.Error, path) {
+		t.Fatalf("inference readiness with MCP configured: %+v", health)
+	}
+	a.config.ReasoningEffort = "low"
+	run := lmbp.TaskRun{Model: "flash-high", Messages: []lmbp.Message{{Role: "user", Content: lmbp.Text("hello")}}}
+	_, err = a.Execute(ctx, run, &backend.Emitter{Emit: func(lmbp.TaskDelta) error {
+		return errors.New("unexpected inference output")
+	}})
+	if got := backend.ErrorBody(err); got == nil || got.Code != lmbp.ErrForbidden || !strings.Contains(got.Message, path) {
+		t.Fatalf("inference with MCP configured: %v", err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != config {
+		t.Fatalf("MCP configuration changed: %v", err)
+	}
+}
+
+func TestDiscoveryDoesNotRequireToolFlags(t *testing.T) {
+	a := fixture(t).(*Adapter)
+	// Give this fake CLI its own path because flag detection is cached per executable.
+	a.config.Executable = filepath.Join(t.TempDir(), "without-schema-"+filepath.Base(os.Args[0]))
+	binary, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(a.config.Executable, binary, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	if ids, err := a.Models(ctx); err != nil || !backend.Has(ids, "m") {
+		t.Fatalf("model discovery without --json-schema: %v, %v", ids, err)
+	}
+	if h := a.Probe(ctx); h.Health != "unavailable" || !strings.Contains(h.Error, "--json-schema") {
+		t.Fatalf("inference readiness without --json-schema: %+v", h)
 	}
 }
 

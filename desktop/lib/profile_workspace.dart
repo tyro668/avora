@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:shadcn_flutter/shadcn_flutter.dart';
 
 import 'app_dialog.dart';
+import 'app_version.dart';
 import 'backend_catalog.dart';
 import 'model_capabilities.dart';
 
@@ -1119,81 +1120,109 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
       ),
       child: Row(
         children: [
-          MouseRegion(
-            cursor: SystemMouseCursors.click,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: widget.onConnectionTap,
-              child: Container(
-                key: ValueKey('status-pill-${bar.level.name}'),
-                height: 32,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                decoration: BoxDecoration(
-                  color: c.bg,
-                  border: Border.all(color: c.border),
-                  borderRadius: BorderRadius.circular(AppRadius.control),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (bar.level == StatusLevel.warn ||
-                        bar.level == StatusLevel.error)
-                      Icon(LucideIcons.triangleAlert, size: 16, color: pillFg)
-                    else
-                      StatusDot(tone),
-                    const SizedBox(width: 8),
-                    Text(
-                      bar.label,
-                      style: AppText.sm.copyWith(
-                        color: pillFg,
-                        fontWeight: AppText.semibold,
+          Expanded(
+            child: Row(
+              children: [
+                MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: widget.onConnectionTap,
+                    child: Container(
+                      key: ValueKey('status-pill-${bar.level.name}'),
+                      height: 32,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: c.bg,
+                        border: Border.all(color: c.border),
+                        borderRadius: BorderRadius.circular(AppRadius.control),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (bar.level == StatusLevel.warn ||
+                              bar.level == StatusLevel.error)
+                            Icon(
+                              LucideIcons.triangleAlert,
+                              size: 16,
+                              color: pillFg,
+                            )
+                          else
+                            StatusDot(tone),
+                          const SizedBox(width: 8),
+                          Text(
+                            bar.label,
+                            style: AppText.sm.copyWith(
+                              color: pillFg,
+                              fontWeight: AppText.semibold,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            width: 1,
+                            height: 16,
+                            color: pillFg.withValues(alpha: 0.25),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            paired ? '连接详情 ›' : '立即连接 ›',
+                            style: AppText.sm.copyWith(
+                              color: pillFg,
+                              fontWeight: AppText.medium,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Container(
-                      width: 1,
-                      height: 16,
-                      color: pillFg.withValues(alpha: 0.25),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      paired ? '连接详情 ›' : '立即连接 ›',
-                      style: AppText.sm.copyWith(
-                        color: pillFg,
-                        fontWeight: AppText.medium,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
+                const SizedBox(width: 16),
+                const Hairline(vertical: true, length: 20),
+                const SizedBox(width: 16),
+                Icon(LucideIcons.monitor, size: 16, color: t.fg2),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 200),
+                    child: Text(
+                      device,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppText.sm.copyWith(color: t.fg2),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 16),
+                const Hairline(vertical: true, length: 20),
+                const SizedBox(width: 16),
+                Icon(LucideIcons.list, size: 16, color: t.fg2),
+                const SizedBox(width: 6),
+                Text('$count 个任务', style: AppText.sm.copyWith(color: t.fg2)),
+              ],
             ),
           ),
-          const SizedBox(width: 16),
-          const Hairline(vertical: true, length: 20),
-          const SizedBox(width: 16),
-          Icon(LucideIcons.monitor, size: 16, color: t.fg2),
-          const SizedBox(width: 6),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 240),
-            child: Text(
-              device,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AppText.sm.copyWith(color: t.fg2),
-            ),
-          ),
-          const SizedBox(width: 16),
-          const Hairline(vertical: true, length: 20),
-          const SizedBox(width: 16),
-          Icon(LucideIcons.list, size: 16, color: t.fg2),
-          const SizedBox(width: 6),
-          Text('$count 个任务', style: AppText.sm.copyWith(color: t.fg2)),
-          const Spacer(),
+          const SizedBox(width: 12),
           AppButton(
             label: '用量统计',
             icon: LucideIcons.chartColumn,
             variant: ButtonVariant.ghost,
             onPressed: widget.onUsageTap,
+          ),
+          const SizedBox(width: 12),
+          const Hairline(vertical: true, length: 18),
+          const SizedBox(width: 12),
+          Container(
+            key: const ValueKey('app-version'),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: t.subtle,
+              borderRadius: BorderRadius.circular(AppRadius.badge),
+              border: Border.all(color: t.border),
+            ),
+            child: Text(
+              appVersionLabel,
+              style: monoStyle(AppText.xs.copyWith(color: t.fg3)),
+            ),
           ),
         ],
       ),

@@ -55,6 +55,8 @@ Avora 读取 `model/list` 的 `inputModalities`，只为声明 `image` 的模型
 
 ### Antigravity
 
+「获取模型」和登录状态查询在私有工作区执行 `agy models`，读取当前账号的模型目录。该子命令无需启动 agent，也无需推理参数。
+
 `agy --agent avora-inference --disable-slash-commands --sandbox --input-format stream-json --output-format stream-json`。私有 agent 只保留 `finish`。`init` 必须选中该 agent 且工作目录正确，之前的任何输出都是 `POLICY_DENIED`；写入一条请求后关闭 stdin。临时文件目录（`TMPDIR`，Windows 为 `TEMP`/`TMP`）指向私有工作区。
 
 客户端提供工具时，Avora 通过 stdin 传入本轮工具定义、分角色消息和带调用 ID 的历史结果，并用 `--json-schema` 指定私有工作区中的响应结构文件。收到同一会话的完整成功终态且 CLI 正常退出后，Avora 从 `result.structured_output` 校验并生成 LMBP `tool_calls`。工具由客户端执行，下一轮通过 `tool_call_id` 带回结果。纯文本请求仍按 `agent_response` 增量输出。
@@ -62,7 +64,7 @@ Avora 读取 `model/list` 的 `inputModalities`，只为声明 `image` 的模型
 隔离的限制：
 
 - `HOME` 不能替换。凭据、钥匙串和设置在 `~/.gemini` 下，替换后无法登录。agy 可能在那里保存会话历史，Avora 无法改变。
-- agy 没有独立配置目录选项。启动前检查全局 hooks、MCP、插件、规则、技能等，发现即 `POLICY_DENIED` 并给出路径；不修改用户配置。
+- 方案可用性检测和实际推理都会检查全局 hooks、MCP、插件、规则和技能。发现会影响推理隔离的自定义配置时，Avora 返回 `POLICY_DENIED` 和对应路径。
 - 工具步骤在执行后才报告。私有 agent 不提供工具，`--sandbox` 再限制终端；若仍出现工具步骤，任务立即中止，但已执行的动作无法撤回。
 
 这些限制依赖官方 CLI 的语义，不是操作系统级隔离；CLI 升级后需重新验证。

@@ -15,7 +15,7 @@ import (
 
 // agy does not offer a per-process override for global customizations. Never
 // edit the user's settings: refuse executable/inherited customizations before
-// starting the CLI, while its own secure keyring remains responsible for auth.
+// starting an inference agent. The CLI's own keyring remains responsible for auth.
 func checkCustomizations(home string) error {
 	deny := func(path string) error {
 		return backend.Failure("POLICY_DENIED: Antigravity global customization must be disabled for inference: " + path)

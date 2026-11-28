@@ -8,5 +8,6 @@ repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 export AVORA_NATIVE_LIB="$repo_dir/build/kernel/debug/libavora.dylib"
 # shims 目录修复 Xcode 27 lipo 与 Flutter 工具的兼容问题
 export PATH="$repo_dir/scripts/shims:$PATH"
+version=${BUILD_NAME:-$(sed -n 's/^version: *\([^+]*\).*/\1/p' "$repo_dir/desktop/pubspec.yaml")}
 cd "$repo_dir/desktop"
-exec flutter --no-version-check run -d macos "$@"
+exec flutter --no-version-check run -d macos "--dart-define=AVORA_VERSION=$version" "$@"

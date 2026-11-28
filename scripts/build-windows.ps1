@@ -1,4 +1,4 @@
-# 发布构建：内核（Go FFI DLL + CLI）与 UI（Flutter）分别构建，然后整合到同一输出目录。
+﻿# 发布构建：内核（Go FFI DLL + CLI）与 UI（Flutter）分别构建，然后整合到同一输出目录。
 # 本地与 GitHub Actions（.github/workflows/desktop-release.yml）共用。
 #   -BuildName / -BuildNumber  传给 flutter --build-name/--build-number（默认取 pubspec）
 #   -Package                   额外生成 dist\ 下的便携 .zip 与 Inno Setup 安装包（需要 iscc）
@@ -27,9 +27,10 @@ try { Invoke-Checked { go build -trimpath -o (Join-Path $kernel 'avora.exe') ./c
 finally { Pop-Location }
 
 # 2. UI：Flutter 发布构建
+$version = if ($BuildName) { $BuildName } else { ((Select-String -Path (Join-Path $repo 'desktop\pubspec.yaml') -Pattern '^version:\s*([^+\s]+)').Matches[0].Groups[1].Value) }
 $out = Join-Path $repo 'desktop\build\windows\x64\runner\Release'
 Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $out 'Avora.exe')
-$flutterArgs = @('--no-version-check', 'build', 'windows', '--release')
+$flutterArgs = @('--no-version-check', 'build', 'windows', '--release', "--dart-define=AVORA_VERSION=$version")
 if ($BuildName) { $flutterArgs += @('--build-name', $BuildName) }
 if ($BuildNumber) { $flutterArgs += @('--build-number', $BuildNumber) }
 Push-Location (Join-Path $repo 'desktop')

@@ -59,16 +59,9 @@ func Definition() backend.Definition {
 		},
 	}
 }
-func (a *Adapter) prepare() (cliruntime.Options, func(), error) {
+func (a *Adapter) prepareWorkspace() (cliruntime.Options, func(), error) {
 	bin, err := cliruntime.Resolve(a.config.Executable, "Antigravity")
 	if err != nil {
-		return cliruntime.Options{}, nil, err
-	}
-	home, err := a.userHomeDir()
-	if err != nil {
-		return cliruntime.Options{}, nil, err
-	}
-	if err = checkCustomizations(home); err != nil {
 		return cliruntime.Options{}, nil, err
 	}
 	dir, err := cliruntime.Workspace("antigravity")
@@ -76,14 +69,6 @@ func (a *Adapter) prepare() (cliruntime.Options, func(), error) {
 		return cliruntime.Options{}, nil, err
 	}
 	cleanup := func() { _ = os.RemoveAll(dir) }
-	agents := filepath.Join(dir, ".agents", "agents")
-	if err = os.MkdirAll(agents, 0700); err == nil {
-		err = os.WriteFile(filepath.Join(agents, agentName+".md"), []byte(agentDefinition), 0600)
-	}
-	if err != nil {
-		cleanup()
-		return cliruntime.Options{}, nil, err
-	}
 	// agy keeps credentials and its keyring under the real HOME, so HOME
 	// stays; scratch files go to the private workspace instead of the shared
 	// temporary directory.
@@ -102,26 +87,29 @@ func (a *Adapter) prepare() (cliruntime.Options, func(), error) {
 	}
 	return cliruntime.Options{Executable: bin, Dir: dir, Env: env}, cleanup, nil
 }
+
+func (a *Adapter) checkInference(ctx context.Context, o cliruntime.Options, requiredFlags []string) error {
+	home, err := a.userHomeDir()
+	if err != nil {
+		return err
+	}
+	if err := checkCustomizations(home); err != nil {
+		return err
+	}
+	return cliruntime.CheckFlags(ctx, o, requiredFlags...)
+}
+
+func writeInferenceAgent(dir string) error {
+	agents := filepath.Join(dir, ".agents", "agents")
+	if err := os.MkdirAll(agents, 0700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(agents, agentName+".md"), []byte(agentDefinition), 0600)
+}
+
 func (a *Adapter) Models(ctx context.Context) ([]string, error) {
 	models, err := a.Catalog(ctx)
 	return backend.ModelIDs(models), err
-}
-func (a *Adapter) modelOutput(ctx context.Context) (string, error) {
-	o, close, err := a.prepare()
-	if err != nil {
-		return "", err
-	}
-	defer close()
-	// Only publish a ready scheme if the CLI can honor the advertised tools.
-	if err = cliruntime.CheckFlags(ctx, o, toolFlags...); err != nil {
-		return "", err
-	}
-	o.Args = []string{"models"}
-	data, err := cliruntime.Output(ctx, o)
-	if err != nil {
-		return "", fmt.Errorf("Antigravity model discovery failed: %w", err)
-	}
-	return string(data), nil
 }
 func parseModels(text string) ([]string, error) {
 	var ids []string
@@ -139,17 +127,39 @@ func parseModels(text string) ([]string, error) {
 	return ids, nil
 }
 func (a *Adapter) Probe(ctx context.Context) backend.Health {
-	return backend.ProbeCLI(ctx, a.config, a.Models)
+	return backend.ProbeCLI(ctx, a.config, func(ctx context.Context) ([]string, error) {
+		o, cleanup, err := a.prepareWorkspace()
+		if err != nil {
+			return nil, err
+		}
+		defer cleanup()
+		if err := a.checkInference(ctx, o, toolFlags); err != nil {
+			return nil, err
+		}
+		models, err := readCatalog(ctx, o)
+		return backend.ModelIDs(models), err
+	})
 }
 func (a *Adapter) Execute(ctx context.Context, r lmbp.TaskRun, out *backend.Emitter) (*lmbp.TaskDone, error) {
 	tools, err := backend.SelectClientTools(r)
 	if err != nil {
 		return nil, err
 	}
-	effort := Definition().Effort(a.config.ReasoningEffort)
+	o, cleanup, err := a.prepareWorkspace()
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	requiredFlags := flags
+	if tools != nil {
+		requiredFlags = toolFlags
+	}
+	if err := a.checkInference(ctx, o, requiredFlags); err != nil {
+		return nil, err
+	}
 	model := r.Model
-	if effort != "" {
-		catalog, err := a.Catalog(ctx)
+	if effort := Definition().Effort(a.config.ReasoningEffort); effort != "" {
+		catalog, err := readCatalog(ctx, o)
 		if err != nil {
 			return nil, err
 		}
@@ -158,16 +168,7 @@ func (a *Adapter) Execute(ctx context.Context, r lmbp.TaskRun, out *backend.Emit
 			return nil, err
 		}
 	}
-	o, close, err := a.prepare()
-	if err != nil {
-		return nil, err
-	}
-	defer close()
-	requiredFlags := flags
-	if tools != nil {
-		requiredFlags = toolFlags
-	}
-	if err = cliruntime.CheckFlags(ctx, o, requiredFlags...); err != nil {
+	if err := writeInferenceAgent(o.Dir); err != nil {
 		return nil, err
 	}
 	o.Args = []string{"--agent", agentName, "--disable-slash-commands", "--sandbox", "--input-format", "stream-json", "--output-format", "stream-json", "--model", model, "--print-timeout", "10m"}

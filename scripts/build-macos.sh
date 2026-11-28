@@ -23,10 +23,11 @@ GOOS=darwin GOARCH=amd64 go build -trimpath -o "$tmp_cli/amd64" ./cmd/avora
 lipo -create -output "$kernel_dir/avora" "$tmp_cli/arm64" "$tmp_cli/amd64"
 
 # 2. UI：Flutter 发布构建（shims 目录修复 Xcode 27 lipo 与 Flutter 工具的兼容问题）
+version=${BUILD_NAME:-$(sed -n 's/^version: *\([^+]*\).*/\1/p' "$repo_dir/desktop/pubspec.yaml")}
 app="$repo_dir/desktop/build/macos/Build/Products/Release/Avora.app"
 rm -rf "$app"
 cd "$repo_dir/desktop"
-set -- --no-version-check build macos --release
+set -- --no-version-check build macos --release "--dart-define=AVORA_VERSION=$version"
 [ -n "${BUILD_NAME:-}" ] && set -- "$@" --build-name "$BUILD_NAME"
 [ -n "${BUILD_NUMBER:-}" ] && set -- "$@" --build-number "$BUILD_NUMBER"
 if [ "${USE_LIPO_SHIM:-1}" = 1 ]; then
@@ -62,7 +63,6 @@ printf 'Built %s\n' "$app"
 
 # 5. 打包（可选）
 [ "${PACKAGE:-0}" = 1 ] || exit 0
-version=${BUILD_NAME:-$(sed -n 's/^version: *\([^+]*\).*/\1/p' "$repo_dir/desktop/pubspec.yaml")}
 dist="$repo_dir/dist"
 mkdir -p "$dist"
 zip="$dist/Avora-$version-macos-universal.zip"

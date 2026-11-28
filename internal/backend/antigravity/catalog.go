@@ -2,17 +2,30 @@ package antigravity
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/tyro668/avora/internal/backend"
+	"github.com/tyro668/avora/internal/backend/cliruntime"
 )
 
 func (a *Adapter) Catalog(ctx context.Context) ([]backend.ModelInfo, error) {
-	text, err := a.modelOutput(ctx)
+	o, cleanup, err := a.prepareWorkspace()
 	if err != nil {
 		return nil, err
 	}
-	return parseCatalog(text)
+	defer cleanup()
+	return readCatalog(ctx, o)
+}
+
+// The models subcommand reads account metadata without starting an agent.
+func readCatalog(ctx context.Context, o cliruntime.Options) ([]backend.ModelInfo, error) {
+	o.Args = []string{"models"}
+	data, err := cliruntime.Output(ctx, o)
+	if err != nil {
+		return nil, fmt.Errorf("Antigravity model discovery failed: %w", err)
+	}
+	return parseCatalog(string(data))
 }
 
 // agy publishes pinned effort variants as model IDs. Offer only sibling

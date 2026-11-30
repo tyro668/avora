@@ -61,7 +61,8 @@ func fakeAppServer() int {
 			result(map[string]any{"thread": map[string]string{"id": "thread_1"}, "modelProvider": "openai"})
 		case "turn/start":
 			var p struct {
-				Effort *string `json:"effort"`
+				Effort *string         `json:"effort"`
+				Schema json.RawMessage `json:"outputSchema"`
 				Input  []struct {
 					Text string `json:"text"`
 				} `json:"input"`
@@ -72,6 +73,35 @@ func fakeAppServer() int {
 				text = p.Input[0].Text
 			}
 			result(map[string]any{"turn": map[string]string{"id": "turn_1"}})
+			if len(p.Schema) > 0 {
+				if !strings.Contains(string(p.Schema), `"arguments":{"$ref":"#/$defs/argumentObject"}`) {
+					return 49
+				}
+				w := &wire{}
+				switch {
+				case strings.Contains(text, `"tool_call_id":"call_`) && strings.Contains(text, `"content":"173"`):
+					w.Text(os.Stdout, `{"text":"173","tool_calls":[]}`)
+				case strings.Contains(text, `"client_tools":[{"name":"read_sheet"`):
+					w.Text(os.Stdout, `{"text":"","tool_calls":[{"name":"read_sheet","arguments":`)
+					w.Text(os.Stdout, `{"fields":[{"key":"cell","value":"B2"}]}}]}`)
+				case strings.Contains(text, `"client_tools":[{"name":"bash"`):
+					w.Text(os.Stdout, `{"text":"","tool_calls":[{"name":"bash","arguments":{"fields":[{"key":"command","value":"python3 - <<'PY'\`)
+					w.Text(os.Stdout, `nprint(r'\"quoted\" \\path')\nPY"},{"key":"timeout","value":30}]}}]}`)
+				default:
+					return 49
+				}
+				switch {
+				case strings.Contains(text, "interrupt-before-commit"):
+					w.End(os.Stdout, "cancelled", 0, 0)
+				case strings.Contains(text, "snapshot-only"):
+					out.notify("turn/completed", map[string]any{"threadId": "thread_1", "turn": map[string]any{"id": "turn_1", "status": "completed", "items": []map[string]string{
+						{"id": "item_1", "type": "agentMessage", "phase": "final_answer", "text": w.text.String()},
+					}}})
+				default:
+					w.End(os.Stdout, "end_turn", 8, 4)
+				}
+				continue
+			}
 			if d, ok := clitest.Find(text); ok {
 				return clitest.Play(d, os.Stdout, &wire{})
 			}
@@ -172,5 +202,74 @@ func TestProbeReportsVersion(t *testing.T) {
 	h := fixture("").Probe(context.Background())
 	if h.Health != "ready" || h.AuthState != "ready" || !strings.Contains(h.RuntimeVersion, "fake") {
 		t.Fatalf("%+v", h)
+	}
+}
+
+func TestClientToolRoundTrip(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	run := lmbp.TaskRun{
+		Model: "m", Messages: []lmbp.Message{{Role: "user", Content: lmbp.Text("Read cell B2")}},
+		Tools: []lmbp.Tool{{Type: "function", Function: lmbp.FunctionDef{Name: "read_sheet", Parameters: json.RawMessage(`{"type":"object","properties":{"cell":{"type":"string"}},"required":["cell"]}`)}}},
+	}
+	var calls []lmbp.ToolCall
+	var text strings.Builder
+	out := &backend.Emitter{Emit: func(d lmbp.TaskDelta) error {
+		calls = append(calls, d.ToolCalls...)
+		text.WriteString(d.Text)
+		return nil
+	}}
+	adapter := fixture("")
+	done, err := adapter.Execute(ctx, run, out)
+	if err != nil || done.FinishReason != "tool_calls" || len(calls) != 1 || text.Len() != 0 || done.Usage == nil {
+		t.Fatalf("first turn: done=%+v calls=%+v text=%q error=%v", done, calls, text.String(), err)
+	}
+	call := calls[0]
+	if call.ID == "" || call.Function.Name != "read_sheet" || call.Function.Arguments != `{"cell":"B2"}` {
+		t.Fatalf("invalid client tool request: %+v", call)
+	}
+	run.Messages = append(run.Messages, lmbp.Message{Role: "assistant", ToolCalls: calls}, lmbp.Message{Role: "tool", ToolCallID: call.ID, Content: lmbp.Text("173")})
+	calls = nil
+	done, err = adapter.Execute(ctx, run, out)
+	if err != nil || done.FinishReason != "stop" || len(calls) != 0 || text.String() != "173" {
+		t.Fatalf("result turn: done=%+v calls=%+v text=%q error=%v", done, calls, text.String(), err)
+	}
+	for _, prompt := range []string{"interrupt-before-commit", "snapshot-only"} {
+		run.Messages = []lmbp.Message{{Role: "user", Content: lmbp.Text(prompt)}}
+		text.Reset()
+		calls = nil
+		done, err = adapter.Execute(ctx, run, out)
+		if prompt == "snapshot-only" {
+			if err != nil || done.FinishReason != "tool_calls" || len(calls) != 1 || text.Len() != 0 {
+				t.Fatalf("snapshot produced duplicate output: done=%+v calls=%+v error=%v", done, calls, err)
+			}
+		} else if err == nil || done != nil || len(calls) != 0 || text.Len() != 0 {
+			t.Fatalf("interrupted tool request was released: done=%+v calls=%+v error=%v", done, calls, err)
+		}
+	}
+}
+
+func TestBashCommandPreservesMultilineArguments(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	run := lmbp.TaskRun{Model: "m", Messages: []lmbp.Message{{Role: "user", Content: lmbp.Text("Run the fixture script")}},
+		Tools: []lmbp.Tool{{Type: "function", Function: lmbp.FunctionDef{Name: "bash"}}}}
+	var calls []lmbp.ToolCall
+	done, err := fixture("").Execute(ctx, run, &backend.Emitter{Emit: func(d lmbp.TaskDelta) error {
+		calls = append(calls, d.ToolCalls...)
+		return nil
+	}})
+	if err != nil || done.FinishReason != "tool_calls" || len(calls) != 1 {
+		t.Fatalf("done=%+v calls=%+v error=%v", done, calls, err)
+	}
+	var args struct {
+		Command string `json:"command"`
+		Timeout int    `json:"timeout"`
+	}
+	want := `python3 - <<'PY'
+print(r'"quoted" \path')
+PY`
+	if err := json.Unmarshal([]byte(calls[0].Function.Arguments), &args); err != nil || args.Command != want || args.Timeout != 30 {
+		t.Fatalf("command was altered: got %+v, want %q; error=%v", args, want, err)
 	}
 }

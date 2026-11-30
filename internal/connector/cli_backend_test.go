@@ -24,12 +24,8 @@ func TestCLIHistoryCapabilities(t *testing.T) {
 			}
 			for _, choice := range []json.RawMessage{nil, json.RawMessage(`"required"`)} {
 				fail := checkCaps(a, lmbp.TaskRun{Messages: history.Messages, Tools: weather, ToolChoice: choice})
-				if typ != "codex_app_server" {
-					if fail != nil {
-						t.Fatalf("%s cannot request a client tool: %+v", typ, fail)
-					}
-				} else if fail == nil || fail.Code != lmbp.ErrUnsupported {
-					t.Fatalf("unexpected tool support: %+v", fail)
+				if fail != nil {
+					t.Fatalf("%s cannot request a client tool: %+v", typ, fail)
 				}
 			}
 		})

@@ -10,17 +10,26 @@ import (
 )
 
 // ClientToolInstructions describe the client-executed tools to a schema-capable CLI.
-const ClientToolInstructions = "The calling application executes the tools listed in client_tools. Follow the supplied conversation. When an action or fresh data is needed, put the next calls in tool_calls now, with JSON object arguments matching their definitions. The client will send the results back with their call IDs. Continue from those results until you can answer. Use text for the user-facing answer in their language and an empty tool_calls array when finished."
+const ClientToolInstructions = "The calling application executes the tools listed in client_tools. Follow the supplied conversation. When an action or fresh data is needed, put the next calls in tool_calls now, with arguments matching their definitions. The client will send the results back with their call IDs. Continue from those results until you can answer. Use text for the user-facing answer in their language and an empty tool_calls array when finished."
+
+type ToolArgumentFormat uint8
+
+const (
+	ObjectToolArguments ToolArgumentFormat = iota
+	// Represent arbitrary object keys as fields in vendors' closed output schemas.
+	FieldListToolArguments
+)
 
 // ClientTools is the subset of a request's functions allowed by tool_choice.
 type ClientTools struct {
-	definitions []lmbp.FunctionDef
-	byName      map[string]lmbp.FunctionDef
-	required    bool
+	definitions    []lmbp.FunctionDef
+	byName         map[string]lmbp.FunctionDef
+	required       bool
+	argumentFormat ToolArgumentFormat
 }
 
 // SelectClientTools applies tool_choice to both the prompt and the allowed response.
-func SelectClientTools(r lmbp.TaskRun) (*ClientTools, error) {
+func SelectClientTools(r lmbp.TaskRun, argumentFormat ToolArgumentFormat) (*ClientTools, error) {
 	choice, named := "auto", ""
 	raw := bytes.TrimSpace(r.ToolChoice)
 	if len(raw) > 0 && string(raw) != "null" {
@@ -45,7 +54,7 @@ func SelectClientTools(r lmbp.TaskRun) (*ClientTools, error) {
 	default:
 		return nil, Failure("BAD_REQUEST: unsupported tool_choice")
 	}
-	t := &ClientTools{byName: make(map[string]lmbp.FunctionDef), required: choice == "required"}
+	t := &ClientTools{byName: make(map[string]lmbp.FunctionDef), required: choice == "required", argumentFormat: argumentFormat}
 	for _, tool := range r.Tools {
 		f := tool.Function
 		if tool.Type != "function" || f.Name == "" {
@@ -92,10 +101,16 @@ func (t *ClientTools) ResponseSchema() string {
 	if t.required {
 		minCalls = 1
 	}
-	return fmt.Sprintf(`{"type":"object","required":["text","tool_calls"],"additionalProperties":false,"properties":{
+	definitions := ""
+	arguments := `{"type":"object","additionalProperties":true}`
+	if t.argumentFormat == FieldListToolArguments {
+		definitions = `"$defs":` + argumentFieldDefinitions + ","
+		arguments = `{"$ref":"#/$defs/argumentObject"}`
+	}
+	return fmt.Sprintf(`{"type":"object",%s"required":["text","tool_calls"],"additionalProperties":false,"properties":{
 		"text":{"type":"string"},"tool_calls":{"type":"array","minItems":%d,"maxItems":%d,
 		"items":{"type":"object","required":["name","arguments"],"additionalProperties":false,"properties":{
-		"name":{"type":"string","enum":%s},"arguments":{"type":"object","additionalProperties":true}}}}}}`, minCalls, lmbp.MaxToolCallIndex+1, enum)
+		"name":{"type":"string","enum":%s},"arguments":%s}}}}}`, definitions, minCalls, lmbp.MaxToolCallIndex+1, enum, arguments)
 }
 
 type clientToolCall struct {
@@ -104,7 +119,7 @@ type clientToolCall struct {
 }
 
 // Finish converts only a vendor's successful, structured result. Callers must
-// first confirm the terminal event, its session, and successful process exit.
+// first confirm the terminal event and successful completion of this request.
 func (t *ClientTools) Finish(vendor string, result json.RawMessage, done *lmbp.TaskDone, out *Emitter) (*lmbp.TaskDone, error) {
 	if done.FinishReason == "length" {
 		// A truncated schema response carries no complete, executable calls.
@@ -131,6 +146,13 @@ func (t *ClientTools) Finish(vendor string, result json.RawMessage, done *lmbp.T
 			return nil, Failure("PROTOCOL_MISMATCH: " + vendor + " requested a tool outside the offered set")
 		}
 		args := bytes.TrimSpace(call.Arguments)
+		if t.argumentFormat == FieldListToolArguments {
+			var err error
+			args, err = decodeFieldArguments(args)
+			if err != nil {
+				return nil, Failure("PROTOCOL_MISMATCH: invalid arguments for " + vendor + " tool " + call.Name + ": " + err.Error())
+			}
+		}
 		if len(args) == 0 || args[0] != '{' {
 			return nil, Failure("PROTOCOL_MISMATCH: " + vendor + " tool arguments must be an object")
 		}

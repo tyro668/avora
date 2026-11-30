@@ -141,7 +141,7 @@ func (a *Adapter) Probe(ctx context.Context) backend.Health {
 	})
 }
 func (a *Adapter) Execute(ctx context.Context, r lmbp.TaskRun, out *backend.Emitter) (*lmbp.TaskDone, error) {
-	tools, err := backend.SelectClientTools(r)
+	tools, err := backend.SelectClientTools(r, backend.ObjectToolArguments)
 	if err != nil {
 		return nil, err
 	}

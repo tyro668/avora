@@ -24,7 +24,7 @@ type inputItem struct {
 
 // Numbered references preserve the position of each attachment, including
 // images returned by a historical tool. Only native image items carry pixels.
-func codexInput(dir string, messages []lmbp.Message, supportsImages bool) ([]inputItem, error) {
+func codexInput(dir string, messages []lmbp.Message, supportsImages bool, tools *backend.ClientTools) ([]inputItem, error) {
 	transcript := slices.Clone(messages)
 	input := []inputItem{{Type: "text"}}
 	for i := range transcript {
@@ -45,7 +45,11 @@ func codexInput(dir string, messages []lmbp.Message, supportsImages bool) ([]inp
 			input = append(input, inputItem{Type: "localImage", Path: path, Detail: part.ImageURL.Detail})
 		}
 	}
-	input[0].Text = backend.TextInput(transcript)
+	prompt, err := tools.Prompt(transcript)
+	if err != nil {
+		return nil, err
+	}
+	input[0].Text = prompt
 	return input, nil
 }
 

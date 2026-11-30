@@ -1,5 +1,13 @@
 # 更新记录
 
+## 2.1.16
+
+- 修复 Codex 订阅方案通过 Sophon 调用 `bash` 时可能出现的 `invalid JSON arguments`。多行脚本、引号和反斜杠按原文传递。
+
+## 2.1.15
+
+- Codex 订阅方案支持调用配对应用提供的工具。Sophon 可以打开工作区中的 Excel 附件，并把读到的数据交回模型继续分析。
+
 ## 2.1.14
 
 - 修复 AGY 模型在 Sophon 对话中报 `unknown Antigravity step type` 的问题。Avora 识别 AGY 的 `finish` 步骤，继续读取最终回复及客户端工具调用，并支持根据工具返回值完成下一轮对话。

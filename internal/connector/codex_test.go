@@ -344,8 +344,8 @@ func TestCodexTaskThroughExecutor(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if caps := x.ModelCapabilities()["codex-local/fake-model"]; len(caps) != 1 || caps[0] != lmbp.ModelCapParams {
-		t.Fatalf("unprobed Codex model advertised additional capabilities: %v", caps)
+	if caps := x.ModelCapabilities()["codex-local/fake-model"]; len(caps) != 2 || !has(caps, lmbp.ModelCapTools) || !has(caps, lmbp.ModelCapParams) {
+		t.Fatalf("unexpected capabilities before catalog probe: %v", caps)
 	}
 	var out strings.Builder
 	run := lmbp.TaskRun{TaskID: "task_1", Model: "codex-local/fake-model", Messages: fakeMessages()}
@@ -361,8 +361,11 @@ func TestCodexTaskThroughExecutor(t *testing.T) {
 		t.Fatalf("Codex with historical tool results: done=%v fail=%v", done, fail)
 	}
 	run.Tools = []lmbp.Tool{{Type: "function", Function: lmbp.FunctionDef{Name: "f"}}}
-	if _, fail := x.Execute(ctx, run, func(lmbp.TaskDelta) error { return nil }); fail == nil || fail.Code != lmbp.ErrUnsupported {
-		t.Fatalf("tools on codex: %v", fail)
+	if _, fail := x.Execute(ctx, run, func(lmbp.TaskDelta) error {
+		t.Fatal("unstructured output was exposed as a valid tool response")
+		return nil
+	}); fail == nil || fail.Code != lmbp.ErrUpstream || !strings.Contains(fail.Message, "structured tool response") {
+		t.Fatalf("Codex accepted plain text despite requesting a tool schema: %v", fail)
 	}
 }
 

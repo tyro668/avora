@@ -386,7 +386,7 @@ LMBP_TENANT_KEY=<key> go run ./cmd/lmbp-conformance -gateway https://your-gatewa
 ### 16.4 请求参数能力
 模型声明 `params` 标记后，未列出的参数（`temperature` / `top_p` / `stop` / `max_tokens`）由网关直接 400 `CAPABILITY_UNSUPPORTED` 拒绝（`/v1/messages` 必填的 `max_tokens` 例外：改为剥离不写入 `task.run`）；未带 `params` 时由设备检查，不得静默忽略。
 
-参考实现各后端能力：OpenAI / Anthropic / Ollama 声明全部 4 项参数；Codex 声明 `params`（支持图片的模型附 `vision`）；Grok Build / Antigravity 声明 `tools params`（详见 [`backend-architecture.md`](backend-architecture.md#cli-后端)）。
+参考实现中，OpenAI、Anthropic 和 Ollama 声明全部 4 项参数。Codex、Grok Build 和 Antigravity 声明 `tools params`。支持图片输入的 Codex 模型还会声明 `vision`。详见 [CLI 后端](backend-architecture.md#cli-后端)。
 
 ### 16.5 忽略与拒绝字段汇总
 - **拒绝**：§6.5/§6.7 非法取值或 `n ≠ 1`（400）、`/v1/messages` 的 `lmbp_e2ee`/未知块/非 `custom` 工具（400）、缺 `tools`/`vision`/`audio`/参数能力（400 `CAPABILITY_UNSUPPORTED`）、非 `https://`/`data:` 图片（400）、超限载荷或附件（413）。

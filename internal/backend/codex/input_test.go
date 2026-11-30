@@ -23,7 +23,7 @@ func TestCodexInputKeepsImageOrderAndToolHistory(t *testing.T) {
 		{Role: "tool", ToolCallID: "chart", Content: lmbp.Content{Parts: []lmbp.ContentPart{imagePart(first)}}},
 		{Role: "user", Content: lmbp.Content{Parts: []lmbp.ContentPart{{Type: "text", Text: "Compare "}, imagePart(second), {Type: "text", Text: " with the previous plot."}}}},
 	}
-	items, err := codexInput(t.TempDir(), messages, true)
+	items, err := codexInput(t.TempDir(), messages, true, nil)
 	if err != nil || len(items) != 3 {
 		t.Fatalf("native input items: count=%d err=%v", len(items), err)
 	}

@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"bytes"
 	"context"
 	"errors"
 
@@ -13,7 +14,7 @@ type Adapter struct{ config backend.Config }
 func Definition() backend.Definition {
 	return backend.Definition{
 		Type: "codex_app_server", Name: "Codex", Label: "OpenAI Codex（订阅）", Short: "codex", Executable: "codex", LoginCommand: "codex login", Cloud: true,
-		TextToolHistory: true, VisionFromCatalog: true, InlineImagesOnly: true,
+		DefaultCapabilities: []string{lmbp.ModelCapTools}, TextToolHistory: true, VisionFromCatalog: true, InlineImagesOnly: true,
 		Efforts: []string{"off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}, EffortAliases: map[string]string{"off": "none"}, EffortPassthrough: true, DefaultConcurrency: 1, MaxConcurrency: 1,
 		Validate: func(a *backend.Config, required bool) error {
 			if len(a.Capabilities) > 0 {
@@ -43,8 +44,31 @@ func (a *Adapter) Catalog(ctx context.Context) ([]backend.ModelInfo, error) {
 }
 func (a *Adapter) Probe(ctx context.Context) backend.Health { return Probe(ctx, a.config) }
 func (a *Adapter) Execute(ctx context.Context, r lmbp.TaskRun, out *backend.Emitter) (*lmbp.TaskDone, error) {
-	usage, err := runCodexWithEffort(ctx, r.Model, r.Messages, a.config.CodexBin, a.config.ReasoningEffort, out.Text)
-	return &lmbp.TaskDone{FinishReason: "stop", Usage: usage}, err
+	tools, err := backend.SelectClientTools(r, backend.FieldListToolArguments)
+	if err != nil {
+		return nil, err
+	}
+	var result bytes.Buffer
+	emitText := out.Text
+	if tools != nil {
+		// A delta may contain only part of a call. Commit the batch after turn/completed.
+		emitText = func(chunk string) error {
+			_, err := result.WriteString(chunk)
+			return err
+		}
+	}
+	usage, err := runCodexWithEffort(ctx, r.Model, r.Messages, a.config.CodexBin, a.config.ReasoningEffort, tools, emitText)
+	if err != nil {
+		return nil, err
+	}
+	done := &lmbp.TaskDone{FinishReason: "stop", Usage: usage}
+	if tools != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return tools.Finish("Codex", result.Bytes(), done, out)
+	}
+	return done, nil
 }
 
 func (a *Adapter) LoginStatus(ctx context.Context) backend.LoginStatus {

@@ -3,8 +3,26 @@ package backend
 import "github.com/tyro668/avora/internal/lmbp"
 
 type Emitter struct {
-	Emit  func(lmbp.TaskDelta) error
-	total int
+	Emit func(lmbp.TaskDelta) error
+	// Preview, when set, receives local-only observation chunks (such as CLI
+	// thought/reasoning deltas or unvalidated structured-output drafts) for the
+	// desktop live-tasks dialog. Never emitted over LMBP or persisted to disk.
+	Preview func(kind, text string)
+	total   int
+}
+
+// PreviewThought emits a local-only reasoning/thinking observation chunk.
+func (l *Emitter) PreviewThought(s string) {
+	if l != nil && l.Preview != nil && s != "" {
+		l.Preview("thought", s)
+	}
+}
+
+// PreviewRaw emits a local-only raw/unvalidated draft observation chunk.
+func (l *Emitter) PreviewRaw(s string) {
+	if l != nil && l.Preview != nil && s != "" {
+		l.Preview("raw", s)
+	}
 }
 
 const MaxOutputBytes = 10 << 20

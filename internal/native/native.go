@@ -671,7 +671,12 @@ func call(raw string) string {
 		PairID       string                  `json:"pair_id"`
 		Allow        []string                `json:"allow"` // pair_approve: models this SaaS may use
 		MaxConc      int                     `json:"max_concurrency"`
-		Policy       *json.RawMessage        `json:"policy"` // connection_policy_set: partial {allow?, max_concurrency?}
+		Policy       *json.RawMessage        `json:"policy"`    // connection_policy_set: partial {allow?, max_concurrency?}
+		AfterSeq       uint64                  `json:"after_seq"`       // live_tasks: wait for changes after this seq
+		WaitMS         int                     `json:"wait_ms"`         // live_tasks: optional long-poll timeout in ms (0..1000)
+		Offsets        map[string]int          `json:"offsets"`         // live_tasks: per-task text byte offsets already received
+		ThoughtOffsets map[string]int          `json:"thought_offsets"` // live_tasks: per-task thought byte offsets already received
+		RawOffsets     map[string]int          `json:"raw_offsets"`     // live_tasks: per-task raw preview byte offsets already received
 	}
 	if err := json.Unmarshal([]byte(raw), &request); err != nil {
 		return result(nil, err)
@@ -700,6 +705,30 @@ func call(raw string) string {
 	switch request.Action {
 	case "backends":
 		return result(connector.Backends(), nil)
+	case "live_tasks":
+		runtime.Lock()
+		core := runtime.core
+		runtime.Unlock()
+		if core == nil {
+			return result(nil, errors.New("local kernel not running"))
+		}
+		waitMS := request.WaitMS
+		if waitMS < 0 {
+			waitMS = 0
+		} else if waitMS > 1000 {
+			waitMS = 1000
+		}
+		resp := core.LiveTasks(
+			context.Background(),
+			request.AfterSeq,
+			time.Duration(waitMS)*time.Millisecond,
+			connector.LiveTaskOffsets{
+				Text:    request.Offsets,
+				Thought: request.ThoughtOffsets,
+				Raw:     request.RawOffsets,
+			},
+		)
+		return result(resp, nil)
 	case "test_adapter", "provider_catalog", "provider_models", "codex_models", "create_adapter", "update_adapter", "login_status":
 		runtime.Lock()
 		core := runtime.core

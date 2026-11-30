@@ -2,7 +2,7 @@
 /// debug scripts; falls back to the current pubspec version when run directly.
 const String appVersion = String.fromEnvironment(
   'AVORA_VERSION',
-  defaultValue: '2.1.16',
+  defaultValue: '2.1.18',
 );
 
 /// Human-readable version label shown on the home page.

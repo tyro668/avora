@@ -1,0 +1,476 @@
+package connector
+
+import (
+	"context"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/tyro668/avora/internal/lmbp"
+)
+
+const (
+	// Max bytes retained in memory per live task preview (never persisted to disk).
+	liveTaskMaxBytes        = 512 << 10
+	liveTaskPreviewMaxBytes = 256 << 10
+	// Keep recently finished tasks briefly in memory so an open preview dialog
+	// does not go blank the instant a task completes.
+	liveTaskRecentTTL = 60 * time.Second
+	liveTaskMaxRecent = 8
+)
+
+// LiveTaskOffsets carries per-task UTF-8 byte offsets already received by a
+// caller for text, thought, and raw preview channels.
+type LiveTaskOffsets struct {
+	Text    map[string]int
+	Thought map[string]int
+	Raw     map[string]int
+}
+
+// LiveToolCall is the accumulated tool-call preview for a live task.
+type LiveToolCall struct {
+	Index     int    `json:"index"`
+	ID        string `json:"id,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Arguments string `json:"arguments,omitempty"`
+}
+
+// LiveTaskSnapshot is a point-in-time view of one running or recently finished
+// task, carrying only the text delta appended after the caller's offset.
+type LiveTaskSnapshot struct {
+	Key              string         `json:"key"`
+	TaskID           string         `json:"task_id"`
+	ConnectionID     string         `json:"connection_id,omitempty"`
+	SaaSName         string         `json:"saas_name,omitempty"`
+	AdapterID        string         `json:"adapter_id"`
+	SchemeName       string         `json:"scheme_name"`
+	AdapterType      string         `json:"adapter_type"`
+	Model            string         `json:"model"`
+	Status           string         `json:"status"` // running | done | error | cancelled
+	StartedAt        int64          `json:"started_at"`
+	FinishedAt       int64          `json:"finished_at,omitempty"`
+	Offset            int            `json:"offset"`
+	NextOffset        int            `json:"next_offset"`
+	TotalBytes        int            `json:"total_bytes"`
+	Truncated         bool           `json:"truncated,omitempty"`
+	Delta             string         `json:"delta"`
+	ThoughtOffset     int            `json:"thought_offset,omitempty"`
+	ThoughtNextOffset int            `json:"thought_next_offset,omitempty"`
+	ThoughtDelta      string         `json:"thought_delta,omitempty"`
+	RawOffset         int            `json:"raw_offset,omitempty"`
+	RawNextOffset     int            `json:"raw_next_offset,omitempty"`
+	RawDelta          string         `json:"raw_delta,omitempty"`
+	ToolCalls         []LiveToolCall `json:"tool_calls,omitempty"`
+	FinishReason     string         `json:"finish_reason,omitempty"`
+	Error            string         `json:"error,omitempty"`
+	PromptTokens     int            `json:"prompt_tokens,omitempty"`
+	CompletionTokens int            `json:"completion_tokens,omitempty"`
+}
+
+// LiveTasksResponse is the payload returned by Connector.LiveTasks and the
+// native `live_tasks` action.
+type LiveTasksResponse struct {
+	Seq     uint64             `json:"seq"`
+	Changed bool               `json:"changed"`
+	Tasks   []LiveTaskSnapshot `json:"tasks,omitempty"`
+}
+
+type liveTask struct {
+	key              string
+	taskID           string
+	connectionID     string
+	saasName         string
+	adapterID        string
+	schemeName       string
+	adapterType      string
+	model            string
+	status           string
+	startedAt        time.Time
+	finishedAt       time.Time
+	buf              strings.Builder
+	thoughtBuf       strings.Builder
+	rawBuf           strings.Builder
+	totalBytes       int
+	truncated        bool
+	toolCalls        map[int]*LiveToolCall
+	finishReason     string
+	errMsg           string
+	promptTokens     int
+	completionTokens int
+}
+
+// liveTaskHub keeps in-memory streaming previews of running (and recently
+// finished) tasks and wakes long-polling UI readers whenever output arrives.
+type liveTaskHub struct {
+	mu       sync.Mutex
+	seq      uint64
+	notify   chan struct{}
+	closed   bool
+	tasks    map[string]*liveTask
+	order    []string
+	nowFunc  func() time.Time
+	maxBytes int
+	ttl      time.Duration
+}
+
+func newLiveTaskHub() *liveTaskHub {
+	return &liveTaskHub{
+		notify:   make(chan struct{}),
+		tasks:    map[string]*liveTask{},
+		nowFunc:  time.Now,
+		maxBytes: liveTaskMaxBytes,
+		ttl:      liveTaskRecentTTL,
+	}
+}
+
+func (h *liveTaskHub) now() time.Time {
+	if h.nowFunc != nil {
+		return h.nowFunc()
+	}
+	return time.Now()
+}
+
+func (h *liveTaskHub) broadcastLocked() {
+	h.seq++
+	close(h.notify)
+	h.notify = make(chan struct{})
+}
+
+func (h *liveTaskHub) start(key, taskID, connID, saasName, adapterID, schemeName, adapterType, model string) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return
+	}
+	h.pruneLocked()
+	if _, exists := h.tasks[key]; !exists {
+		h.order = append(h.order, key)
+	}
+	if schemeName == "" {
+		schemeName = adapterID
+	}
+	h.tasks[key] = &liveTask{
+		key:          key,
+		taskID:       taskID,
+		connectionID: connID,
+		saasName:     saasName,
+		adapterID:    adapterID,
+		schemeName:   schemeName,
+		adapterType:  adapterType,
+		model:        model,
+		status:       "running",
+		startedAt:    h.now(),
+	}
+	h.broadcastLocked()
+}
+
+func (h *liveTaskHub) delta(key string, d lmbp.TaskDelta) {
+	if h == nil || (d.Text == "" && len(d.ToolCalls) == 0) {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	t, ok := h.tasks[key]
+	if !ok || t.status != "running" {
+		return
+	}
+	changed := false
+	if d.Text != "" {
+		t.totalBytes += len(d.Text)
+		if !t.truncated {
+			rem := h.maxBytes - t.buf.Len()
+			if rem <= 0 {
+				t.truncated = true
+			} else if len(d.Text) <= rem {
+				t.buf.WriteString(d.Text)
+				changed = true
+			} else {
+				// Trim at a valid UTF-8 rune boundary.
+				n := rem
+				for n > 0 && (d.Text[n]&0xC0) == 0x80 {
+					n--
+				}
+				if n > 0 {
+					t.buf.WriteString(d.Text[:n])
+				}
+				t.truncated = true
+				changed = true
+			}
+		}
+	}
+	if len(d.ToolCalls) > 0 {
+		if t.toolCalls == nil {
+			t.toolCalls = map[int]*LiveToolCall{}
+		}
+		for i, tc := range d.ToolCalls {
+			idx := i
+			if tc.Index != nil {
+				idx = *tc.Index
+			}
+			entry, exists := t.toolCalls[idx]
+			if !exists {
+				entry = &LiveToolCall{Index: idx}
+				t.toolCalls[idx] = entry
+			}
+			if tc.ID != "" {
+				entry.ID = tc.ID
+			}
+			if tc.Function.Name != "" {
+				entry.Name += tc.Function.Name
+			}
+			if tc.Function.Arguments != "" {
+				if len(entry.Arguments)+len(tc.Function.Arguments) <= h.maxBytes {
+					entry.Arguments += tc.Function.Arguments
+				} else {
+					t.truncated = true
+				}
+			}
+		}
+		changed = true
+	}
+	if changed {
+		h.broadcastLocked()
+	}
+}
+
+func appendCappedUTF8(buf *strings.Builder, s string, limit int) (appended, hitCap bool) {
+	rem := limit - buf.Len()
+	if rem <= 0 {
+		return false, true
+	}
+	if len(s) <= rem {
+		buf.WriteString(s)
+		return true, false
+	}
+	n := rem
+	for n > 0 && (s[n]&0xC0) == 0x80 {
+		n--
+	}
+	if n > 0 {
+		buf.WriteString(s[:n])
+		return true, true
+	}
+	return false, true
+}
+
+func (h *liveTaskHub) preview(key, kind, text string) {
+	if h == nil || text == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	t, ok := h.tasks[key]
+	if !ok || t.status != "running" {
+		return
+	}
+	limit := liveTaskPreviewMaxBytes
+	if h.maxBytes > 0 && h.maxBytes < limit {
+		limit = h.maxBytes
+	}
+	var changed bool
+	switch kind {
+	case "thought":
+		changed, _ = appendCappedUTF8(&t.thoughtBuf, text, limit)
+	case "raw":
+		changed, _ = appendCappedUTF8(&t.rawBuf, text, limit)
+	}
+	if changed {
+		h.broadcastLocked()
+	}
+}
+
+func (h *liveTaskHub) finish(key string, done *lmbp.TaskDone, fail *lmbp.ErrorBody) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	t, ok := h.tasks[key]
+	if !ok {
+		return
+	}
+	t.finishedAt = h.now()
+	switch {
+	case fail != nil && fail.Code == lmbp.ErrCancelled:
+		t.status = "cancelled"
+		t.errMsg = fail.Message
+	case fail != nil:
+		t.status = "error"
+		if fail.Message != "" {
+			t.errMsg = fail.Message
+		} else {
+			t.errMsg = fail.Code
+		}
+	default:
+		t.status = "done"
+		if done != nil {
+			t.finishReason = done.FinishReason
+			if done.Usage != nil {
+				t.promptTokens = done.Usage.PromptTokens
+				t.completionTokens = done.Usage.CompletionTokens
+			}
+		}
+	}
+	h.pruneLocked()
+	h.broadcastLocked()
+}
+
+func (h *liveTaskHub) shutdown() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.closed = true
+	h.tasks = map[string]*liveTask{}
+	h.order = nil
+	h.broadcastLocked()
+}
+
+func (h *liveTaskHub) pruneLocked() {
+	now := h.now()
+	var finished []string
+	kept := h.order[:0]
+	for _, k := range h.order {
+		t, ok := h.tasks[k]
+		if !ok {
+			continue
+		}
+		if t.status != "running" {
+			if now.Sub(t.finishedAt) > h.ttl {
+				delete(h.tasks, k)
+				continue
+			}
+			finished = append(finished, k)
+		}
+		kept = append(kept, k)
+	}
+	h.order = kept
+	// Cap total recent finished tasks (oldest finished first).
+	if len(finished) > liveTaskMaxRecent {
+		sort.Slice(finished, func(i, j int) bool {
+			return h.tasks[finished[i]].finishedAt.Before(h.tasks[finished[j]].finishedAt)
+		})
+		drop := map[string]bool{}
+		for _, k := range finished[:len(finished)-liveTaskMaxRecent] {
+			delete(h.tasks, k)
+			drop[k] = true
+		}
+		filtered := h.order[:0]
+		for _, k := range h.order {
+			if !drop[k] {
+				filtered = append(filtered, k)
+			}
+		}
+		h.order = filtered
+	}
+}
+
+func sliceFromOffset(full string, offsets map[string]int, key string) (off int, delta string) {
+	if offsets != nil {
+		if reqOff, ok := offsets[key]; ok && reqOff >= 0 && reqOff <= len(full) && (reqOff == len(full) || (full[reqOff]&0xC0) != 0x80) {
+			off = reqOff
+		}
+	}
+	return off, full[off:]
+}
+
+func (h *liveTaskHub) snapshot(ctx context.Context, afterSeq uint64, wait time.Duration, offsets LiveTaskOffsets) LiveTasksResponse {
+	if h == nil {
+		return LiveTasksResponse{Changed: true, Tasks: []LiveTaskSnapshot{}}
+	}
+	if afterSeq > 0 && wait > 0 {
+		h.mu.Lock()
+		if !h.closed && h.seq == afterSeq {
+			ch := h.notify
+			h.mu.Unlock()
+			timer := time.NewTimer(wait)
+			select {
+			case <-ch:
+				timer.Stop()
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+			}
+		} else {
+			h.mu.Unlock()
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.pruneLocked()
+	if afterSeq > 0 && h.seq == afterSeq {
+		return LiveTasksResponse{Seq: h.seq, Changed: false}
+	}
+	out := make([]LiveTaskSnapshot, 0, len(h.order))
+	for _, k := range h.order {
+		t, ok := h.tasks[k]
+		if !ok {
+			continue
+		}
+		full := t.buf.String()
+		off, delta := sliceFromOffset(full, offsets.Text, k)
+		thoughtFull := t.thoughtBuf.String()
+		thoughtOff, thoughtDelta := sliceFromOffset(thoughtFull, offsets.Thought, k)
+		rawFull := t.rawBuf.String()
+		rawOff, rawDelta := sliceFromOffset(rawFull, offsets.Raw, k)
+		snap := LiveTaskSnapshot{
+			Key:               t.key,
+			TaskID:            t.taskID,
+			ConnectionID:      t.connectionID,
+			SaaSName:          t.saasName,
+			AdapterID:         t.adapterID,
+			SchemeName:        t.schemeName,
+			AdapterType:       t.adapterType,
+			Model:             t.model,
+			Status:            t.status,
+			StartedAt:         t.startedAt.UnixMilli(),
+			Offset:            off,
+			NextOffset:        len(full),
+			TotalBytes:        t.totalBytes,
+			Truncated:         t.truncated,
+			Delta:             delta,
+			ThoughtOffset:     thoughtOff,
+			ThoughtNextOffset: len(thoughtFull),
+			ThoughtDelta:      thoughtDelta,
+			RawOffset:         rawOff,
+			RawNextOffset:     len(rawFull),
+			RawDelta:          rawDelta,
+			FinishReason:      t.finishReason,
+			Error:             t.errMsg,
+			PromptTokens:      t.promptTokens,
+			CompletionTokens:  t.completionTokens,
+		}
+		if !t.finishedAt.IsZero() {
+			snap.FinishedAt = t.finishedAt.UnixMilli()
+		}
+		if len(t.toolCalls) > 0 {
+			indices := make([]int, 0, len(t.toolCalls))
+			for idx := range t.toolCalls {
+				indices = append(indices, idx)
+			}
+			sort.Ints(indices)
+			snap.ToolCalls = make([]LiveToolCall, 0, len(indices))
+			for _, idx := range indices {
+				snap.ToolCalls = append(snap.ToolCalls, *t.toolCalls[idx])
+			}
+		}
+		out = append(out, snap)
+	}
+	return LiveTasksResponse{
+		Seq:     h.seq,
+		Changed: true,
+		Tasks:   out,
+	}
+}
+
+// LiveTasks returns running and recently finished tasks with incremental text,
+// thought, and raw preview deltas after offsets. When afterSeq > 0 and
+// wait > 0, it blocks until new output arrives, wait elapses, or ctx ends.
+func (x *Connector) LiveTasks(ctx context.Context, afterSeq uint64, wait time.Duration, offsets LiveTaskOffsets) LiveTasksResponse {
+	return x.live.snapshot(ctx, afterSeq, wait, offsets)
+}

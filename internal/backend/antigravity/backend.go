@@ -309,6 +309,7 @@ func (s *stream) consume(line []byte) error {
 		switch e.Step.Type {
 		case "agent_response":
 			if s.structured {
+				s.out.PreviewRaw(e.Step.Text)
 				return nil // Only result.structured_output carries client-tool decisions.
 			}
 			if err := s.out.Text(e.Step.Text); err != nil {

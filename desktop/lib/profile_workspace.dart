@@ -43,6 +43,7 @@ class ProfileWorkspace extends StatefulWidget {
     this.status,
     this.onConnectionTap,
     this.onUsageTap,
+    this.onTasksTap,
     this.usage = const {},
   });
 
@@ -55,6 +56,7 @@ class ProfileWorkspace extends StatefulWidget {
   final Map<String, dynamic>? status;
   final VoidCallback? onConnectionTap;
   final VoidCallback? onUsageTap;
+  final VoidCallback? onTasksTap;
 
   @override
   State<ProfileWorkspace> createState() => _ProfileWorkspaceState();
@@ -1108,7 +1110,10 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
     final c = ToneColors.of(context, tone);
     final device =
         '${widget.status?['device_name'] ?? widget.status?['device_id'] ?? '本机设备'}';
-    final count = ds.stale ? '—' : '${widget.status?['running_tasks'] ?? 0}';
+    final runningCount = ds.stale
+        ? 0
+        : ((widget.status?['running_tasks'] as num?)?.toInt() ?? 0);
+    final count = ds.stale ? '—' : '$runningCount';
     final pillFg = tone == Tone.neutral ? t.neutral : c.fg;
     return Container(
       key: const ValueKey('status-bar'),
@@ -1195,9 +1200,59 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                 const SizedBox(width: 16),
                 const Hairline(vertical: true, length: 20),
                 const SizedBox(width: 16),
-                Icon(LucideIcons.list, size: 16, color: t.fg2),
-                const SizedBox(width: 6),
-                Text('$count 个任务', style: AppText.sm.copyWith(color: t.fg2)),
+                if (runningCount > 0 && widget.onTasksTap != null)
+                  Tooltip(
+                    tooltip: (_) =>
+                        const TooltipContainer(child: Text('点击查看实时流式输出')),
+                    child: MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: GestureDetector(
+                        key: const ValueKey('running-tasks-button'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: widget.onTasksTap,
+                        child: Container(
+                          height: 28,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          decoration: BoxDecoration(
+                            color: t.brand50,
+                            border: Border.all(color: t.brand100),
+                            borderRadius: BorderRadius.circular(
+                              AppRadius.control,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                LucideIcons.activity,
+                                size: 14,
+                                color: t.brand,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                '$count 个任务',
+                                style: AppText.sm.copyWith(
+                                  color: t.brand,
+                                  fontWeight: AppText.semibold,
+                                ),
+                              ),
+                              const SizedBox(width: 2),
+                              Icon(
+                                LucideIcons.chevronRight,
+                                size: 14,
+                                color: t.brand,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
+                else ...[
+                  Icon(LucideIcons.list, size: 16, color: t.fg2),
+                  const SizedBox(width: 6),
+                  Text('$count 个任务', style: AppText.sm.copyWith(color: t.fg2)),
+                ],
               ],
             ),
           ),

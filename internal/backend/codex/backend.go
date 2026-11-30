@@ -53,11 +53,12 @@ func (a *Adapter) Execute(ctx context.Context, r lmbp.TaskRun, out *backend.Emit
 	if tools != nil {
 		// A delta may contain only part of a call. Commit the batch after turn/completed.
 		emitText = func(chunk string) error {
+			out.PreviewRaw(chunk)
 			_, err := result.WriteString(chunk)
 			return err
 		}
 	}
-	usage, err := runCodexWithEffort(ctx, r.Model, r.Messages, a.config.CodexBin, a.config.ReasoningEffort, tools, emitText)
+	usage, err := runCodexWithPreview(ctx, r.Model, r.Messages, a.config.CodexBin, a.config.ReasoningEffort, tools, emitText, out.Preview)
 	if err != nil {
 		return nil, err
 	}

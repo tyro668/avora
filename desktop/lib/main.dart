@@ -11,6 +11,7 @@ import 'native_api.dart';
 import 'status_contract.dart';
 import 'app_dialog.dart';
 export 'app_dialog.dart';
+import 'live_tasks_dialog.dart';
 import 'profile_workspace.dart';
 import 'tokens.dart';
 import 'tray.dart';
@@ -516,6 +517,13 @@ class _HomePageState extends State<HomePage> {
           content: usageCard,
         ),
       ),
+    ).future;
+  }
+
+  Future<void> openLiveTasks() async {
+    await showOverlay<void>(
+      context,
+      DialogConfiguration<void>(builder: (_) => const LiveTasksDialog()),
     ).future;
   }
 
@@ -1082,6 +1090,7 @@ class _HomePageState extends State<HomePage> {
                 usage: usageByScheme,
                 onConnectionTap: openConnection,
                 onUsageTap: openUsage,
+                onTasksTap: openLiveTasks,
                 onChanged: () async {
                   await refresh(force: true);
                   await loadUsage();

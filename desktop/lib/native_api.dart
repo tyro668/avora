@@ -45,6 +45,9 @@ class NativeApi {
   @visibleForTesting
   static Future<void> Function()? debugGate;
 
+  /// True when backed by the real native FFI library (not a widget test mock).
+  static bool get isNative => debugTransport == null;
+
   dynamic _invoke(_DartCall Function() fnOf, Map<String, dynamic> payload) {
     final t = debugTransport;
     if (t != null) {
@@ -82,6 +85,25 @@ class NativeApi {
 
   Map<String, dynamic> status() =>
       (_invoke(() => _call, {'action': 'status'}) as Map)
+          .cast<String, dynamic>();
+
+  Map<String, dynamic> liveTasks({
+    int afterSeq = 0,
+    int waitMs = 0,
+    Map<String, int> offsets = const {},
+    Map<String, int> thoughtOffsets = const {},
+    Map<String, int> rawOffsets = const {},
+  }) =>
+      (_invoke(() => _call, {
+                'action': 'live_tasks',
+                if (afterSeq > 0) 'after_seq': afterSeq,
+                if (waitMs > 0) 'wait_ms': waitMs,
+                if (offsets.isNotEmpty) 'offsets': offsets,
+                if (thoughtOffsets.isNotEmpty)
+                  'thought_offsets': thoughtOffsets,
+                if (rawOffsets.isNotEmpty) 'raw_offsets': rawOffsets,
+              })
+              as Map)
           .cast<String, dynamic>();
 
   // lmbp pairing, step 1: resolve the SaaS (https origin or lmbp://pair
@@ -302,6 +324,27 @@ Future<(Map<String, dynamic>, List<Map<String, dynamic>>)>
 statusSnapshotAsync() => _offThread(
   () => (NativeApi.instance.status(), NativeApi.instance.listAdapters()),
 );
+
+Future<Map<String, dynamic>> liveTasksAsync({
+  int afterSeq = 0,
+  int waitMs = 0,
+  Map<String, int> offsets = const {},
+  Map<String, int> thoughtOffsets = const {},
+  Map<String, int> rawOffsets = const {},
+}) {
+  final copy = Map<String, int>.from(offsets);
+  final copyThought = Map<String, int>.from(thoughtOffsets);
+  final copyRaw = Map<String, int>.from(rawOffsets);
+  return _offThread(
+    () => NativeApi.instance.liveTasks(
+      afterSeq: afterSeq,
+      waitMs: waitMs,
+      offsets: copy,
+      thoughtOffsets: copyThought,
+      rawOffsets: copyRaw,
+    ),
+  );
+}
 
 Future<void> pairCancelAsync(String? pairId) =>
     _offThread(() => NativeApi.instance.pairCancel(pairId));

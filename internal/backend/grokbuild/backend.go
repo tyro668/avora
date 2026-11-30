@@ -252,7 +252,10 @@ func (s *stream) consume(line []byte) error {
 		s.usage = &lmbp.Usage{PromptTokens: e.Usage.Input + e.Usage.Cached + e.Usage.Created, CompletionTokens: e.Usage.Output}
 	}
 	switch e.Type {
-	case "thought", "usage", "auto_compact_started", "auto_compact_completed", "image_compressed":
+	case "thought":
+		s.out.PreviewThought(e.Data)
+		return nil
+	case "usage", "auto_compact_started", "auto_compact_completed", "image_compressed":
 		return nil
 	case "available_commands":
 		if e.Tools == nil {
@@ -275,6 +278,7 @@ func (s *stream) consume(line []byte) error {
 		}
 		if e.Type == "text" {
 			if s.structured {
+				s.out.PreviewRaw(e.Data)
 				return nil // Only the schema result on the terminal event can request client tools.
 			}
 			return s.out.Text(e.Data)

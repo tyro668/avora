@@ -77,6 +77,7 @@ type Connector struct {
 	adapters        map[string]AdapterConfig
 	health          map[string]AdapterHealth
 	running         map[string]runSlot // linkID+"\x00"+taskID → slot
+	live            *liveTaskHub       // in-memory streaming previews of running/recent tasks
 	// links are the per-SaaS lmbp sessions sharing this adapter pool.
 	links    map[string]*link
 	order    []string
@@ -109,7 +110,7 @@ func New(cfg Config) (*Connector, error) {
 			return nil, err
 		}
 	}
-	x := &Connector{cfg: cfg, cipher: c, adapters: map[string]AdapterConfig{}, health: map[string]AdapterHealth{}, running: map[string]runSlot{}, links: map[string]*link{},
+	x := &Connector{cfg: cfg, cipher: c, adapters: map[string]AdapterConfig{}, health: map[string]AdapterHealth{}, running: map[string]runSlot{}, live: newLiveTaskHub(), links: map[string]*link{},
 		client:      &http.Client{Timeout: 35 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		modelClient: &http.Client{Timeout: 0, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	for _, a := range cfg.Adapters {
@@ -514,13 +515,24 @@ func (x *Connector) execute(ctx context.Context, l *link, run lmbp.TaskRun, emit
 		return nil, fail
 	}
 	x.running[key] = runSlot{adapter: adapterID, link: lid}
+	saasName := ""
 	if l != nil {
+		saasName = l.cfg.Identity.SaaSName
+		if saasName == "" {
+			saasName = l.cfg.Identity.Tenant
+		}
 		l.inflight.Add(1)
 		defer l.inflight.Done()
 	}
+	x.live.start(key, run.TaskID, lid, saasName, adapterID, a.Name, a.Type, modelID)
 	defer record() // admitted: before leaving inflight
 	x.mu.Unlock()
-	defer func() { x.mu.Lock(); delete(x.running, key); x.mu.Unlock() }()
+	defer func() {
+		x.live.finish(key, rdone, rfail)
+		x.mu.Lock()
+		delete(x.running, key)
+		x.mu.Unlock()
+	}()
 	if fail := checkCaps(a, run); fail != nil {
 		return nil, fail
 	}
@@ -534,7 +546,16 @@ func (x *Connector) execute(ctx context.Context, l *link, run lmbp.TaskRun, emit
 		return nil, fail
 	}
 	run.Model = modelID
-	done, err := b.Execute(ctx, run, &backend.Emitter{Emit: emit})
+	liveEmit := func(d lmbp.TaskDelta) error {
+		x.live.delta(key, d)
+		return emit(d)
+	}
+	done, err := b.Execute(ctx, run, &backend.Emitter{
+		Emit: liveEmit,
+		Preview: func(kind, text string) {
+			x.live.preview(key, kind, text)
+		},
+	})
 	if err != nil {
 		return nil, backend.ErrorBody(err)
 	}

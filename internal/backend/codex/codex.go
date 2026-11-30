@@ -312,6 +312,10 @@ func Probe(ctx context.Context, a backend.Config) backend.Health {
 }
 
 func runCodexWithEffort(ctx context.Context, model string, msgs []lmbp.Message, bin, effort string, tools *backend.ClientTools, emitText func(string) error) (*lmbp.Usage, error) {
+	return runCodexWithPreview(ctx, model, msgs, bin, effort, tools, emitText, nil)
+}
+
+func runCodexWithPreview(ctx context.Context, model string, msgs []lmbp.Message, bin, effort string, tools *backend.ClientTools, emitText func(string) error, preview func(kind, text string)) (*lmbp.Usage, error) {
 	s, closeFn, err := startCodex(ctx, bin)
 	if err != nil {
 		return nil, err
@@ -453,6 +457,18 @@ func runCodexWithEffort(ctx context.Context, model string, msgs []lmbp.Message, 
 				return nil, backend.Failure("POLICY_DENIED: Codex attempted a tool or action")
 			}
 			phase[p.Item.ID] = p.Item.Phase
+		case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
+			if preview == nil {
+				continue
+			}
+			var p struct {
+				TurnID string `json:"turnId"`
+				Delta  string `json:"delta"`
+			}
+			if json.Unmarshal(m.Params, &p) != nil || p.TurnID != started.Turn.ID || p.Delta == "" {
+				continue
+			}
+			preview("thought", p.Delta)
 		case "item/agentMessage/delta":
 			var p struct {
 				TurnID string `json:"turnId"`
@@ -470,6 +486,8 @@ func runCodexWithEffort(ctx context.Context, model string, msgs []lmbp.Message, 
 				if err := emit(p.ItemID, p.Delta); err != nil {
 					return nil, err
 				}
+			} else if preview != nil && p.Delta != "" {
+				preview("thought", p.Delta)
 			}
 		case "item/completed":
 			var p struct {

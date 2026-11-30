@@ -537,6 +537,7 @@ func (x *Connector) Shutdown() {
 		l.inflight.Wait()
 	}
 	x.reqs.Wait() // early rejects and their audit rows too
+	x.live.shutdown()
 }
 
 // ConnectionIDs lists connection ids in order.

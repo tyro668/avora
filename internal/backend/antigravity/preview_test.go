@@ -1,6 +1,7 @@
 package antigravity
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"testing"
 
@@ -29,8 +30,13 @@ func TestStructuredStreamLocalPreviewDoesNotLeakToEmit(t *testing.T) {
 	}
 	s := &stream{out: out, dir: realDir, structured: true}
 
+	// JSON-encode the cwd: on Windows the temp path contains backslashes.
+	cwdJSON, err := json.Marshal(realDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	lines := []string{
-		`{"event":"init","conversation_id":"sess_1","init":{"cwd":` + `"` + realDir + `"` + `,"agent":"avora-inference"}}`,
+		`{"event":"init","conversation_id":"sess_1","init":{"cwd":` + string(cwdJSON) + `,"agent":"avora-inference"}}`,
 		`{"event":"step_update","step_update":{"conversation_id":"sess_1","state":"ACTIVE","step_type":"agent_response","text_delta":"{\"text\":\"草稿\""}}`,
 		`{"event":"step_update","step_update":{"conversation_id":"sess_1","state":"DONE","step_type":"finish"}}`,
 		`{"event":"result","result":{"conversation_id":"sess_1","status":"SUCCESS","structured_output":{"text":"完成","tool_calls":[]}}}`,

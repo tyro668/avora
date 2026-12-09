@@ -7,7 +7,8 @@ import (
 
 func TestLiveTasksActionEmpty(t *testing.T) {
 	dir := t.TempDir()
-	startResp := Start(`{"data_dir":"` + dir + `"}`)
+	// jsonString escapes Windows backslashes in the temp dir path.
+	startResp := Start(`{"data_dir":` + jsonString(dir) + `}`)
 	var parsed struct {
 		OK    bool   `json:"ok"`
 		Error string `json:"error"`

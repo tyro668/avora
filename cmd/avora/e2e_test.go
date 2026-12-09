@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -39,6 +40,24 @@ func buildBin(t *testing.T, dir, pkg, name string) string {
 		t.Fatalf("build %s: %v\n%s", pkg, err, b)
 	}
 	return out
+}
+
+// syncBuf is a bytes.Buffer safe for the reader goroutine and the test.
+type syncBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuf) WriteString(v string) {
+	s.mu.Lock()
+	s.b.WriteString(v)
+	s.mu.Unlock()
+}
+
+func (s *syncBuf) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }
 
 func startBG(t *testing.T, logf string, bin string, args ...string) *exec.Cmd {
@@ -89,8 +108,10 @@ func TestHeadlessEndToEnd(t *testing.T) {
 	t.Setenv("LMBP_SIGNING_SEED", strings.Repeat("ab", 32))
 	prof := filepath.Join(tmp, "profiles.json")
 	_ = os.WriteFile(prof, []byte(`{"acme":{"api_key_env":"LMBP_TENANT_KEY_ACME","display_name":"Acme E2E","homepage_uri":"`+gw+`","pairing_uri":"`+gw+`/chat","requested_models":["qwen3-8b"]}}`), 0o600)
-	startBG(t, filepath.Join(tmp, "model.log"), mock, "fakemodel", "-listen", fmt.Sprintf("127.0.0.1:%d", modelPort), "-models", "qwen3-8b")
-	startBG(t, filepath.Join(tmp, "gw.log"), bin, "server", "-listen", fmt.Sprintf("127.0.0.1:%d", gwPort), "-db", filepath.Join(tmp, "gw.db"),
+	modelLog := filepath.Join(tmp, "model.log")
+	gwLog := filepath.Join(tmp, "gw.log")
+	startBG(t, modelLog, mock, "fakemodel", "-listen", fmt.Sprintf("127.0.0.1:%d", modelPort), "-models", "qwen3-8b")
+	startBG(t, gwLog, bin, "server", "-listen", fmt.Sprintf("127.0.0.1:%d", gwPort), "-db", filepath.Join(tmp, "gw.db"),
 		"-tenants", "acme:LMBP_TENANT_KEY_ACME", "-tenant-profiles", prof, "-issuer", gw)
 	waitFor(t, "gateway", func() bool {
 		r, err := http.Get(gw + "/.well-known/avora")
@@ -156,22 +177,68 @@ func TestHeadlessEndToEnd(t *testing.T) {
 	if err := pair.Start(); err != nil {
 		t.Fatal(err)
 	}
-	var pairOut bytes.Buffer
+	// os/exec copies the child's output into pw but never closes a
+	// user-supplied writer, so close pw once pair exits; otherwise the
+	// scanner below waits forever when pair ends without printing a code.
+	var closePW sync.Once
+	closePairPipe := func() { closePW.Do(func() { _ = pw.Close() }) }
+	pairExit := make(chan error, 1)
+	go func() {
+		err := pair.Wait()
+		closePairPipe()
+		pairExit <- err
+	}()
+
+	pairOut := &syncBuf{}
+	lines := make(chan string, 64)
+	go func() {
+		defer close(lines)
+		sc := bufio.NewScanner(pr)
+		for sc.Scan() {
+			lines <- sc.Text()
+		}
+	}()
+	dumpLogs := func() string {
+		read := func(f string) string {
+			b, err := os.ReadFile(f)
+			if err != nil {
+				return "(" + err.Error() + ")"
+			}
+			if len(b) > 16<<10 {
+				b = b[len(b)-(16<<10):]
+			}
+			return string(b)
+		}
+		return fmt.Sprintf("--- pair output:\n%s\n--- serve log (%s):\n%s\n--- gateway log (%s):\n%s\n--- model log (%s):\n%s\n",
+			pairOut.String(), serveLog, read(serveLog), gwLog, read(gwLog), modelLog, read(modelLog))
+	}
 	code := ""
-	sc := bufio.NewScanner(pr)
 	codeRe := regexp.MustCompile(`code: (\S+)`)
-	for code == "" && sc.Scan() {
-		pairOut.WriteString(sc.Text() + "\n")
-		if m := codeRe.FindStringSubmatch(sc.Text()); m != nil {
-			code = m[1]
+	codeTimer := time.NewTimer(90 * time.Second)
+	defer codeTimer.Stop()
+scan:
+	for code == "" {
+		select {
+		case ln, ok := <-lines:
+			if !ok {
+				break scan
+			}
+			pairOut.WriteString(ln + "\n")
+			if m := codeRe.FindStringSubmatch(ln); m != nil {
+				code = m[1]
+			}
+		case <-codeTimer.C:
+			_ = pair.Process.Kill()
+			closePairPipe()
+			t.Fatalf("no pairing code within 90s\n%s", dumpLogs())
 		}
 	}
 	if code == "" {
-		t.Fatalf("no user code:\n%s", pairOut.String())
+		t.Fatalf("pair ended without a user code\n%s", dumpLogs())
 	}
 	go func() {
-		for sc.Scan() {
-			pairOut.WriteString(sc.Text() + "\n")
+		for ln := range lines {
+			pairOut.WriteString(ln + "\n")
 		}
 	}()
 	tenant := func(method, path, body string) (int, []byte) {
@@ -190,10 +257,9 @@ func TestHeadlessEndToEnd(t *testing.T) {
 	if st, b := tenant("POST", "/lmbp/v1/tenant/devices/approvals", `{"user_code":"`+code+`"}`); st != 200 {
 		t.Fatalf("approve: %d %s", st, b)
 	}
-	if err := pair.Wait(); err != nil {
-		t.Fatalf("pair: %v\n%s", err, pairOut.String())
+	if err := <-pairExit; err != nil {
+		t.Fatalf("pair: %v\n%s", err, dumpLogs())
 	}
-	pw.Close()
 	if !strings.Contains(pairOut.String(), "paired: connection b_") {
 		t.Fatalf("pair output:\n%s", pairOut.String())
 	}

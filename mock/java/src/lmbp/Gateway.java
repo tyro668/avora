@@ -1114,7 +1114,10 @@ final class Gateway {
       res.end();
       return;
     }
-    StringBuilder text = new StringBuilder();
+    // Store.Event already retains the immutable chunks for replay. Growing a
+    // second, contiguous buffer while streaming can exhaust a small heap before
+    // the 64 MiB budget check runs. Join once, only after a successful terminal.
+    List<String> textParts = new ArrayList<>();
     List<Map<String, Object>> calls = new ArrayList<>();
     List<Object> sealedFrames = new ArrayList<>();
     Object[] done = {null}, fail = {null};
@@ -1122,7 +1125,7 @@ final class Gateway {
       if (e.type().equals("task.delta")) {
         if (t.e2ee) { Map<String, Object> s = sealed(e); if (s != null) sealedFrames.add(s.get("lmbp_e2ee")); return true; }
         Object tx = Json.get(e.data(), "text");
-        if (Json.truthy(tx)) text.append(tx instanceof String s ? s : Json.stringify(tx));
+        if (Json.truthy(tx)) textParts.add(tx instanceof String s ? s : Json.stringify(tx));
         mergeCalls(calls, Json.asList(Json.get(e.data(), "tool_calls")));
       } else if (e.type().equals("task.done")) {
         done[0] = e.data() != null ? e.data() : Json.obj();
@@ -1134,7 +1137,8 @@ final class Gateway {
     if (fail[0] != null) { String code = String.valueOf(Json.get(fail[0], "code")); apiError(res, errStatus(code), code, Json.str(fail[0], "message")); return; }
     Object fr = Json.get(done[0], "finish_reason");
     Object finish = Json.truthy(fr) ? fr : "stop";
-    Map<String, Object> msg = Json.obj("role", "assistant", "content", text.toString());
+    String text = String.join("", textParts);
+    Map<String, Object> msg = Json.obj("role", "assistant", "content", text);
     if (!calls.isEmpty()) {
       List<Object> tcs = new ArrayList<>();
       for (Map<String, Object> c : calls) {

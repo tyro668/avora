@@ -6,6 +6,6 @@
   "description": "LMBP mock SaaS gateway in Node.js: a thin CLI over the lmbp-server SDK (sdk/node)",
   "engines": { "node": ">=18.17" },
   "bin": { "lmbp-mock-gateway": "gateway.mjs" },
-  "scripts": { "start": "node gateway.mjs", "test": "node --test test/" },
+  "scripts": { "start": "node gateway.mjs", "test": "node --test test/*.test.mjs" },
   "dependencies": { "lmbp-server": "file:../../sdk/node" }
 }

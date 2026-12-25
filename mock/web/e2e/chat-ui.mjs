@@ -97,13 +97,15 @@ for (const impl of impls) {
     if (!(await page.$('#copyLink')) || !(await page.$('#copyCmd'))) throw new Error('missing copy buttons');
     if (!(await page.$('#pairModal.hidden'))) throw new Error('pair modal should be hidden before pairing request');
     if (!(await page.$('.composer-bar #model'))) throw new Error('model selector should be inside .composer-bar');
-    ok('logged in; pair link + copy buttons (no QR, modal hidden): ' + link);
+    ok('logged in; pair link + copy buttons (no QR, modal hidden)');
 
     // pair the real connector through the page
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), `lmbp-dev-${impl}-`));
     con = startConnector(dir, link, `http://127.0.0.1:${modelPort}`);
     const code = await until(async () => (con.out.match(/pairing code: ([A-Z]{4}-[A-Z]{4})/) || [])[1], 15000, 'pairing code');
     const jkt = (con.out.match(/jkt=([A-Za-z0-9_-]{43})/) || [])[1];
+    // No active devices: the device indicator opens pairing directly.
+    await page.click('#devInd');
     await page.waitForSelector('#pairModal:not(.hidden)', { timeout: 10000 });
     await page.fill('#code', code);
     if (jkt) { if (!(await page.isVisible('#jkt'))) await page.click('#advToggle'); await page.fill('#jkt', jkt); }
@@ -114,7 +116,7 @@ for (const impl of impls) {
     await page.waitForFunction(() => document.getElementById('devTitle').textContent.includes('台设备在线'));
     await page.waitForFunction(() => [...document.querySelectorAll('#model option')].some((o) => o.value), null, { timeout: 15000 });
     await page.screenshot({ path: path.join(shots, `chat-${impl}-paired.png`) });
-    ok(`paired ${code} (jkt ${jkt ? 'checked' : 'n/a'}); device online with models`);
+    ok(`paired (jkt ${jkt ? 'checked' : 'n/a'}); device online with models`);
 
     const send = async (text) => {
       const n = await page.$$eval('.turn.assistant', (x) => x.length);
@@ -172,6 +174,9 @@ for (const impl of impls) {
     // CONSENT_DENIED: a second (fake) device asks to pair, SaaS user denies, then tries to approve
     const pub = crypto.generateKeyPairSync('ed25519').publicKey.export({ format: 'jwk' }).x;
     const au = await (await fetch(base + '/lmbp/v1/device/authorize', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tenant: 'acme', public_key: pub, device_name: 'intruder' }) })).json();
+    // With an active device, start pairing from the device list.
+    await page.click('#devInd');
+    await page.click('#openPairModal');
     await page.waitForSelector('#pairModal:not(.hidden)', { timeout: 10000 });
     await page.fill('#code', au.user_code); await page.click('#deny');
     await page.waitForFunction(() => document.getElementById('pairMsg').textContent.includes('已拒绝'));

@@ -731,7 +731,10 @@ final class Gateway {
     };
     ws.onClose = () -> {
       cancel(ping);
-      if (ds.gen != gen) return; // replaced by a newer connection
+      // A fresh (non-resumed) connection replaces the entire DState. Its
+      // generation may start at the same number as the old one, whose reader
+      // can still be waiting for the lock to deliver this close callback.
+      if (ds.gen != gen || devs.get(dev.id) != ds) return;
       ds.out.attach(null);
       ds.ws = null;
       if (!ds.caps.contains("resume") || ds.dropped) { dropDevice(dev.id, "DEVICE_OFFLINE", "device disconnected"); return; }

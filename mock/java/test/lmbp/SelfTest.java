@@ -152,6 +152,34 @@ public final class SelfTest {
       ss.close();
     });
 
+    test("session: late close of a replaced socket leaves the new session online", () -> {
+      Gateway.Config cfg = new Gateway.Config();
+      cfg.issuer = "http://127.0.0.1";
+      Gateway g = new Gateway(cfg, null);
+      Store.Device dev = new Store.Device();
+      dev.id = "fixture";
+      Http.Ws first = new Http.Ws(g, new Socket(), InputStream.nullInputStream(), OutputStream.nullOutputStream());
+      Http.Ws next = new Http.Ws(g, new Socket(), InputStream.nullInputStream(), OutputStream.nullOutputStream());
+      try {
+        g.locked(() -> {
+          Map<String, Object> claims = Json.obj("exp", Lmbp.now() + 3600);
+          g.attachSession(first, dev, claims, cfg.issuer, "1", Json.obj(), List.of("resume"), 1);
+          g.attachSession(next, dev, claims, cfg.issuer, "2", Json.obj(), List.of(), 1);
+          // Without a resume token, the session gets a new DState, so the
+          // two generations can be equal. The old reader exits only now.
+          first.onClose.run();
+          Gateway.DState current = g.devs.get(dev.id);
+          check(current != null && current.ws == next && next.isOpen(), "old close dropped replacement");
+          next.onClose.run();
+          check(!g.devs.containsKey(dev.id), "current close did not clean up");
+        });
+      } finally {
+        first.terminate();
+        next.terminate();
+        g.sched.shutdownNow();
+      }
+    });
+
     test("outbox: forget fails the task's queued sends before waking others (audit3 P1)", () -> {
       Gateway.Config cfg = new Gateway.Config();
       cfg.issuer = "http://127.0.0.1";

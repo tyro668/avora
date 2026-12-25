@@ -265,6 +265,9 @@ func TestE2EETaskOutputCapped(t *testing.T) {
 	if c.ReadJSON(&w) != nil || w.Type != lmbp.TypeWelcome {
 		t.Fatalf("no welcome: %+v", w)
 	}
+	// Welcome precedes installing the writer and making the device routable.
+	// Exercise the output limit, not a race against handshake completion.
+	waitOnline(t, r)
 	go func() {
 		body := map[string]any{"model": r.devID + "/echo", "stream": true, "lmbp_e2ee": "a.b.c.d.e"}
 		if resp, err := httpc.Do(r.req("POST", "/v1/chat/completions", body, nil)); err == nil {

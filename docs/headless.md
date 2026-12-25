@@ -30,11 +30,15 @@ avora scheme list | update <id> [同上选项, --enable, --disable] | rm <id> | 
 avora status | connections
 avora models set <连接ID> <方案/模型,...|*|none>
 avora revoke <连接ID>
-avora usage | audit
+avora usage [--data-dir DIR | --audit-db FILE] [--group saas,model,adapter,day,hour,status,connection]
+avora audit [--data-dir DIR | --audit-db FILE]
 ```
 
 **注意事项：**
 - **密钥安全**：禁止在命令行明文传入 `--api-key`（会被直接拒绝），请使用 `--api-key-env` 或 `--api-key-stdin`。
+- **启停与检测**：`--enable=false` 和 `--disable=false` 不执行启停；没有其他修改时返回 `nothing to update`。两项同时为 true 会报错。`scheme test` 只有 `ready` 退出码为 0；加 `--json` 不改变退出码，探测失败时标准输出仍提供健康结果。
+- **方案 ID**：省略 `--id` 时跳过现有 ID 和 `audit.db` 中仍有记录的 ID，例如 `ollama`、`ollama-2`。显式重用保留历史的 ID 会报错；请指定其他 ID，并按新 ID 更新授权。此规则不拆分旧版本已经混合的统计。
+- **用量与审计**：`--data-dir` 读取该目录中的 `audit.db`，与 `--audit-db` 互斥。`usage --group` 可选择一个或多个维度，例如 `--group adapter,status`。按连接或租户分组时，文本还会显示网关和租户以区分同名项。
 - **方案命名**：上限 100 字节；未指定时默认取首个模型名（重名自动加 `_2`、`_3`）。
 - **故障隔离**：某个方案配置失效不会影响其他方案加载，`scheme list` 会标示 `unavailable`，可用 `scheme update` 修复或 `scheme rm` 删除。
 - **旧版兼容**：`connector` 子命令为早期单连接模式，仅作兼容保留，新部署请统一使用 `serve`。

@@ -19,6 +19,9 @@ func TestShutdownWaitsForAuditWrite(t *testing.T) {
 	defer func() { auditHook = nil }()
 	go x.serve(context.Background(), a, task("task_1", "lm/m1"), func(lmbp.TaskDelta) error { return nil })
 	<-entered // inference returned; the audit write is pending
+	if err := x.DeleteAdapter("lm"); err == nil || err.Error() != "adapter has an active task" {
+		t.Errorf("pending usage must still block deletion: %v", err)
+	}
 	down := make(chan struct{})
 	go func() { x.Shutdown(); close(down) }()
 	select {

@@ -54,9 +54,6 @@ func TestSchemeTypesAndNames(t *testing.T) {
 	if err := checkName(strings.Repeat("é", connector.MaxSchemeNameBytes/2+1)); err == nil {
 		t.Error("over-long name (bytes) accepted")
 	}
-	if got := nextID("ollama", []connector.AdapterView{{ID: "ollama"}, {ID: "ollama-2"}}); got != "ollama-3" {
-		t.Error(got)
-	}
 	if err := schemeCmd([]string{"rename", "x"}); err == nil {
 		t.Error("unknown subcommand accepted")
 	}

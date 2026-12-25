@@ -150,7 +150,7 @@ func usage() {
 Headless device (same data directory as the desktop app; --data-dir overrides):
   serve                              run the kernel in the foreground
   pair <url|lmbp://pair?...>         pair a SaaS [--allow m,..|*] [--yes] [--max-concurrency n]
-  scheme add --type ollama|openai|anthropic|codex [--id] [--name] [--base-url] [--models]
+  scheme add --type ollama|openai|anthropic|codex|grok|antigravity [--id] [--name] [--base-url] [--models]
              [--api-key-env VAR | --api-key-stdin] [--codex-bin] [--capabilities]
   scheme list | update <id> [flags] | rm <id> | test <id>
   status | connections
@@ -234,20 +234,47 @@ func confirm(prompt string) bool {
 
 // auditCmd prints the local audit log ("audit") or aggregated token usage ("usage").
 func auditCmd(name string, args []string) error {
-	dataDir, _ := native.DefaultDataDir()
+	defaultDir, dirErr := native.DefaultDataDir()
 	f := flag.NewFlagSet(name, flag.ExitOnError)
-	db := f.String("audit-db", filepath.Join(dataDir, "audit.db"), "audit database")
+	dataDir := f.String("data-dir", defaultDir, "Avora data directory (contains audit.db)")
+	db := f.String("audit-db", "", "explicit audit database instead of --data-dir")
 	since := f.Duration("since", 7*24*time.Hour, "only rows newer than this")
 	saas := f.String("saas", "", "filter by SaaS (tenant) id")
 	model := f.String("model", "", "filter by model")
-	group := f.String("group", "saas,model,day", "usage: comma list of saas,model,day,hour,status,connection")
+	group := f.String("group", "saas,model,day", "usage: comma list of saas,model,adapter,day,hour,status,connection")
 	local := f.Bool("local-time", false, "usage: bucket days/hours in local time instead of UTC")
 	limit := f.Int("limit", 50, "audit: max rows")
 	asJSON := f.Bool("json", false, "print JSON")
 	purge := f.Duration("purge-older-than", 0, "audit: delete rows older than this and exit")
 	_ = f.Parse(args)
-	if *db == filepath.Join(dataDir, "audit.db") {
-		if err := native.MigrateDefaultDataDir(dataDir); err != nil {
+	if f.NArg() != 0 {
+		return fmt.Errorf("unexpected argument %q", f.Arg(0))
+	}
+	var dirSet, dbSet bool
+	f.Visit(func(fl *flag.Flag) {
+		if fl.Name == "data-dir" {
+			dirSet = true
+		}
+		if fl.Name == "audit-db" {
+			dbSet = true
+		}
+	})
+	if dirSet && dbSet {
+		return errors.New("use either --data-dir or --audit-db")
+	}
+	if !dbSet {
+		if !dirSet && dirErr != nil {
+			return dirErr
+		}
+		if *dataDir == "" {
+			return errors.New("empty --data-dir")
+		}
+		*db = filepath.Join(*dataDir, "audit.db")
+	} else if *db == "" {
+		return errors.New("empty --audit-db")
+	}
+	if filepath.Base(*db) == "audit.db" {
+		if err := native.MigrateDefaultDataDir(filepath.Dir(*db)); err != nil {
 			return err
 		}
 	}
@@ -263,7 +290,7 @@ func auditCmd(name string, args []string) error {
 		fmt.Printf("removed %d rows\n", n)
 		return err
 	}
-	enc := json.NewEncoder(os.Stdout)
+	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	if name == "audit" {
 		rows, err := l.List(ctx, flt)
@@ -271,22 +298,56 @@ func auditCmd(name string, args []string) error {
 			_ = enc.Encode(rows)
 			return err
 		}
-		w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+		w := tabwriter.NewWriter(stdout, 0, 2, 2, ' ', 0)
 		fmt.Fprintln(w, "TIME\tSAAS\tMODEL\tSTATUS\tERROR\tPROMPT\tCOMPL\tLATENCY")
 		for _, r := range rows {
 			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%d\t%dms\n", r.At.Local().Format("2006-01-02 15:04:05"), r.Tenant, r.Model, r.Status, r.ErrorCode, r.PromptTokens, r.CompletionTokens, r.LatencyMS)
 		}
 		return w.Flush()
 	}
-	b, err := l.Stats(ctx, flt, split(*group), *local)
+	dims := split(*group)
+	b, err := l.Stats(ctx, flt, dims, *local)
 	if err != nil || *asJSON {
 		_ = enc.Encode(b)
 		return err
 	}
-	w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(w, "SAAS\tMODEL\tDAY/HOUR\tREQUESTS\tERRORS\tPROMPT\tCOMPLETION\tTOTAL\tAVG LATENCY")
-	for _, x := range b {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%.0fms\n", x.SaaS, x.Model, x.Day+x.Hour, x.Requests, x.Errors, x.PromptTokens, x.CompletionTokens, x.TotalTokens, x.AvgLatencyMS)
+	return printUsage(dims, b)
+}
+
+// Preserve the selected dimensions and order. A SaaS or connection ID is
+// only unambiguous together with its gateway and tenant.
+func printUsage(dims []string, buckets []audit.Bucket) error {
+	w := tabwriter.NewWriter(stdout, 0, 2, 2, ' ', 0)
+	var cols []string
+	seen := map[string]bool{}
+	add := func(col string) {
+		if !seen[col] {
+			cols = append(cols, col)
+			seen[col] = true
+			fmt.Fprintf(w, "%s\t", strings.ToUpper(col))
+		}
+	}
+	for _, d := range dims {
+		add(d)
+	}
+	if seen[audit.ByConn] || seen[audit.BySaaS] {
+		add("gateway")
+		add(audit.BySaaS)
+	}
+	fmt.Fprintln(w, "REQUESTS\tERRORS\tPROMPT\tCOMPLETION\tTOTAL\tAVG LATENCY")
+	for _, x := range buckets {
+		fields := map[string]string{
+			audit.BySaaS: x.SaaS, "gateway": x.Gateway, audit.ByConn: x.Connection,
+			audit.ByDay: x.Day, audit.ByHour: x.Hour, audit.ByModel: x.Model,
+			audit.ByAdapter: x.Adapter, audit.ByStatus: x.Status,
+		}
+		if seen[audit.ByConn] {
+			fields["gateway"], fields[audit.BySaaS] = x.ConnectionGateway, x.ConnectionTenant
+		}
+		for _, col := range cols {
+			fmt.Fprintf(w, "%s\t", fields[col])
+		}
+		fmt.Fprintf(w, "%d\t%d\t%d\t%d\t%d\t%.0fms\n", x.Requests, x.Errors, x.PromptTokens, x.CompletionTokens, x.TotalTokens, x.AvgLatencyMS)
 	}
 	return w.Flush()
 }

@@ -738,13 +738,7 @@ func schemeAdd(args []string) error {
 	if a.BaseURL == "" {
 		a.BaseURL = d.DefaultBaseURL
 	}
-	if a.ID == "" {
-		existing, err := listAdapters(c)
-		if err != nil {
-			return err
-		}
-		a.ID = nextID(d.Short, existing)
-	}
+	// The kernel allocates missing IDs alongside the durable audit history.
 	raw, err := call(c, map[string]any{"action": "create_adapter", "adapter": a})
 	if err != nil {
 		return err
@@ -756,18 +750,6 @@ func schemeAdd(args []string) error {
 	_ = json.Unmarshal(raw, &v)
 	fmt.Fprintf(stdout, "added scheme %s (%s, %s): models %s\n", v.ID, v.Name, v.Type, strings.Join(v.Models, ","))
 	return nil
-}
-
-func nextID(base string, existing []connector.AdapterView) string {
-	taken := map[string]bool{}
-	for _, a := range existing {
-		taken[a.ID] = true
-	}
-	id := base
-	for n := 2; taken[id]; n++ {
-		id = fmt.Sprintf("%s-%d", base, n)
-	}
-	return id
 }
 
 func schemeList(args []string) error {
@@ -852,11 +834,11 @@ func schemeUpdate(args []string) error {
 			patch[strings.ReplaceAll(fl, "-", "_")] = *p
 		}
 	}
-	if set["enable"] && set["disable"] {
+	if *s.enable && *s.disable {
 		return errors.New("use either --enable or --disable")
 	}
-	if set["enable"] || set["disable"] {
-		patch["enabled"] = set["enable"]
+	if *s.enable || *s.disable {
+		patch["enabled"] = *s.enable
 	}
 	if set["default"] {
 		patch["is_default"] = *s.def
@@ -936,14 +918,19 @@ func schemeTest(args []string) error {
 	if err != nil {
 		return err
 	}
-	if *c.json {
-		return printJSON(raw)
-	}
 	var h connector.AdapterHealth
-	_ = json.Unmarshal(raw, &h)
-	fmt.Fprintf(stdout, "%s: health %s, auth %s, models %s\n", a.ID, h.Health, h.AuthState, orNone(h.Models))
-	if h.Error != "" {
-		fmt.Fprintf(stdout, "error: %s\n", h.Error)
+	if err := json.Unmarshal(raw, &h); err != nil {
+		return err
+	}
+	if *c.json {
+		if err := printJSON(raw); err != nil {
+			return err
+		}
+	} else {
+		fmt.Fprintf(stdout, "%s: health %s, auth %s, models %s\n", a.ID, h.Health, h.AuthState, orNone(h.Models))
+		if h.Error != "" {
+			fmt.Fprintf(stdout, "error: %s\n", h.Error)
+		}
 	}
 	if h.Health != "ready" {
 		return errors.New("scheme test failed")

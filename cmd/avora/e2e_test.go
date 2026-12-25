@@ -169,6 +169,42 @@ func TestHeadlessEndToEnd(t *testing.T) {
 	must("scheme", "test", "local")
 	must("scheme", "rm", "cloud")
 
+	// Only a true enable/disable flag may toggle a scheme. Verify the saved
+	// state with another invocation, including a patch with an unrelated field.
+	checkEnabled := func(want bool) {
+		t.Helper()
+		var list struct{ Adapters []struct{ Enabled bool } }
+		b := must("scheme", "list", "--json")
+		if json.Unmarshal([]byte(b), &list) != nil || len(list.Adapters) != 1 || list.Adapters[0].Enabled != want {
+			t.Fatalf("expected enabled=%v, got %s", want, b)
+		}
+	}
+	for _, args := range [][]string{{"--disable=false"}, {"--disable", "--enable"}, {"--disable=invalid"}} {
+		if _, err := run("", append([]string{"scheme", "update", "local"}, args...)...); err == nil {
+			t.Fatalf("accepted %v", args)
+		}
+		checkEnabled(true)
+	}
+	must("scheme", "update", "local", "--enable=false", "--disable")
+	must("scheme", "update", "local", "--enable=false", "--name", "qwen3-8b")
+	checkEnabled(false)
+	must("scheme", "update", "local", "--disable=false", "--enable=true")
+	checkEnabled(true)
+	must("scheme", "test", "local", "--json")
+
+	// A failed probe must still write JSON to stdout, but never exit zero.
+	must("scheme", "add", "--type", "ollama", "--base-url", fmt.Sprintf("http://127.0.0.1:%d", freePort(t)), "--models", "offline")
+	if _, err := run("", "scheme", "test", "ollama"); err == nil {
+		t.Error("offline text probe succeeded")
+	}
+	probe := exec.Command(bin, "scheme", "test", "ollama", "--json", "--data-dir", data)
+	out, probeErr := probe.Output()
+	var h struct{ Health string }
+	if probeErr == nil || json.Unmarshal(out, &h) != nil || h.Health != "unavailable" {
+		t.Fatalf("offline JSON probe: %v, %s", probeErr, out)
+	}
+	must("scheme", "rm", "ollama")
+
 	// pair: the SaaS approves the printed code through its tenant API
 	pr, pw := io.Pipe()
 	pair := exec.Command(bin, "pair", "--data-dir", data, "--yes", "--allow", "local/qwen3-8b",

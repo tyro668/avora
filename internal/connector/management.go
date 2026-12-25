@@ -9,6 +9,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/tyro668/avora/internal/audit"
 	"github.com/tyro668/avora/internal/backend"
@@ -199,21 +200,68 @@ func (x *Connector) beginMutLocked() error {
 // mutHook runs in UpdateAdapter after validation, before re-locking (tests).
 var mutHook func()
 
+// newAdapterID keeps retained usage separate from new schemes, including
+// after a restart. Explicit IDs are never silently rewritten.
+func (x *Connector) newAdapterID(a AdapterConfig, taken map[string]bool) (string, error) {
+	base := a.ID
+	if base == "" {
+		d, err := backendRegistry.Lookup(a.Type)
+		if err != nil {
+			return "", err
+		}
+		base = d.Short
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	id := base
+	for n := 2; ; n++ {
+		if !taken[id] {
+			if x.cfg.Audit == nil {
+				return id, nil
+			}
+			used, err := x.cfg.Audit.HasAdapter(ctx, id)
+			if err != nil {
+				return "", fmt.Errorf("check adapter usage: %w", err)
+			}
+			if !used {
+				return id, nil
+			}
+			if a.ID != "" {
+				return "", fmt.Errorf("adapter ID %q has retained audit records; choose another ID", id)
+			}
+		} else if a.ID != "" {
+			return "", errors.New("adapter already exists")
+		}
+		id = fmt.Sprintf("%s-%d", base, n)
+	}
+}
+
 func (x *Connector) CreateAdapter(a AdapterConfig) (AdapterView, error) {
 	x.mu.Lock()
 	if err := x.beginMutLocked(); err != nil {
 		x.mu.Unlock()
 		return AdapterView{}, err
 	}
+	// Query the audit DB and validate without blocking other kernel operations.
+	ver := x.cfgVer
+	taken := make(map[string]bool, len(x.adapters))
+	for id := range x.adapters {
+		taken[id] = true
+	}
 	x.mu.Unlock()
 	defer x.muts.Done()
+	id, err := x.newAdapterID(a, taken)
+	if err != nil {
+		return AdapterView{}, err
+	}
+	a.ID = id
 	if err := validateSavedAdapter(&a); err != nil {
 		return AdapterView{}, err
 	}
 	x.mu.Lock()
-	if _, exists := x.adapters[a.ID]; exists {
+	if x.cfgVer != ver {
 		x.mu.Unlock()
-		return AdapterView{}, errors.New("adapter already exists")
+		return AdapterView{}, errors.New("adapter list changed meanwhile; reload and retry")
 	}
 	if err := x.checkTotalLocked(a); err != nil {
 		x.mu.Unlock()
@@ -235,7 +283,7 @@ func (x *Connector) CreateAdapter(a AdapterConfig) (AdapterView, error) {
 		}
 	}
 	x.adapters[a.ID] = a
-	err := x.saveAdaptersLocked()
+	err = x.saveAdaptersLocked()
 	if err != nil {
 		delete(x.adapters, a.ID)
 		for id, isDefault := range previousDefaults {

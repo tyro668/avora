@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS requests(
   e2ee INTEGER NOT NULL DEFAULT 0,
   tools INTEGER NOT NULL DEFAULT 0,
   images INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS requests_adapter ON requests(adapter);
 CREATE INDEX IF NOT EXISTS requests_at ON requests(at);
 CREATE INDEX IF NOT EXISTS requests_tenant_at ON requests(tenant, at);
 CREATE INDEX IF NOT EXISTS requests_gateway_tenant_at ON requests(gateway, tenant, at);
@@ -111,6 +112,14 @@ func (l *Log) Record(ctx context.Context, r Record) error {
 		r.At.UnixMilli(), r.ConnectionID, r.Gateway, r.Tenant, r.SaaSName, r.TaskID, r.Model, r.Adapter, r.Status, r.ErrorCode,
 		r.PromptTokens, r.CompletionTokens, b2i(r.UsageReported), r.LatencyMS, r.TTFTMS, b2i(r.E2EE), b2i(r.Tools), r.Images)
 	return err
+}
+
+// HasAdapter reports whether any retained rows still identify this scheme.
+// Unlike the usage view it applies no date or status filter.
+func (l *Log) HasAdapter(ctx context.Context, id string) (bool, error) {
+	var used bool
+	err := l.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests WHERE adapter=?)`, id).Scan(&used)
+	return used, err
 }
 
 // Filter narrows List and Stats. Zero values match everything.

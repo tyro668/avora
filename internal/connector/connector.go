@@ -525,7 +525,6 @@ func (x *Connector) execute(ctx context.Context, l *link, run lmbp.TaskRun, emit
 		defer l.inflight.Done()
 	}
 	x.live.start(key, run.TaskID, lid, saasName, adapterID, a.Name, a.Type, modelID)
-	defer record() // admitted: before leaving inflight
 	x.mu.Unlock()
 	defer func() {
 		x.live.finish(key, rdone, rfail)
@@ -533,6 +532,9 @@ func (x *Connector) execute(ctx context.Context, l *link, run lmbp.TaskRun, emit
 		delete(x.running, key)
 		x.mu.Unlock()
 	}()
+	// Keep the scheme active until its usage has been recorded. Otherwise a
+	// concurrent delete and re-create could reuse the ID before the write.
+	defer record()
 	if fail := checkCaps(a, run); fail != nil {
 		return nil, fail
 	}

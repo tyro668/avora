@@ -41,7 +41,8 @@ type outTask struct {
 	// written is the highest seq handed to the current connection; -1 means
 	// "paused": the connection was (re)attached and the task waits for
 	// Retransmit, so live sends cannot overtake retransmitted frames.
-	written int64
+	written   int64
+	handedOff bool // a writer has picked up at least one frame, even on a previous connection
 }
 
 type waiter struct {
@@ -72,7 +73,9 @@ type Outbox struct {
 	forgottenFIFO []string
 }
 
-func NewOutbox() *Outbox { return &Outbox{tasks: map[string]*outTask{}, forgotten: map[string]struct{}{}} }
+func NewOutbox() *Outbox {
+	return &Outbox{tasks: map[string]*outTask{}, forgotten: map[string]struct{}{}}
+}
 
 // SetFlow installs the peer's advertised windows (nil disables flow control).
 func (o *Outbox) SetFlow(f *Flow) {
@@ -136,7 +139,7 @@ func (o *Outbox) flush(taskID string) error {
 		var raw []byte
 		for _, f := range t.unacked {
 			if f.seq > t.written {
-				raw, t.written = f.raw, f.seq
+				raw, t.written, t.handedOff = f.raw, f.seq, true
 				break
 			}
 		}
@@ -341,9 +344,13 @@ func (o *Outbox) Tasks() []string {
 // Forget drops a task's state for good: its credit is released, a send
 // still waiting for credit fails, and later sends for it fail too, so no
 // unreachable state (paused, outside any retransmit list) is re-created.
-func (o *Outbox) Forget(taskID string) {
+// It reports whether a writer could have delivered a frame. Test and remove
+// under the same mutex as flush so an unsent task cannot race this decision.
+func (o *Outbox) Forget(taskID string) bool {
 	o.mu.Lock()
+	var handedOff bool
 	if t := o.tasks[taskID]; t != nil {
+		handedOff = t.handedOff
 		o.connUsed -= t.used
 		delete(o.tasks, taskID)
 	}
@@ -371,6 +378,7 @@ func (o *Outbox) Forget(taskID string) {
 	o.waiters = kept
 	o.wakeLocked()
 	o.mu.Unlock()
+	return handedOff
 }
 
 // Close fails all blocked and future sends.

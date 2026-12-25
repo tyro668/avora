@@ -42,7 +42,9 @@ type gtask struct {
 	created           int64
 	e2ee, idempotent  bool
 	ds                *dstate
-	sentRun           atomic.Bool
+	sentRun           atomic.Bool // dispatch started; the outcome may be unknown on disconnect
+	runFlushed        bool        // task.run send returned (under mu)
+	pendingCancel     string      // control frames must not overtake task.run
 	devTerminal       atomic.Bool // the device sent its terminal frame
 	aggBytes          int         // output bytes received so far (under mu)
 	storeFailed       atomic.Bool // ended because output could not be persisted: never ACK unpersisted frames
@@ -355,10 +357,20 @@ func (t *gtask) cancel(reason string) bool {
 }
 
 func (t *gtask) sendCancel(reason string) {
-	if t.ds != nil && t.sentRun.Load() {
-		b, _ := json.Marshal(lmbp.TaskCancel{Reason: reason})
-		_ = t.ds.control(lmbp.Envelope{Type: lmbp.TypeTaskCancel, TaskID: t.id, Data: b})
+	if t.ds == nil {
+		return
 	}
+	t.mu.Lock()
+	if !t.runFlushed {
+		// Do not block behind a flow-controlled send. dispatch either skips
+		// the run entirely or sends this cancellation after the run.
+		t.pendingCancel = reason
+		t.mu.Unlock()
+		return
+	}
+	t.mu.Unlock()
+	b, _ := json.Marshal(lmbp.TaskCancel{Reason: reason})
+	_ = t.ds.control(lmbp.Envelope{Type: lmbp.TypeTaskCancel, TaskID: t.id, Data: b})
 }
 
 // abort ends the task with a gateway-local error (protocol violation,
@@ -451,6 +463,7 @@ func (t *gtask) finishWith(state string, fromDevice, _ bool) {
 	t.broadcastLocked()
 	t.mu.Unlock()
 	if ds := t.ds; ds != nil {
+		handedOff := ds.out.Forget(t.id)
 		var late, ackNow int64 // late: seq ACKed so far; ackNow: ACK to send now
 		var in *lmbp.Inbound
 		if fromDevice {
@@ -474,7 +487,8 @@ func (t *gtask) finishWith(state string, fromDevice, _ bool) {
 				late = in.Recv(t.id)
 			}
 			delete(ds.tasks, t.id)
-			if !t.storeFailed.Load() && !t.devTerminal.Load() {
+			// A task cancelled before dispatch has no peer to send a terminal.
+			if handedOff && !t.storeFailed.Load() && !t.devTerminal.Load() {
 				ds.reclaimLocked(t.id, late)
 			}
 			ds.mu.Unlock()
@@ -484,7 +498,6 @@ func (t *gtask) finishWith(state string, fromDevice, _ bool) {
 			}
 			t.mu.Unlock()
 		}
-		ds.out.Forget(t.id)
 		if in != nil {
 			in.Forget(t.id)
 		}

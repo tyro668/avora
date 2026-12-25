@@ -488,7 +488,7 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 // outbox (they block while the device's windows are full).
 func (g *Gateway) dispatch(t *gtask, jws string, blobs []blobData) {
 	t.mu.Lock()
-	ended := t.done || t.decided
+	ended := t.done || t.decided || t.pendingCancel != ""
 	if !ended {
 		t.sentRun.Store(true)
 	}
@@ -499,6 +499,14 @@ func (g *Gateway) dispatch(t *gtask, jws string, blobs []blobData) {
 	if _, err := t.ds.out.Send(t.ctx, lmbp.Envelope{Type: lmbp.TypeTaskRun, TaskID: t.id, JWS: jws}); err != nil {
 		t.sentRun.Store(false)
 		t.failOffline(lmbp.ErrDeviceOffline, "device disconnected")
+		return
+	}
+	t.mu.Lock()
+	t.runFlushed = true
+	reason := t.pendingCancel
+	t.mu.Unlock()
+	if reason != "" {
+		t.sendCancel(reason)
 		return
 	}
 	for _, b := range blobs {

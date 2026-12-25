@@ -1,6 +1,8 @@
 package gateway
 
 import (
+	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -46,8 +48,12 @@ func TestSlotHandoffTerminalRace(t *testing.T) {
 	for {
 		ds.mu.Lock()
 		slots := ds.slots
+		_, pending := ds.reclaimed[id]
 		ds.mu.Unlock()
 		if slots == 0 {
+			if pending {
+				t.Error("unsent task was registered for late-frame cleanup")
+			}
 			break
 		}
 		if time.Now().After(deadline) {
@@ -59,5 +65,50 @@ func TestSlotHandoffTerminalRace(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if n := r.exec.count(id); n != 0 {
 		t.Errorf("task.run dispatched after the terminal decision: executed %d times", n)
+	}
+}
+
+// Cancel in the window between the writer taking task.run and the actual
+// socket write. A control frame bypasses flow control; if it overtakes the
+// run the peer ignores the cancellation because it has no task yet.
+func TestCancelCannotOvertakeTaskRun(t *testing.T) {
+	r := newRig(t, lmbp.Flow{}, 0, 0)
+	r.stop()
+	<-r.done
+	dev := r.rawHello(t, "")
+	waitOnline(t, r)
+	r.g.mu.Lock()
+	ds := r.g.devs[r.devID]
+	r.g.mu.Unlock()
+	gt := &gtask{id: "task_handoff", ds: ds, ctx: context.Background()}
+	ds.out.Attach(func(b []byte) error {
+		var e lmbp.Envelope
+		if err := json.Unmarshal(b, &e); err != nil {
+			t.Fatal(err)
+		}
+		gt.sendCancel("client_disconnected")
+		return ds.control(e)
+	})
+	defer ds.out.Forget(gt.id)
+	r.g.dispatch(gt, "fixture", nil)
+	for _, want := range []string{lmbp.TypeTaskRun, lmbp.TypeTaskCancel} {
+		deadline := time.After(5 * time.Second)
+		for {
+			select {
+			case e, ok := <-dev.frames:
+				if !ok {
+					t.Fatal("device disconnected")
+				}
+				if e.TaskID != gt.id {
+					continue
+				}
+				if e.Type != want {
+					t.Fatalf("received %s, wanted %s", e.Type, want)
+				}
+			case <-deadline:
+				t.Fatalf("never received %s", want)
+			}
+			break
+		}
 	}
 }

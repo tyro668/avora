@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"io"
 	"sync"
 	"testing"
 	"time"
@@ -65,10 +64,12 @@ func TestLocalFinishRacesDeviceTerminal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	buf := make([]byte, 512)
-	_, _ = io.ReadAtLeast(resp.Body, buf, 256)
+	streaming := readFirstSlowDelta(resp.Body)
 	cancel()
 	resp.Body.Close()
+	if !streaming {
+		t.Fatalf("missing first device delta (%s)", resp.Status)
+	}
 	select {
 	case <-transitioned:
 	case <-time.After(15 * time.Second):

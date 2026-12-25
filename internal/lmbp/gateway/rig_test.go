@@ -298,6 +298,17 @@ type sse struct {
 	data string
 }
 
+// A role event can fill the first HTTP read before task.run even leaves the
+// gateway. Wait for actual model content when testing a mid-stream cancel.
+func readFirstSlowDelta(body io.Reader) bool {
+	var started bool
+	readSSE(body, func(e sse) bool {
+		started = strings.Contains(e.data, slowChunk(0))
+		return started
+	})
+	return started
+}
+
 // readSSE parses events until [DONE], EOF, or stop returns true.
 func readSSE(body io.Reader, stop func(sse) bool) []sse {
 	var out []sse

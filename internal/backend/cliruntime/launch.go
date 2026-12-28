@@ -1,6 +1,7 @@
 package cliruntime
 
 import (
+	"errors"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -10,6 +11,7 @@ import (
 // LaunchSpec is how a CLI binary is started: Path/Args for exec, and on
 // Windows an optional verbatim command line (SysProcAttr.CmdLine).
 type LaunchSpec struct {
+	Err     error // fail before execution if the selected launcher cannot preserve argv
 	Path    string
 	Args    []string // argv, Args[0] included
 	CmdLine string   // non-empty: pass verbatim (Windows only)
@@ -54,11 +56,21 @@ func Launch(goos, comspec, bin string, args []string) LaunchSpec {
 	if strings.TrimSpace(comspec) == "" {
 		comspec = `C:\Windows\System32\cmd.exe`
 	}
+	// cmd is line-oriented, unlike CreateProcess. Refuse rather than
+	// truncate or transform arguments (including isolation options).
+	for _, v := range append([]string{bin, comspec}, args...) {
+		if strings.ContainsAny(v, "\x00\r\n") {
+			return LaunchSpec{Err: errors.New("batch launcher cannot pass multiline arguments; use a native executable")}
+		}
+	}
 	parts := []string{cmdMeta.ReplaceAllString(`"`+bin+`"`, "^$1")}
 	for _, a := range args {
 		parts = append(parts, cmdEscapeArg(a))
 	}
 	line := `"` + comspec + `" /d /s /c "` + strings.Join(parts, " ") + `"`
+	if len(line) > 8191 {
+		return LaunchSpec{Err: errors.New("batch command exceeds safe length; use a native executable")}
+	}
 	return LaunchSpec{Path: comspec, Args: []string{comspec, "/d", "/s", "/c"}, CmdLine: line}
 }
 

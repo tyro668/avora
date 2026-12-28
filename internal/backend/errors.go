@@ -35,5 +35,14 @@ func ErrorBody(err error) *lmbp.ErrorBody {
 		}
 	}
 	retry := errors.As(err, &known) && (strings.HasPrefix(err.Error(), "PROVIDER_RATE_LIMITED") || strings.HasPrefix(err.Error(), "QUOTA_EXHAUSTED"))
-	return &lmbp.ErrorBody{Code: lmbp.ErrUpstream, Message: err.Error(), Retryable: retry}
+	// Do not relay upstream diagnostics, local paths or prompts to the SaaS.
+	class := "UPSTREAM_ERROR"
+	for _, k := range []string{"PROVIDER_RATE_LIMITED", "QUOTA_EXHAUSTED", "AUTH_REQUIRED"} {
+		if strings.HasPrefix(string(known), k+":") {
+			class = k
+			break
+		}
+	}
+	msg := class + ": local model request failed"
+	return &lmbp.ErrorBody{Code: lmbp.ErrUpstream, Message: msg, Retryable: retry}
 }

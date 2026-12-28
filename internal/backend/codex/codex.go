@@ -140,7 +140,11 @@ func startCodex(ctx context.Context, bin string) (*codexRPC, func(), error) {
 		closeFn()
 		return nil, nil, err
 	}
-	if b, err := jsonrpc.Notify("", "initialized", map[string]any{}); err != nil || s.write(b) != nil {
+	b, err := jsonrpc.Notify("", "initialized", map[string]any{})
+	if err == nil {
+		err = s.write(b)
+	}
+	if err != nil {
 		closeFn()
 		return nil, nil, err
 	}
@@ -150,7 +154,10 @@ func startCodex(ctx context.Context, bin string) (*codexRPC, func(), error) {
 func (s *codexRPC) write(line []byte) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	_, err := s.stdin.Write(line)
+	n, err := s.stdin.Write(line)
+	if err == nil && n != len(line) {
+		return io.ErrShortWrite
+	}
 	return err
 }
 

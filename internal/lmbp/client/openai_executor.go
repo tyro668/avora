@@ -49,7 +49,10 @@ func (o *OpenAIExecutor) Execute(ctx context.Context, run lmbp.TaskRun, emit fun
 		body["stop"] = run.Stop
 	}
 	b, _ := json.Marshal(body)
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(o.BaseURL, "/")+"/v1/chat/completions", bytes.NewReader(b))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(o.BaseURL, "/")+"/v1/chat/completions", bytes.NewReader(b))
+	if err != nil {
+		return nil, &lmbp.ErrorBody{Code: lmbp.ErrUpstream, Message: "invalid local model address"}
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
 	resp, err := (&http.Client{}).Do(req)
@@ -78,9 +81,12 @@ func (o *OpenAIExecutor) Execute(ctx context.Context, run lmbp.TaskRun, emit fun
 func RelayOpenAIStream(ctx context.Context, r io.Reader, emit func(lmbp.TaskDelta) error) (*lmbp.TaskDone, *lmbp.ErrorBody) {
 	done := &lmbp.TaskDone{FinishReason: "stop"}
 	complete := false
-	sc := bufio.NewScanner(r)
+	sc := bufio.NewScanner(lmbp.BoundedStream(r))
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
 	for sc.Scan() {
+		if ctx.Err() != nil {
+			break
+		}
 		p, ok := strings.CutPrefix(sc.Text(), "data:")
 		if !ok {
 			continue
@@ -99,7 +105,7 @@ func RelayOpenAIStream(ctx context.Context, r io.Reader, emit func(lmbp.TaskDelt
 			} `json:"error"`
 		}
 		if json.Unmarshal([]byte(p), &upErr) == nil && upErr.Error != nil {
-			return nil, &lmbp.ErrorBody{Code: lmbp.ErrUpstream, Message: "local model error: " + upErr.Error.Message}
+			return nil, &lmbp.ErrorBody{Code: lmbp.ErrUpstream, Message: "local model reported a stream error"}
 		}
 		var ch struct {
 			Choices []struct {

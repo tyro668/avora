@@ -4,6 +4,7 @@
 package jsonrpc
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,7 +45,7 @@ func (m Message) IsResponse() bool { return m.Method == "" && len(m.ID) > 0 }
 // IntID returns a numeric ID.
 func (m Message) IntID() (int, bool) {
 	var id int
-	if len(m.ID) == 0 || json.Unmarshal(m.ID, &id) != nil {
+	if len(m.ID) == 0 || bytes.Equal(bytes.TrimSpace(m.ID), []byte("null")) || json.Unmarshal(m.ID, &id) != nil {
 		return 0, false
 	}
 	return id, true

@@ -204,14 +204,15 @@ func (x *Adapter) callAnthropic(ctx context.Context, model string, run lmbp.Task
 	done := &lmbp.TaskDone{FinishReason: "stop", Usage: &lmbp.Usage{}}
 	toolIndex := map[int]int{} // content block index → tool call index
 	stopped := false
-	sc := bufio.NewScanner(res.Body)
+	sc := bufio.NewScanner(lmbp.BoundedStream(res.Body))
+	eventBytes := 0
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
 	var data []string
 	consume := func() error {
 		if len(data) == 0 {
 			return nil
 		}
-		defer func() { data = nil }()
+		defer func() { data = nil; eventBytes = 0 }()
 		var ev struct {
 			Type         string `json:"type"`
 			Index        int    `json:"index"`
@@ -268,7 +269,10 @@ func (x *Adapter) callAnthropic(ctx context.Context, model string, run lmbp.Task
 		}
 		return nil
 	}
-	for sc.Scan() && !stopped {
+	for !stopped && sc.Scan() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		line := strings.TrimSuffix(sc.Text(), "\r")
 		if line == "" {
 			if err := consume(); err != nil {
@@ -277,6 +281,10 @@ func (x *Adapter) callAnthropic(ctx context.Context, model string, run lmbp.Task
 			continue
 		}
 		if p, ok := strings.CutPrefix(line, "data:"); ok {
+			eventBytes += len(line) + 1
+			if eventBytes > 4<<20 || len(data) >= 16384 {
+				return nil, backend.Failure(lmbp.ErrPayloadTooLarge + ": event limit exceeded")
+			}
 			data = append(data, strings.TrimSpace(p))
 		}
 	}

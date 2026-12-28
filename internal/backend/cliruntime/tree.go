@@ -23,10 +23,11 @@ const exitGrace = 3 * time.Second
 // KILL_ON_JOB_CLOSE, then resumes; ending the job ends the whole tree,
 // including orphaned grandchildren, and never addresses a bare PID.
 type Process struct {
-	Cmd     *exec.Cmd
-	mu      sync.Mutex
-	reaping bool
-	tree    tree
+	launchErr error
+	Cmd       *exec.Cmd
+	mu        sync.Mutex
+	reaping   bool
+	tree      tree
 }
 
 // Command builds the process for o. The caller may set pipes, then Start.
@@ -38,7 +39,7 @@ func Command(ctx context.Context, o Options) *Process {
 	cmd.Env = o.Env
 	cmd.Stderr = io.Discard // CLI diagnostics can include credentials or prompt content.
 	SetCmdLine(cmd, spec.CmdLine)
-	p := &Process{Cmd: cmd}
+	p := &Process{Cmd: cmd, launchErr: spec.Err}
 	p.tree.prepare(cmd)
 	cmd.WaitDelay = exitGrace
 	cmd.Cancel = func() error { p.Kill(); return nil }
@@ -48,11 +49,21 @@ func Command(ctx context.Context, o Options) *Process {
 // Start starts the process inside its tree; a process that cannot be
 // isolated is terminated and reported as an error.
 func (p *Process) Start() error {
+	if p.launchErr != nil {
+		p.tree.release()
+		return p.launchErr
+	}
+	// Serialize CommandContext cancellation with attaching the still
+	// suspended child. Never spend a Cancel on an empty Job Object.
+	p.mu.Lock()
 	if err := p.Cmd.Start(); err != nil {
+		p.mu.Unlock()
 		p.tree.release()
 		return err
 	}
-	if err := p.tree.attach(p.Cmd); err != nil {
+	err := p.tree.attach(p.Cmd)
+	p.mu.Unlock()
+	if err != nil {
 		_ = p.Cmd.Process.Kill()
 		_ = p.Cmd.Wait()
 		p.tree.release()

@@ -14,9 +14,10 @@ import (
 var ntResumeProcess = windows.NewLazySystemDLL("ntdll.dll").NewProc("NtResumeProcess")
 
 type tree struct {
-	mu  sync.Mutex
-	job windows.Handle
-	err error
+	mu     sync.Mutex
+	job    windows.Handle
+	leader windows.Handle
+	err    error
 }
 
 func (t *tree) prepare(cmd *exec.Cmd) {
@@ -45,11 +46,11 @@ func (t *tree) attach(cmd *exec.Cmd) error {
 	if t.err != nil {
 		return t.err
 	}
-	h, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE|windows.PROCESS_SUSPEND_RESUME, false, uint32(cmd.Process.Pid))
+	h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE|windows.PROCESS_SUSPEND_RESUME, false, uint32(cmd.Process.Pid))
 	if err != nil {
 		return err
 	}
-	defer windows.CloseHandle(h)
+	t.leader = h
 	if err = windows.AssignProcessToJobObject(t.job, h); err != nil {
 		return err
 	}
@@ -67,15 +68,32 @@ func (t *tree) kill(*exec.Cmd) {
 	}
 }
 
-// awaitExit has nothing to do: the job handle (not a PID) addresses the
-// tree, so ending it after Wait is safe.
-func (t *tree) awaitExit(*exec.Cmd, time.Duration) bool { return true }
+// Use a retained handle, not a PID. Cmd.Wait must not disable job
+// cancellation while the process is still running.
+func (t *tree) awaitExit(_ *exec.Cmd, grace time.Duration) bool {
+	if grace < 0 {
+		grace = 0
+	}
+	if grace > time.Hour {
+		grace = time.Hour
+	}
+	status, err := windows.WaitForSingleObject(t.leader, uint32((grace+time.Millisecond-1)/time.Millisecond))
+	if err != nil {
+		t.kill(nil)
+		return true
+	}
+	return status == windows.WAIT_OBJECT_0
+}
 
 // killDescendants is left to release, which runs after Wait.
 func (t *tree) killDescendants(*exec.Cmd) {}
 
 // release ends whatever is left of the tree and closes the job.
 func (t *tree) release() {
+	if t.leader != 0 {
+		_ = windows.CloseHandle(t.leader)
+		t.leader = 0
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.job != 0 {

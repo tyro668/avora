@@ -134,10 +134,13 @@ func (x *Adapter) callOllama(ctx context.Context, model string, run lmbp.TaskRun
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
 		return nil, backend.Failure(fmt.Sprintf("UPSTREAM_ERROR: ollama returned %d: %s", resp.StatusCode, strings.TrimSpace(string(raw))))
 	}
-	sc := bufio.NewScanner(resp.Body)
+	sc := bufio.NewScanner(lmbp.BoundedStream(resp.Body))
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
 	calls := 0
 	for sc.Scan() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		var part struct {
 			Message struct {
 				Content   string `json:"content"`

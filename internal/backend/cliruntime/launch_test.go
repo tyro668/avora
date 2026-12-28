@@ -114,3 +114,13 @@ func TestLimitedEnvironmentWindowsKeepsSystemVars(t *testing.T) {
 		t.Fatalf("linux env: %s", l)
 	}
 }
+func TestBatchRequiresSafeSingleLine(t *testing.T) {
+	for _, s := range []string{"a\nb", "a\rb", strings.Repeat("x", 8200)} {
+		if Launch("windows", "", "cli.cmd", []string{s}).Err == nil {
+			t.Fatal("unsafe argv accepted")
+		}
+		if Launch("windows", "", "cli.exe", []string{s}).Err != nil {
+			t.Fatal("native launch affected")
+		}
+	}
+}

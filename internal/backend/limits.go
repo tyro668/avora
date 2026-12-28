@@ -141,7 +141,7 @@ func CheckContextBudget(window int, source string, run lmbp.TaskRun, a Config) *
 		return nil
 	}
 	in, reserve := EstimateInputTokens(run), OutputReserve(run, a)
-	if in+reserve <= window {
+	if in >= 0 && in <= window && reserve >= 0 && reserve <= window-in {
 		return nil
 	}
 	msg := fmt.Sprintf("CONTEXT_BUDGET_EXCEEDED: estimated input of at least %d tokens", in)

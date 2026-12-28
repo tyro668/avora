@@ -465,11 +465,13 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 	if err := g.cfg.Store.SetTaskState(context.Background(), taskID, "RUNNING"); err != nil {
 		// The task row could not be marked RUNNING (storage error, or the
 		// row is gone): never run a task whose state cannot be persisted.
-		// failLocal releases the slot it now holds. audit3 P2-4.
+		// The terminal decision holder releases the slot. audit3 P2-4.
 		g.cfg.Logger.Printf("lmbp: task %s: persisting RUNNING: %v", taskID, err)
 		w.Header().Set("X-Task-Id", taskID)
-		if task.failLocal(lmbp.ErrInternal, "gateway could not persist task state", true) {
-			apiError(w, 500, lmbp.ErrInternal, "storage error")
+		if task.decide() {
+			f := storedFailure{ErrorBody: lmbp.ErrorBody{Code: lmbp.ErrInternal, Message: "storage error", Retryable: true}, StartupFailed: true}
+			task.commitFailure(f)
+			apiError(w, f.status(), f.Code, f.Message)
 			return
 		}
 		g.serve(w, r, task, 0, req.Stream)
@@ -679,7 +681,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, t *gtask, after 
 	var calls []lmbp.ToolCall
 	var sealedFrames []any
 	var done *lmbp.TaskDone
-	var fail *lmbp.ErrorBody
+	var fail *storedFailure
 	err := t.stream(r.Context(), 0, nil, func(e event) error {
 		switch e.Type {
 		case lmbp.TypeTaskDelta:
@@ -716,7 +718,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, t *gtask, after 
 				}
 			}
 		case lmbp.TypeTaskError:
-			fail = &lmbp.ErrorBody{}
+			fail = &storedFailure{}
 			_ = json.Unmarshal(e.Data, fail)
 		}
 		return nil
@@ -725,7 +727,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, t *gtask, after 
 		return
 	}
 	if fail != nil {
-		apiError(w, errStatus(fail.Code), fail.Code, fail.Message)
+		apiError(w, fail.status(), fail.Code, fail.Message)
 		return
 	}
 	if done == nil { // never dereference a missing terminal event

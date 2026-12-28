@@ -298,7 +298,7 @@ func (g *Gateway) serveAnthropic(w http.ResponseWriter, r *http.Request, t *gtas
 		var text strings.Builder
 		var calls []lmbp.ToolCall
 		var done *lmbp.TaskDone
-		var fail *lmbp.ErrorBody
+		var fail *storedFailure
 		if err := t.stream(r.Context(), 0, nil, func(e event) error {
 			switch e.Type {
 			case lmbp.TypeTaskDelta:
@@ -310,7 +310,7 @@ func (g *Gateway) serveAnthropic(w http.ResponseWriter, r *http.Request, t *gtas
 				done = &lmbp.TaskDone{}
 				_ = json.Unmarshal(e.Data, done)
 			case lmbp.TypeTaskError:
-				fail = &lmbp.ErrorBody{}
+				fail = &storedFailure{}
 				_ = json.Unmarshal(e.Data, fail)
 			}
 			return nil
@@ -318,7 +318,7 @@ func (g *Gateway) serveAnthropic(w http.ResponseWriter, r *http.Request, t *gtas
 			return
 		}
 		if fail != nil {
-			anthropicError(w, errStatus(fail.Code), fail.Code, fail.Message)
+			anthropicError(w, fail.status(), fail.Code, fail.Message)
 			return
 		}
 		if done == nil { // never dereference a missing terminal event

@@ -14,6 +14,21 @@ import (
 	"github.com/tyro668/avora/internal/lmbp/store"
 )
 
+// storedFailure is local event metadata, never a wire error. Preserve the
+// pre-dispatch HTTP outcome on replay, even after a restart. Other INTERNAL
+// errors (including errors from the device) retain their original mapping.
+type storedFailure struct {
+	lmbp.ErrorBody
+	StartupFailed bool `json:"_gateway_startup_failed,omitempty"`
+}
+
+func (f storedFailure) status() int {
+	if f.StartupFailed && f.Code == lmbp.ErrInternal {
+		return 500
+	}
+	return errStatus(f.Code)
+}
+
 // event is one device→gateway data frame (or a synthetic gateway terminal
 // event) as exposed to SSE subscribers; Seq doubles as the SSE event id.
 type event struct {
@@ -42,12 +57,12 @@ type gtask struct {
 	created           int64
 	e2ee, idempotent  bool
 	ds                *dstate
-	sentRun           atomic.Bool // dispatch started; the outcome may be unknown on disconnect
-	runFlushed        bool        // task.run send returned (under mu)
-	pendingCancel     string      // control frames must not overtake task.run
-	devTerminal       atomic.Bool // the device sent its terminal frame
-	aggBytes          int         // output bytes received so far (under mu)
-	suppressACK       atomic.Bool // invalid or non-durable output: no ACK across the rejected sequence
+	sentRun           atomic.Bool  // dispatch started; the outcome may be unknown on disconnect
+	runFlushed        bool         // task.run send returned (under mu)
+	pendingCancel     string       // control frames must not overtake task.run
+	devTerminal       atomic.Bool  // the device sent its terminal frame
+	aggBytes          int          // output bytes received so far (under mu)
+	rejectedSeq       atomic.Int64 // no delivery or cleanup ACK for the rejected frame itself
 	ctx               context.Context
 	stop              context.CancelFunc
 	mu                sync.Mutex
@@ -224,7 +239,7 @@ func (t *gtask) onDeviceFrame(in lmbp.Envelope) {
 			why = t.checkDeltaLocked(data)
 		}
 		if why != "" {
-			t.suppressACK.Store(true)
+			t.rejectedSeq.Store(in.Seq)
 			t.mu.Unlock()
 			t.g.cfg.Logger.Printf("lmbp: task %s: %s", t.id, why)
 			t.abort("protocol_error", lmbp.ErrInternal, "device sent an invalid delta: "+why)
@@ -251,8 +266,17 @@ func (t *gtask) onDeviceFrame(in lmbp.Envelope) {
 		if in.Type == lmbp.TypeTaskError {
 			state = "FAILED"
 			var eb lmbp.ErrorBody
-			if json.Unmarshal(data, &eb) == nil && eb.Code == lmbp.ErrCancelled {
-				state = "CANCELLED"
+			if json.Unmarshal(data, &eb) == nil {
+				if eb.Code == lmbp.ErrCancelled {
+					state = "CANCELLED"
+				}
+				// A remote peer cannot supply gateway-only event metadata.
+				data, _ = json.Marshal(eb)
+				ev.Data = data
+			} else {
+				t.rejectedSeq.Store(in.Seq)
+				t.abort("protocol_error", lmbp.ErrInternal, "invalid task.error")
+				return
 			}
 		}
 		// The device's terminal frame competes for the single decision.
@@ -267,7 +291,7 @@ func (t *gtask) onDeviceFrame(in lmbp.Envelope) {
 		if err := t.g.cfg.Store.FinishTask(ctx, ev, state); err != nil {
 			t.g.cfg.Logger.Printf("lmbp: task %s: persisting terminal event and state for seq %d failed: %v (not acknowledged)", t.id, in.Seq, err)
 			t.sendCancel("internal_error")
-			t.suppressACK.Store(true)
+			t.rejectedSeq.Store(in.Seq)
 			t.commitLocal(lmbp.ErrInternal, "gateway could not persist task output", false)
 			return
 		}
@@ -302,7 +326,7 @@ func (t *gtask) onDeviceFrame(in lmbp.Envelope) {
 // gets INTERNAL instead of a result the gateway could not make durable.
 func (t *gtask) persistFailed(seq int64, what string, err error) {
 	t.g.cfg.Logger.Printf("lmbp: task %s: persisting %s for seq %d failed: %v (not acknowledged)", t.id, what, seq, err)
-	t.suppressACK.Store(true)
+	t.rejectedSeq.Store(seq)
 	t.abort("internal_error", lmbp.ErrInternal, "gateway could not persist task output")
 }
 
@@ -424,6 +448,10 @@ func (t *gtask) failLocal(code, msg string, retryable bool) bool {
 // holds the decision. The seq follows every device seq seen so far, so it
 // never collides with a device frame still being written.
 func (t *gtask) commitLocal(code, msg string, retryable bool) {
+	t.commitFailure(storedFailure{ErrorBody: lmbp.ErrorBody{Code: code, Message: msg, Retryable: retryable}})
+}
+
+func (t *gtask) commitFailure(f storedFailure) {
 	t.mu.Lock()
 	seq := t.seen
 	if n := len(t.events); n > 0 && t.events[n-1].Seq > seq {
@@ -432,7 +460,8 @@ func (t *gtask) commitLocal(code, msg string, retryable bool) {
 	seq++
 	t.mu.Unlock()
 	hook(t, "local-terminal-decided")
-	b, _ := json.Marshal(lmbp.ErrorBody{Code: code, Message: msg, Retryable: retryable})
+	b, _ := json.Marshal(f)
+	code := f.Code
 	state := "FAILED"
 	if code == lmbp.ErrCancelled {
 		state = "CANCELLED"
@@ -488,7 +517,7 @@ func (t *gtask) finishWith(state string, fromDevice, _ bool) {
 	t.mu.Unlock()
 	if ds := t.ds; ds != nil {
 		handedOff := ds.out.Forget(t.id)
-		var late, ackNow int64 // late: seq ACKed so far; ackNow: ACK to send now
+		var ackNow int64
 		var in *lmbp.Inbound
 		if fromDevice {
 			t.maybeAck() // release the device's resume buffer
@@ -498,34 +527,25 @@ func (t *gtask) finishWith(state string, fromDevice, _ bool) {
 			ds.mu.Unlock()
 		} else {
 			hook(t, "finish-transition")
-			// Ended here (cancel, timeout, slow consumer, ...): the device
-			// may still be sending. Reading the received seq, removing the
-			// task and registering late-frame cleanup happen under ds.mu,
-			// which onDeviceData also holds from task lookup through
-			// Accept. So every device frame is either counted in late (and
-			// ACKed below) or meets the cleanup record (and is ACKed
-			// there); none falls in between. Review8 P2-a.
+			// Capture the receive high-water mark and enter DRAINING under
+			// the lookup/Accept lock. A rejected frame is a floor, not an ACK:
+			// only subsequent frames can release credit (D1/D2). Do not
+			// advance the durable delivery/resume cursor with cleanup ACKs.
 			ds.mu.Lock()
 			in = ds.in
-			if in != nil && !t.suppressACK.Load() {
-				late = in.Recv(t.id)
+			var received int64
+			if in != nil {
+				received = in.Recv(t.id)
 			}
+			rejected := t.rejectedSeq.Load()
 			delete(ds.tasks, t.id)
-			// A task cancelled before dispatch has no peer to send a terminal.
 			if handedOff && !t.devTerminal.Load() {
-				if t.suppressACK.Load() {
-					// Already cancelled: drain in-flight frames without ACKing a rejected sequence.
-					ds.reclaimLocked(t.id, -1)
-				} else {
-					ds.reclaimLocked(t.id, late)
-				}
+				ds.reclaimLocked(t.id, max(received, rejected))
 			}
 			ds.mu.Unlock()
-			t.mu.Lock()
-			if late > t.acked {
-				t.acked, ackNow = late, late
+			if received > rejected {
+				ackNow = received
 			}
-			t.mu.Unlock()
 		}
 		if in != nil {
 			in.Forget(t.id)

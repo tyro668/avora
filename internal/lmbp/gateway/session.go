@@ -46,7 +46,7 @@ type dstate struct {
 	// consumer...) whose device may still send frames. Those late frames
 	// are ACKed so the device frees its resume buffer and flow credit;
 	// the entry goes when the device's terminal frame arrives (bounded).
-	reclaimed  map[string]int64 // task id → highest seq ACKed, or -1 for discard without ACK
+	reclaimed  map[string]int64 // task id → exclusive lower bound for the next drain ACK
 	reclaimedQ []string
 	slots      int
 	// ready: the current connection's welcome was sent and its sender and
@@ -640,14 +640,14 @@ var activateHook func(deviceID string)
 const maxReclaimed = 1024
 
 // reclaimLocked remembers a locally ended task (ds.mu held).
-func (ds *dstate) reclaimLocked(id string, acked int64) {
+func (ds *dstate) reclaimLocked(id string, floor int64) {
 	if ds.reclaimed == nil {
 		ds.reclaimed = map[string]int64{}
 	}
 	if _, ok := ds.reclaimed[id]; !ok {
 		ds.reclaimedQ = append(ds.reclaimedQ, id)
 	}
-	ds.reclaimed[id] = acked
+	ds.reclaimed[id] = floor
 	if len(ds.reclaimedQ) > 2*maxReclaimed { // drop ids already finished
 		q := ds.reclaimedQ[:0]
 		for _, x := range ds.reclaimedQ {
@@ -710,18 +710,18 @@ func (g *Gateway) onDeviceData(ds *dstate, in lmbp.Envelope, size int) bool {
 	ds.mu.Unlock()
 	if t == nil {
 		ds.mu.Lock()
-		acked, late := ds.reclaimed[in.TaskID]
-		if late {
-			if acked >= 0 && in.Seq > acked {
-				ds.reclaimed[in.TaskID] = in.Seq
-			}
-			if in.Type == lmbp.TypeTaskDone || in.Type == lmbp.TypeTaskError {
+		floor, late := ds.reclaimed[in.TaskID]
+		release := late && in.Seq > floor
+		if release {
+			if isTerminal(in.Type) {
 				delete(ds.reclaimed, in.TaskID)
+			} else {
+				ds.reclaimed[in.TaskID] = in.Seq
 			}
 		}
 		ds.mu.Unlock()
-		if late { // ended here, still running there: release its credit
-			if acked >= 0 && in.Seq > acked {
+		if late { // credit only: no storage, delivery, or resume progress
+			if release {
 				ds.sendAck(in.TaskID, in.Seq)
 			}
 			return true

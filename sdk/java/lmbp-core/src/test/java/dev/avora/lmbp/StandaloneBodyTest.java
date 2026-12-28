@@ -4,8 +4,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.net.Socket;
-import java.util.List;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -24,6 +24,14 @@ class StandaloneBodyTest {
     assertNull(read("2\r\n12\r\n3\r\n", CHUNKED));
     assertNull(read("", Map.of("content-length", "5")));
     assertArrayEquals("1234".getBytes(), read("1234", Map.of("content-length", "4")));
+  }
+  @Test void whitespaceBeforeChunkExtension() throws Exception {
+    // RFC 9112 section 7.1.1: BWS is allowed immediately before an extension.
+    assertArrayEquals(new byte[] {97}, read("1 \t;size=1\r\na\r\n0 ;end\r\n\r\n", CHUNKED));
+    assertThrows(IOException.class, () -> read(" 1;ext\r\na\r\n0\r\n\r\n", CHUNKED));
+    assertThrows(IOException.class, () -> read("1 \r\na\r\n0\r\n\r\n", CHUNKED));
+    assertThrows(IOException.class, () -> read("1\f;ext\r\na\r\n0\r\n\r\n", CHUNKED));
+    assertThrows(IOException.class, () -> read(" \t;ext\r\n\r\n", CHUNKED));
   }
   @Test void failClosed() {
     assertThrows(IOException.class, () -> read("1", Map.of("content-length", "2")));
@@ -55,6 +63,35 @@ class StandaloneBodyTest {
                   Json.get(error, ep.endsWith("messages") ? "lmbp_code" : "code"));
             }
           }
+        }
+      }
+    } finally { fixture.stop(); }
+  }
+
+  @Test void oversizedUploadCanFinishWritingBeforeReadingError() throws Exception {
+    // A blocking client can still be writing when the server rejects its request.
+    // Closing with unread input used to reset the socket and hide the JSON error.
+    EngineTest fixture = new EngineTest();
+    try {
+      fixture.start(new MemoryStore());
+      int size = LMBPServer.MAX_BODY_BYTES + 1;
+      byte[] block = new byte[32 << 10];
+      for (boolean chunked : List.of(false, true)) {
+        try (Socket socket = new Socket("127.0.0.1", fixture.srv.port())) {
+          socket.setSoTimeout(5000);
+          String h = "POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nX-End-User: local\r\n"
+              + "X-Api-Key: " + EngineTest.KEY + "\r\n"
+              + (chunked ? "Transfer-Encoding: chunked\r\n\r\n" + Integer.toHexString(size) + "\r\n"
+                         : "Content-Length: " + size + "\r\n\r\n");
+          var out = socket.getOutputStream();
+          out.write(h.getBytes(StandardCharsets.US_ASCII));
+          for (int left = size; left > 0; left -= block.length) out.write(block, 0, Math.min(left, block.length));
+          if (chunked) out.write("\r\n0\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+          out.flush();
+          String reply = new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+          assertTrue(reply.startsWith("HTTP/1.1 413 "), reply);
+          Object error = Json.get(Json.parse(reply.split("\r\n\r\n", 2)[1]), "error");
+          assertEquals("PAYLOAD_TOO_LARGE", Json.get(error, "code"));
         }
       }
     } finally { fixture.stop(); }

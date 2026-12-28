@@ -64,6 +64,8 @@ Starter 注册的路由：`/.well-known/lmbp`、`/.well-known/jwks.json`、`/lmb
 
 ## 不用 Spring：`lmbp-core`
 
+测试与演示用 `StandaloneServer` 每个连接只处理一个请求。两种聊天端点收到超出 48 MiB 的请求时，先按鉴权结果发回 401 或 413 与对应 JSON，再半关闭输出；为减少仍在上传的客户端遇到连接重置，只用 8 KiB 缓冲区丢弃在途字节，最多 64 MiB、总计 2 秒或空闲 250 毫秒（任一先到即停止）。这不是额外的请求额度，超限请求不会派发。客户端应并行读取响应，不能假定可无限写入。
+
 ```java
 LMBPServer lmbp = LMBPServer.builder()
     .issuer("https://saas.example.com")

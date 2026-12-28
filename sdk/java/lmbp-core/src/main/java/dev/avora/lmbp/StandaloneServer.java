@@ -14,6 +14,7 @@ import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 /**
  * A minimal JDK-only HTTP/1.1 + RFC 6455 server for an {@link LMBPServer} (one virtual thread
@@ -99,7 +100,7 @@ public final class StandaloneServer implements AutoCloseable {
       catch (IOException malformed) { reject(out, 400); return; }
       // A null body is the engine's over-limit sentinel. Preserve the size
       // cap for every route, but let chat authenticate and format its own
-      // JSON error. Never watch/drain the remainder of an oversized upload.
+      // JSON error. Reply before touching any remaining upload bytes.
       if (body == null && !path.equals("/v1/chat/completions") && !path.equals("/v1/messages")) {
         reject(out, 413);
         return;
@@ -118,7 +119,11 @@ public final class StandaloneServer implements AutoCloseable {
         }
         @Override public void write(byte[] b) throws IOException { out.write(b); out.flush(); }
       };
-      if (body == null) { lmbp.handle(req, sink); return; }
+      if (body == null) {
+        lmbp.handle(req, sink);
+        finishRejectedUpload(s, in);
+        return;
+      }
       Thread watcher = Thread.ofVirtual().start(() -> {
         try { while (in.read() >= 0) { /* one request per connection */ } } catch (IOException e) { /* closed */ }
         req.abort();
@@ -131,6 +136,25 @@ public final class StandaloneServer implements AutoCloseable {
       watcher.interrupt();
     } catch (IOException e) {
       // connection closed
+    }
+  }
+
+  // One request per socket. Half-close so readers see the complete error now;
+  // closing both halves with unread input can reset a still-writing client.
+  // Never parse, buffer the upload, or trust its declared length. Limit both
+  // the idle wait and the total time so a trickle cannot hold the socket open.
+  private static void finishRejectedUpload(Socket socket, InputStream in) throws IOException {
+    socket.shutdownOutput();
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+    byte[] discard = new byte[8192];
+    int left = 64 << 20;
+    while (left > 0) {
+      long remaining = deadline - System.nanoTime();
+      if (remaining <= 0) break;
+      socket.setSoTimeout((int) Math.min(250, 1 + TimeUnit.NANOSECONDS.toMillis(remaining)));
+      int n = in.read(discard, 0, Math.min(left, discard.length));
+      if (n <= 0) break;
+      left -= n;
     }
   }
 
@@ -159,6 +183,8 @@ public final class StandaloneServer implements AutoCloseable {
         String line = readLine(in, budget);
         if (line == null) throw new IOException("missing chunk length");
         int semi = line.indexOf(';');
+        // Only SP / HTAB immediately before a chunk extension are BWS.
+        while (semi > 0 && (line.charAt(semi - 1) == ' ' || line.charAt(semi - 1) == '\t')) semi--;
         length = semi < 0 ? line : line.substring(0, semi);
       }
       if (length == null || length.isEmpty()) throw new IOException("missing length");

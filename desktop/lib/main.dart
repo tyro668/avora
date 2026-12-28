@@ -286,7 +286,7 @@ class _HomePageState extends State<HomePage> {
         });
       }
     } catch (e) {
-      if (mounted) show('连接远端服务失败：$e', error: true);
+      if (mounted) show(pairingHint(e), error: true);
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -313,7 +313,7 @@ class _HomePageState extends State<HomePage> {
           pairLinkUrl = p['link_url'] as String?;
         });
       }
-    } catch (e) {
+    } catch (_) {
       // Ask the kernel whether this consent request can still be approved.
       Map<String, dynamic>? st;
       try {
@@ -321,14 +321,14 @@ class _HomePageState extends State<HomePage> {
       } catch (_) {}
       if (!mounted) return;
       if (approveRetryable(st)) {
-        show('授权请求失败，可直接重试：$e', error: true);
+        show('未能提交授权，请检查网络和所选模型后重试。', error: true);
       } else {
         // the request is gone: back to the address step to start over
         setState(() {
           consent = null;
           pairId = null;
         });
-        show('配对请求已失效，请重新开始配对：$e', error: true);
+        show('配对请求已失效，请重新开始配对。', error: true);
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -411,7 +411,10 @@ class _HomePageState extends State<HomePage> {
           pairLinkUrl = null;
           pairExpiresAt = null;
         });
-        show('配对失败：${st['error'] ?? ''}', error: true);
+        show(
+          state == 'denied' ? '本次连接未获授权。' : pairingHint(st['error'] ?? ''),
+          error: true,
+        );
       } else if (state == 'cancelled' || state == 'idle') {
         setState(() {
           awaitingCode = false;
@@ -1098,7 +1101,7 @@ class _HomePageState extends State<HomePage> {
                           AppAlert(
                             tone: Tone.danger,
                             compact: true,
-                            message: pairErr,
+                            message: pairingHint(pairErr),
                           )
                         else
                           Row(
@@ -3040,9 +3043,7 @@ class _ConnectionTileState extends State<_ConnectionTile> {
                 compact: true,
                 inline: true,
                 title: connErrorTitle(c),
-                message: c.lastError.isEmpty
-                    ? '请撤销后重新配对。'
-                    : '${c.lastError}${c.failed ? '。请撤销后重新配对。' : ''}',
+                message: connectionHint(c),
               ),
             ),
           if (expanded)

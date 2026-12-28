@@ -51,6 +51,35 @@ const multi = <String, dynamic>{
 };
 
 void main() {
+  test(
+    'pairing hints distinguish existing, expired, invalid and unsafe links',
+    () {
+      expect(
+        pairingHint('already connected to this SaaS (same gateway and tenant)'),
+        contains('已配对'),
+      );
+      expect(pairingHint('pairing code expired'), contains('已过期'));
+      expect(
+        pairingHint('CONSENT_DENIED: pairing was denied'),
+        contains('未获授权'),
+      );
+      expect(pairingHint('save identity.json: failure'), contains('磁盘空间'));
+      expect(
+        pairingHint('Exception: unsupported pair link version: LMBP 2.0'),
+        contains('重新复制'),
+      );
+      expect(
+        pairingHint(
+          'signed gateway metadata: no JWKS key verifies signed_metadata',
+        ),
+        contains('请勿继续授权'),
+      );
+      expect(
+        pairingHint('pairing failed: untrusted text'),
+        isNot(contains('untrusted')),
+      );
+    },
+  );
   test('parses connections[] and counts online/total', () {
     final s = DesktopStatus.parse(multi);
     expect(s.multi, isTrue);

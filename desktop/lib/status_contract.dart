@@ -242,6 +242,52 @@ String cleanError(Object e) {
   return s;
 }
 
+// Diagnostics can contain a URL, a server-supplied message or wire terms.
+// Only use them to choose copy; never use them to grant access or retry.
+String pairingHint(Object error) {
+  final e = cleanError(error).toLowerCase();
+  if (e.startsWith('already connected to this saas')) {
+    return '此应用已配对，请在连接列表中查看状态和模型权限。';
+  }
+  if (e.startsWith('consent_denied')) return '本次连接未获授权。';
+  if (e.startsWith('pairing code expired')) return '配对码已过期，请重新配对。';
+  if (e.startsWith('signed gateway metadata') ||
+      e.startsWith('gateway identity') ||
+      e.startsWith('gateway metadata') ||
+      e.startsWith('gateway jwks') ||
+      e.startsWith('gateway token key') ||
+      e.contains('certificate')) {
+    return '无法核实应用身份，请勿继续授权，请联系应用提供方。';
+  }
+  if (e.startsWith('save identity.json') ||
+      e.contains('no space left') ||
+      e.contains('permission denied')) {
+    return '未能保存连接，请检查本机磁盘空间和数据目录权限，再确认连接状态。';
+  }
+  if (e.startsWith('unsupported pair link') ||
+      e.startsWith('not an lmbp://pair') ||
+      e.startsWith('duplicate parameter') ||
+      e.startsWith('not an origin') ||
+      e.startsWith('invalid tenant')) {
+    return '无法识别此地址，请从应用重新复制完整的配对链接或服务地址。';
+  }
+  return '未能完成配对，请检查网络和应用提供的地址。如仍无法连接，请联系应用提供方。';
+}
+
+String connectionHint(ConnectionInfo c) {
+  if (c.state == 'revoked') return '授权已失效。若要继续使用，请撤销此连接后重新配对。';
+  if (c.state == 'error') return '无法使用已保存的连接。请确认授权仍然有效，必要时撤销后重新配对。';
+  if (c.paused) return '此连接已暂停。需要时可点「连接」恢复。';
+  final e = c.lastError.toLowerCase();
+  if (e.contains('gateway refused lmbp')) {
+    return '应用暂时无法连接，请检查 Avora 版本或联系应用提供方。';
+  }
+  if (e.contains('certificate') || e.contains('gateway identity mismatch')) {
+    return '无法核实应用身份，请联系应用提供方。';
+  }
+  return '暂时无法连接，请检查网络。若问题持续，请联系应用提供方。';
+}
+
 /// Plain-language hint for well-known kernel start failures, or null.
 ({String title, String message})? kernelErrorHint(String error) {
   final e = error.toLowerCase();

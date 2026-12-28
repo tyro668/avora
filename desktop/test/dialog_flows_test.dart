@@ -160,6 +160,41 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets('pairing and connection failures give steps, not wire errors', (
+    tester,
+  ) async {
+    kernel.status = {
+      ...kernel.status,
+      'pairing_error': 'pairing failed: lmbp remote text',
+    };
+    await pumpHome(tester);
+    await tester.tap(find.text('未连接'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('lmbp', findRichText: true), findsNothing);
+    expect(find.textContaining('未能完成配对', findRichText: true), findsWidgets);
+    await unmount(tester);
+
+    kernel.status = {
+      'paired': true,
+      'device_name': '测试电脑',
+      'connections': [
+        {
+          ...connection(),
+          'connected': false,
+          'state': 'connecting',
+          'last_error': 'gateway refused LMBP 2.0 (subprotocol lmbp)',
+        },
+      ],
+    };
+    await pumpHome(tester);
+    await tester.tap(find.textContaining('连接中').first);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('LMBP', findRichText: true), findsNothing);
+    expect(find.textContaining('版本', findRichText: true), findsWidgets);
+    expect(find.textContaining('请撤销', findRichText: true), findsNothing);
+    await unmount(tester);
+  });
+
   testWidgets('nested dialog: inner close only closes the inner dialog', (
     tester,
   ) async {

@@ -370,6 +370,8 @@ void main() {
     await tap(t, find.byKey(const ValueKey('status-pill-warn')));
     expect(find.text('远端服务连接'), findsOneWidget);
     expect(find.textContaining('认证失败', findRichText: true), findsOneWidget);
+    expect(find.textContaining('网关已吊销', findRichText: true), findsNothing);
+    expect(find.textContaining('授权仍然有效', findRichText: true), findsWidgets);
     expect(find.text('已暂停'), findsOneWidget);
     expect(find.text('连接中'), findsWidgets);
     expect(find.text('在线'), findsOneWidget);

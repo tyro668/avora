@@ -191,7 +191,6 @@ public final class StandaloneServer implements AutoCloseable {
     for (;;) {
       String length = cl;
       if (te != null) {
-        if (++chunks > maxChunks) throw new IOException("too many chunks");
         String line = readLine(in, new int[] {MAX_CHUNK_LINE_BYTES});
         if (line == null) throw new IOException("missing chunk length");
         int semi = line.indexOf(';');
@@ -208,6 +207,8 @@ public final class StandaloneServer implements AutoCloseable {
         size = size * radix + digit;
         if (size > max - body.size()) return null;
       }
+      // The mandatory zero-length terminator is framing, not a data chunk.
+      if (te != null && size > 0 && ++chunks > maxChunks) throw new IOException("too many chunks");
       if (te != null && size == 0) {
         for (;;) {
           String trailer = readLine(in, trailerBudget);

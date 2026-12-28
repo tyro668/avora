@@ -197,6 +197,43 @@ func (g *Gateway) dropDevice(id, code, msg string) {
 	}
 }
 
+// Lock order matches registration: registry, then session. No socket or
+// storage operation runs while either is held. Check and remove atomically.
+func (g *Gateway) disconnected(ds *dstate, gen int) {
+	g.mu.Lock()
+	ds.mu.Lock()
+	if g.devs[ds.deviceID] != ds || ds.gen != gen {
+		ds.mu.Unlock()
+		g.mu.Unlock()
+		return
+	}
+	ds.conn = nil
+	ds.ready = false
+	resume := contains(ds.caps, lmbp.CapResume) && !ds.dropped
+	if !resume {
+		delete(g.devs, ds.deviceID)
+	}
+	ds.mu.Unlock()
+	g.mu.Unlock()
+	if !resume {
+		ds.drop(lmbp.ErrDeviceOffline, "device disconnected")
+		return
+	}
+	time.AfterFunc(g.cfg.ResumeWindow, func() {
+		g.mu.Lock()
+		ds.mu.Lock()
+		expired := g.devs[ds.deviceID] == ds && ds.gen == gen && ds.conn == nil
+		if expired {
+			delete(g.devs, ds.deviceID)
+		}
+		ds.mu.Unlock()
+		g.mu.Unlock()
+		if expired {
+			ds.drop(lmbp.ErrDeviceOffline, "device did not resume in time")
+		}
+	})
+}
+
 func (ds *dstate) drop(code, msg string) {
 	ds.mu.Lock()
 	ds.dropped = true
@@ -319,15 +356,34 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 		g.devs[dev.ID] = ds
 	}
 	g.mu.Unlock()
-	// A revoke that raced the activation (its drop ran before we registered).
-	if cur, err := g.cfg.Store.GetDevice(r.Context(), dev.ID); err != nil || cur.Status != "active" {
-		g.dropDevice(dev.ID, lmbp.ErrUnauthenticated, "device revoked")
-	}
 	if old != nil && !resumed {
 		old.drop(lmbp.ErrOutcomeUnknown, "device reconnected without resuming")
 	}
+	// Re-check after registration; another activation may already have
+	// replaced this state. Never remove a different owner's registration.
+	cur, err := g.cfg.Store.GetDevice(r.Context(), dev.ID)
 	gwFlow := g.cfg.Flow
+	g.mu.Lock()
+	if g.devs[dev.ID] != ds {
+		g.mu.Unlock()
+		return
+	}
+	if err != nil || cur.Status != "active" {
+		// A failed lookup on a resume is not evidence of revocation of
+		// the existing connection. Never take it down just for that.
+		drop := !resumed || err == nil
+		if drop {
+			delete(g.devs, dev.ID)
+		}
+		g.mu.Unlock()
+		if drop {
+			ds.drop(lmbp.ErrUnauthenticated, "device unavailable")
+		}
+		early(lmbp.ErrUnauthenticated, "device unavailable")
+		return
+	}
 	ds.mu.Lock()
+	g.mu.Unlock()
 	if resumed && hello.Resume.Token != ds.resumeToken {
 		// Overlapping resume handshakes (audit3 P2-2): both matched the
 		// token before either rotated it. The first to get here owns the
@@ -373,6 +429,17 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 	}
 	tokenOut := ds.resumeToken
 	ds.mu.Unlock()
+	// A failed welcome must retire its generation too. Neither an old
+	// close callback nor a resume timer may evict a replacement.
+	closed := make(chan struct{})
+	var wgen uint64
+	defer func() {
+		close(closed)
+		if wgen != 0 {
+			ds.out.Detach(wgen)
+		}
+		g.disconnected(ds, gen)
+	}()
 	if handshakeHook != nil {
 		handshakeHook(dev.ID)
 	}
@@ -420,7 +487,7 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 	// newer handshake may already own) and a superseded handshake installs
 	// no sender over the newer one.
 	ds.mu.Lock()
-	current := ds.gen == gen
+	current := ds.gen == gen && !ds.dropped
 	ds.mu.Unlock()
 	if !current {
 		return
@@ -430,11 +497,11 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ds.mu.Lock()
-	if ds.gen != gen {
+	if ds.gen != gen || ds.dropped {
 		ds.mu.Unlock()
 		return
 	}
-	wgen := ds.out.AttachOwned(write)
+	wgen = ds.out.AttachOwned(write)
 	ds.mu.Unlock()
 	if resumed {
 		g.resumes.Add(1)
@@ -446,43 +513,11 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 		g.cfg.Logger.Printf("device %s (tenant %s) online, models=%v caps=%v conc=%d", dev.ID, dev.TenantID, hello.Models, caps, conc)
 	}
 	ds.mu.Lock()
-	if ds.gen == gen {
+	if ds.gen == gen && !ds.dropped {
 		ds.ready = true  // now new requests may be routed here
 		ds.grantLocked() // a reconnect with a higher max_concurrency starts queued requests
 	}
 	ds.mu.Unlock()
-	closed := make(chan struct{})
-	defer func() {
-		close(closed)
-		ds.out.Detach(wgen) // never clears a newer connection's sender
-		ds.mu.Lock()
-		current := ds.gen == gen
-		if current {
-			ds.conn = nil
-		}
-		canResume := contains(ds.caps, lmbp.CapResume) && !ds.dropped
-		ds.mu.Unlock()
-		if !current {
-			return // replaced by a newer connection
-		}
-		if !canResume {
-			g.dropDevice(dev.ID, lmbp.ErrDeviceOffline, "device disconnected")
-			return
-		}
-		time.AfterFunc(g.cfg.ResumeWindow, func() {
-			ds.mu.Lock()
-			expired := ds.gen == gen && ds.conn == nil
-			ds.mu.Unlock()
-			if expired {
-				g.mu.Lock()
-				if g.devs[dev.ID] == ds {
-					delete(g.devs, dev.ID)
-				}
-				g.mu.Unlock()
-				ds.drop(lmbp.ErrDeviceOffline, "device did not resume in time")
-			}
-		})
-	}()
 	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(time.Now().Add(60 * time.Second)) })
 	go func() {
 		t := time.NewTicker(g.cfg.PingInterval)

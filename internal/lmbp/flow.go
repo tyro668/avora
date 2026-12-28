@@ -54,8 +54,8 @@ type waiter struct {
 }
 
 // Outbox is the sending half. It is safe for concurrent use; Send blocks
-// while the windows are full and admits blocked tasks in FIFO order, which
-// gives round-robin fairness between concurrently streaming tasks.
+// while the windows are full. FIFO applies within a task and among
+// eligible waiters; a blocked task does not stall an unrelated task.
 type Outbox struct {
 	mu       sync.Mutex
 	flow     *Flow // peer receive windows; nil = unlimited
@@ -179,43 +179,41 @@ func CanSend(f *Flow, taskUsed, connUsed, n int) bool {
 	return taskOK && connOK
 }
 
-// wakeLocked admits queued sends in strict FIFO order. Admission and credit
-// reservation are one atomic step under o.mu: the seq is assigned, the frame
-// built, recorded unacked and charged to both windows before the waiter is
-// released, so concurrent senders can never jointly overshoot a window
-// (audit finding 2).
+// Admit eligible waiters in arrival order without making one task's
+// exhausted window stall all other tasks. Only the first outstanding
+// waiter for each task is eligible. Credits and seqs are committed under mu.
 func (o *Outbox) wakeLocked() {
-	for len(o.waiters) > 0 {
-		w := o.waiters[0]
-		if o.closed {
-			o.waiters = o.waiters[1:]
+	blocked := map[string]bool{}
+	kept := o.waiters[:0]
+	for _, w := range o.waiters {
+		_, gone := o.forgotten[w.task]
+		switch {
+		case o.closed:
 			w.err = ErrOutboxClosed
-			close(w.ch)
-			continue
-		}
-		if _, gone := o.forgotten[w.task]; gone {
-			o.waiters = o.waiters[1:]
+		case gone:
 			w.err = ErrTaskForgotten
-			close(w.ch)
+		case blocked[w.task]:
+			kept = append(kept, w)
 			continue
+		default:
+			t := o.task(w.task)
+			seq := t.nextSeq + 1
+			raw := w.mk(seq)
+			if len(raw) > MaxFrameBytes {
+				w.err = ErrFrameTooLarge
+			} else if !o.fitsLocked(w.task, len(raw)) {
+				blocked[w.task] = true
+				kept = append(kept, w)
+				continue
+			} else {
+				o.commitLocked(t, seq, raw)
+				w.seq = seq
+			}
 		}
-		t := o.task(w.task)
-		seq := t.nextSeq + 1
-		raw := w.mk(seq)
-		if len(raw) > MaxFrameBytes { // checked on the final wire bytes
-			o.waiters = o.waiters[1:]
-			w.err = ErrFrameTooLarge
-			close(w.ch)
-			continue
-		}
-		if !o.fitsLocked(w.task, len(raw)) {
-			return // strict FIFO: later waiters do not overtake
-		}
-		o.waiters = o.waiters[1:]
-		o.commitLocked(t, seq, raw)
-		w.seq = seq
 		close(w.ch)
 	}
+	clear(o.waiters[len(kept):])
+	o.waiters = kept
 }
 
 func (o *Outbox) commitLocked(t *outTask, seq int64, raw []byte) {

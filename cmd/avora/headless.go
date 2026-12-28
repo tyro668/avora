@@ -131,6 +131,9 @@ func serveCmd(args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := control.PrepareDir(dir); err != nil {
+		return fmt.Errorf("control channel: %w", err)
+	}
 	if _, err := envelope(native.Start(mustJSON(map[string]any{"data_dir": dir}))); err != nil {
 		return fmt.Errorf("start kernel: %w", err)
 	}
@@ -433,12 +436,9 @@ func pairCmd(args []string) error {
 	default:
 		return fmt.Errorf("unsupported pairing target %q: use an https:// SaaS URL or an lmbp://pair link", target)
 	}
-	cl, err := control.Connect(*c.dataDir)
-	if err != nil {
-		return err
-	}
-	defer cl.Close()
-	raw, err := do(cl, req)
+	// Never keep a socket across a human prompt. The pair ID, not the
+	// connection, identifies the pending consent. Do not retry mutations.
+	raw, err := call(c, req)
 	if err != nil {
 		return err
 	}
@@ -450,13 +450,16 @@ func pairCmd(args []string) error {
 	if err := json.Unmarshal(raw, &prep); err != nil {
 		return err
 	}
+	if prep.PairID == "" {
+		return errors.New("pair_prepare returned no pair ID")
+	}
 	in := bufio.NewReader(stdin)
 	if !*c.json {
 		prep.Consent.print()
 		fmt.Fprintf(stdout, "Local models:    %s\n", orNone(prep.Available))
 	}
 	if !*yes && !confirmFrom(in, "Approve this SaaS? [y/N] ") {
-		_, _ = do(cl, map[string]any{"action": "pair_deny", "pair_id": prep.PairID})
+		_, _ = call(c, map[string]any{"action": "pair_deny", "pair_id": prep.PairID})
 		return errors.New("pairing denied")
 	}
 	allowS := *allowFlag
@@ -469,9 +472,9 @@ func pairCmd(args []string) error {
 	if allow == nil {
 		allow = []string{}
 	}
-	ap, err := do(cl, map[string]any{"action": "pair_approve", "pair_id": prep.PairID, "allow": allow, "max_concurrency": *conc})
+	ap, err := call(c, map[string]any{"action": "pair_approve", "pair_id": prep.PairID, "allow": allow, "max_concurrency": *conc})
 	if err != nil {
-		_, _ = do(cl, map[string]any{"action": "pair_cancel", "pair_id": prep.PairID})
+		_, _ = call(c, map[string]any{"action": "pair_cancel", "pair_id": prep.PairID})
 		return err
 	}
 	var code struct {
@@ -493,7 +496,7 @@ func pairCmd(args []string) error {
 	ctx, cancel2 := context.WithTimeout(ctx, *timeout)
 	defer cancel2()
 	for {
-		st, err := do(cl, map[string]any{"action": "pair_status", "pair_id": prep.PairID})
+		st, err := call(c, map[string]any{"action": "pair_status", "pair_id": prep.PairID})
 		if err != nil {
 			return err
 		}
@@ -518,7 +521,7 @@ func pairCmd(args []string) error {
 		}
 		select {
 		case <-ctx.Done():
-			_, _ = do(cl, map[string]any{"action": "pair_cancel", "pair_id": prep.PairID})
+			_, _ = call(c, map[string]any{"action": "pair_cancel", "pair_id": prep.PairID})
 			return errors.New("pairing cancelled")
 		case <-time.After(time.Second):
 		}

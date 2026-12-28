@@ -20,7 +20,7 @@ func AVORA_Start(raw *C.char) *C.char {
 	if raw != nil {
 		in = C.GoString(raw)
 	}
-	return C.CString(native.Start(in))
+	return safeCall(native.Start, in)
 }
 
 //export AVORA_Call
@@ -28,7 +28,18 @@ func AVORA_Call(raw *C.char) *C.char {
 	if raw == nil {
 		return C.CString(`{"error":"request required","ok":false}`)
 	}
-	return C.CString(native.Call(C.GoString(raw)))
+	return safeCall(native.Call, C.GoString(raw))
+}
+
+// Never unwind a Go panic into the caller's native runtime. Keep the
+// original panic value out of the reply: it may contain private data.
+func safeCall(fn func(string) string, req string) (out *C.char) {
+	defer func() {
+		if recover() != nil {
+			out = C.CString(`{"ok":false,"error":"internal kernel error; restart Avora"}`)
+		}
+	}()
+	return C.CString(fn(req))
 }
 
 //export AVORA_Free

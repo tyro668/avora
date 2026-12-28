@@ -22,6 +22,8 @@ import (
 
 // MaxRequest bounds one request line.
 const MaxRequest = 1 << 20
+const maxReply = 16 << 20
+const operationTimeout = 2 * time.Minute
 
 // Handler answers one request (raw JSON) with a reply (raw JSON).
 type Handler func(req string) string
@@ -39,9 +41,11 @@ func reply(err error) string {
 // Serve accepts connections on l until ctx ends. Each connection may send
 // several requests; they are handled one at a time in order.
 func Serve(ctx context.Context, l net.Listener, h Handler) error {
-	go func() { <-ctx.Done(); _ = l.Close() }()
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(ctx, func() { _ = l.Close() })
+	slots := make(chan struct{}, 64)
 	var wg sync.WaitGroup
-	defer wg.Wait()
+	defer func() { stop(); cancel(); wg.Wait() }()
 	for {
 		c, err := l.Accept()
 		if err != nil {
@@ -54,8 +58,15 @@ func Serve(ctx context.Context, l net.Listener, h Handler) error {
 			}
 			return err
 		}
+		select {
+		case slots <- struct{}{}:
+		default:
+			_ = c.Close()
+			continue
+		}
 		wg.Add(1)
 		go func() {
+			defer func() { <-slots }()
 			defer wg.Done()
 			serveConn(ctx, c, h)
 		}()
@@ -64,15 +75,25 @@ func Serve(ctx context.Context, l net.Listener, h Handler) error {
 
 func serveConn(ctx context.Context, c net.Conn, h Handler) {
 	defer c.Close()
-	go func() { <-ctx.Done(); _ = c.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	defer stop()
 	sc := bufio.NewScanner(c)
 	sc.Buffer(make([]byte, 64<<10), MaxRequest)
-	for sc.Scan() {
+	for {
+		if c.SetReadDeadline(time.Now().Add(operationTimeout)) != nil || !sc.Scan() {
+			break
+		}
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {
 			continue
 		}
 		out := handle(line, h)
+		if len(out) >= maxReply {
+			out = reply(errors.New("response too large; request a smaller page"))
+		}
+		if c.SetWriteDeadline(time.Now().Add(operationTimeout)) != nil {
+			return
+		}
 		if _, err := io.WriteString(c, out+"\n"); err != nil {
 			return
 		}
@@ -122,10 +143,29 @@ func (cl *Client) Do(req any) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(b) >= MaxRequest {
+		return nil, errors.New("request too large")
+	}
+	if err := cl.c.SetDeadline(time.Now().Add(operationTimeout)); err != nil {
+		return nil, err
+	}
 	if _, err := cl.c.Write(append(b, '\n')); err != nil {
 		return nil, err
 	}
-	line, err := cl.rd.ReadBytes('\n')
+	var line []byte
+	for {
+		part, readErr := cl.rd.ReadSlice('\n')
+		if len(line)+len(part) > maxReply {
+			_ = cl.Close()
+			return nil, errors.New("control reply too large")
+		}
+		line = append(line, part...)
+		if readErr == bufio.ErrBufferFull {
+			continue
+		}
+		err = readErr
+		break
+	}
 	if err != nil {
 		return nil, fmt.Errorf("control channel: %w", err)
 	}

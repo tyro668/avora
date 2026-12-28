@@ -49,3 +49,23 @@ func TestStaleSocketReplaced(t *testing.T) {
 	}
 	_ = l2.Close()
 }
+func TestRefuseUnsafeSocketLocation(t *testing.T) {
+	dir := shortDir(t)
+	if e := os.Chmod(dir, 0755); e != nil {
+		t.Fatal(e)
+	}
+	if l, e := Listen(dir); e == nil {
+		l.Close()
+		t.Fatal("unprotected directory")
+	}
+	if e := os.Chmod(dir, 0700); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(Address(dir), []byte("regular"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if l, e := Listen(dir); e == nil {
+		l.Close()
+		t.Fatal("removed regular file")
+	}
+}

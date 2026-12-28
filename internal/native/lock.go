@@ -51,3 +51,49 @@ func (l *dirLock) release() {
 	_ = l.f.Close()
 	l.f = nil
 }
+
+// LockConnectorFiles prevents a legacy connector and a local kernel from
+// rewriting the same identity, adapters or audit files. Acquire once per
+// physical directory, non-blocking, and roll back on any conflict.
+func LockConnectorFiles(paths ...string) (func(), error) {
+	var locks []*dirLock
+	release := func() {
+		for _, l := range locks {
+			l.release()
+		}
+	}
+	seen := []os.FileInfo{}
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		d := filepath.Dir(p)
+		if err := os.MkdirAll(d, 0700); err != nil {
+			release()
+			return nil, err
+		}
+		info, err := os.Stat(d)
+		if err != nil {
+			release()
+			return nil, err
+		}
+		dup := false
+		for _, prev := range seen {
+			if os.SameFile(info, prev) {
+				dup = true
+				break
+			}
+		}
+		if dup {
+			continue
+		}
+		lock, err := lockExistingDir(d)
+		if err != nil {
+			release()
+			return nil, err
+		}
+		locks = append(locks, lock)
+		seen = append(seen, info)
+	}
+	return release, nil
+}

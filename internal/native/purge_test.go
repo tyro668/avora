@@ -42,3 +42,16 @@ func TestStrictPurgeScope(t *testing.T) {
 	}
 	check(`"days":7,"confirm_all":true`, true, 2)
 }
+func TestConnectorLocksBeforeMutation(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	startKernel(t, a)
+	if release, e := LockConnectorFiles(b+"/identity", a+"/adapters.enc"); e == nil {
+		release()
+		t.Fatal("shared with running kernel")
+	}
+	release, e := LockConnectorFiles(b+"/identity", b+"/audit.db")
+	if e != nil {
+		t.Fatal(e)
+	}
+	release()
+}

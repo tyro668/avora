@@ -3,7 +3,6 @@
 package control
 
 import (
-	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -27,12 +26,21 @@ func Listen(dataDir string) (net.Listener, error) {
 		_ = c.Close()
 		return nil, fmt.Errorf("control socket %s is already served by another process", path)
 	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	// A private, user-owned directory protects the socket even between
+	// bind and chmod. Never mutate the process-wide umask.
+	info, err := os.Lstat(dataDir)
+	if err != nil {
 		return nil, err
 	}
-	old := syscall.Umask(0o177) // the socket is created 0600, no window
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !info.IsDir() || !ok || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0077 != 0 {
+		return nil, fmt.Errorf("control channel requires an owner-only data directory (0700): %s", dataDir)
+	}
+	if old, e := os.Lstat(path); e == nil && old.Mode()&os.ModeSocket == 0 {
+		return nil, fmt.Errorf("not a socket: %s", path)
+	}
+	_ = os.Remove(path)
 	l, err := net.Listen("unix", path)
-	syscall.Umask(old)
 	if err != nil {
 		return nil, err
 	}

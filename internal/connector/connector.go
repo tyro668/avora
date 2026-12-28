@@ -82,6 +82,8 @@ type Connector struct {
 	links    map[string]*link
 	order    []string
 	base     context.Context
+	stopBase context.CancelFunc
+	healthWG sync.WaitGroup
 	probing  bool
 	stopProb context.CancelFunc
 }
@@ -496,7 +498,7 @@ func (x *Connector) execute(ctx context.Context, l *link, run lmbp.TaskRun, emit
 	lid := ""
 	if l != nil {
 		lid = l.cfg.ID
-		if l.closing || l.revoked || l.cfg.Paused {
+		if !l.active() {
 			x.mu.Unlock()
 			return nil, &lmbp.ErrorBody{Code: lmbp.ErrForbidden, Message: "connection is closing"}
 		}

@@ -81,6 +81,12 @@ func main() {
 		auditDB := f.String("audit-db", filepath.Join(localDir, "audit.db"), "local per-request audit log (empty disables)")
 		auditKeep := f.Duration("audit-retention", audit.DefaultRetention, "delete audit rows older than this")
 		_ = f.Parse(os.Args[2:])
+		release, lockErr := native.LockConnectorFiles(*identity, *adapterFile, *auditDB)
+		if lockErr != nil {
+			err = lockErr
+			break
+		}
+		defer release()
 		cfg := connector.Config{DataKey: os.Getenv("AVORA_DATA_KEY"), AdapterFile: *adapterFile, MaxConcurrency: *conc}
 		if *adapter != "" {
 			a := connector.AdapterConfig{ID: *adapter, Type: *adapterType, CodexBin: *codexBin, Models: split(*models), Capabilities: split(*caps), Enabled: true}
@@ -210,6 +216,7 @@ func runConnector(ctx context.Context, remoteURL, pairLink string, yes bool, ide
 	if err != nil {
 		return err
 	}
+	defer c.Shutdown()
 	return c.Run(ctx)
 }
 

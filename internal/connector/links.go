@@ -77,6 +77,7 @@ type link struct {
 	cl                  *client.Client
 	remoteOK, gatewayOK bool
 	revoked             bool
+	fenced              bool           // persistence mismatch: AbortRemove must not clear this
 	closing             bool           // being removed: no new tasks
 	inflight            sync.WaitGroup // tasks admitted on this link
 	lastErr             string
@@ -85,7 +86,7 @@ type link struct {
 	err                 error
 }
 
-func (l *link) active() bool { return !l.cfg.Paused && !l.revoked && !l.closing }
+func (l *link) active() bool { return !l.cfg.Paused && !l.revoked && !l.closing && !l.fenced }
 
 // linkExec is the client.Executor for one connection: it filters the model
 // list by the connection policy and attributes tasks to the connection.
@@ -202,11 +203,13 @@ var (
 // so far; links added later connect immediately. ctx bounds all sessions.
 func (x *Connector) Start(ctx context.Context) {
 	x.mu.Lock()
-	if x.base != nil {
+	if x.base != nil || x.closed {
 		x.mu.Unlock()
 		return
 	}
+	ctx, x.stopBase = context.WithCancel(ctx)
 	x.base = ctx
+	x.healthWG.Add(1)
 	var start []*link
 	for _, id := range x.order {
 		if l := x.links[id]; l.active() {
@@ -220,6 +223,7 @@ func (x *Connector) Start(ctx context.Context) {
 		// the unprobed list), so the first probe result is always
 		// announced; after that every change notifies, including
 		// all-offline (empty) and the recovery from empty to non-empty.
+		defer x.healthWG.Done()
 		var last *lmbp.ModelsUpdate
 		t := time.NewTicker(interval)
 		defer t.Stop()
@@ -402,7 +406,7 @@ func (x *Connector) Fence(id string) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	if l, ok := x.links[id]; ok {
-		l.closing = true
+		l.fenced = true
 	}
 }
 
@@ -421,7 +425,7 @@ func (x *Connector) Closing(id string) bool {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	l, ok := x.links[id]
-	return ok && l.closing
+	return ok && (l.closing || l.fenced)
 }
 
 // AbortRemove undoes BeginRemove.
@@ -524,7 +528,12 @@ func (x *Connector) Shutdown() {
 	// writes adapters.enc after a newer core started on the same file
 	x.mu.Lock()
 	x.closed = true
+	stop := x.stopBase
 	x.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
+	x.healthWG.Wait()
 	x.muts.Wait()
 	x.mu.Lock()
 	ls := make([]*link, 0, len(x.links))

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unsafe"
 
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
@@ -21,7 +22,8 @@ func Address(dataDir string) string {
 	if err != nil {
 		abs = dataDir
 	}
-	sum := sha256.Sum256([]byte(strings.ToLower(filepath.Clean(abs))))
+	sid, _ := currentUserSID()
+	sum := sha256.Sum256([]byte(sid + "\x00" + strings.ToLower(filepath.Clean(abs))))
 	return `\\.\pipe\avora-` + hex.EncodeToString(sum[:8])
 }
 
@@ -54,5 +56,52 @@ func Listen(dataDir string) (net.Listener, error) {
 }
 
 func dial(dataDir string, timeout time.Duration) (net.Conn, error) {
-	return winio.DialPipe(Address(dataDir), &timeout)
+	sid, err := currentUserSID()
+	if err != nil {
+		return nil, err
+	}
+	c, err := winio.DialPipe(Address(dataDir), &timeout)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkPipeOwner(c, sid); err != nil {
+		_ = c.Close()
+		return nil, err
+	}
+	return c, nil
+}
+
+// A pipe name is not an identity. Verify the local server's token before
+// the first request, failing closed when the peer cannot be queried.
+func checkPipeOwner(c net.Conn, want string) error {
+	f, ok := c.(interface{ Fd() uintptr })
+	if !ok {
+		return fmt.Errorf("no pipe handle")
+	}
+	proc := windows.NewLazySystemDLL("kernel32.dll").NewProc("GetNamedPipeServerProcessId")
+	if err := proc.Find(); err != nil {
+		return err
+	}
+	var pid uint32
+	if r, _, e := proc.Call(f.Fd(), uintptr(unsafe.Pointer(&pid))); r == 0 {
+		return fmt.Errorf("pipe server: %w", e)
+	}
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(h)
+	var token windows.Token
+	if err = windows.OpenProcessToken(h, windows.TOKEN_QUERY, &token); err != nil {
+		return err
+	}
+	defer token.Close()
+	user, err := token.GetTokenUser()
+	if err != nil {
+		return err
+	}
+	if user.User.Sid.String() != want {
+		return fmt.Errorf("control server owner mismatch")
+	}
+	return nil
 }

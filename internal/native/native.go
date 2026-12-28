@@ -142,21 +142,23 @@ type pairSession struct {
 
 var runtime struct {
 	sync.Mutex
-	core        *connector.Connector
-	cancel      context.CancelFunc
-	dir         string
-	local       localIdentity
-	broken      map[string]string // binding id → why its key could not be loaded
-	leftovers   []string          // orphan key dirs that could not be deleted
-	cleanErrs   []string          // why pending_cleanup items are still there
-	storageWarn string            // last write committed but not synced
-	uncertain   bool              // identity.json may differ from runtime.local
-	keepClosed  map[string]bool   // links closed by an uncertain revoke
-	landed      map[string]bool   // revokes confirmed by reconcile
-	login       *codex.CodexLogin
-	loginGen    uint64     // bumped by codex login start/cancel/logout and stop; a start that returns under an older generation is stale
-	audit       *audit.Log // per-connection request log (audit.db)
-	auditStop   context.CancelFunc
+	core          *connector.Connector
+	cancel        context.CancelFunc
+	dir           string
+	local         localIdentity
+	broken        map[string]string // binding id → why its key could not be loaded
+	leftovers     []string          // orphan key dirs that could not be deleted
+	cleanErrs     []string          // why pending_cleanup items are still there
+	storageWarn   string            // last write committed but not synced
+	uncertain     bool              // identity.json may differ from runtime.local
+	keepClosed    map[string]bool   // links closed by an uncertain revoke
+	landed        map[string]bool   // revokes confirmed by reconcile
+	login         *codex.CodexLogin
+	prepareCancel context.CancelFunc
+	prepareGen    uint64
+	loginGen      uint64     // bumped by codex login start/cancel/logout and stop; a start that returns under an older generation is stale
+	audit         *audit.Log // per-connection request log (audit.db)
+	auditStop     context.CancelFunc
 	// lmbp pairings (one SaaS each); lastPair is the most recent
 	pairs    map[string]*pairSession
 	lastPair string
@@ -586,7 +588,15 @@ func cancelPairLocked(ps *pairSession) {
 	ps.req, ps.p, ps.cancel = nil, nil, nil
 }
 
+func cancelPrepareLocked() {
+	runtime.prepareGen++
+	if runtime.prepareCancel != nil {
+		runtime.prepareCancel()
+		runtime.prepareCancel = nil
+	}
+}
 func cancelAllPairingsLocked() {
+	cancelPrepareLocked()
 	for _, ps := range runtime.pairs {
 		cancelPairLocked(ps)
 	}
@@ -826,14 +836,24 @@ func call(raw string) string {
 		// SaaS are paired; one pairing is in progress at a time.
 		cancelAllPairingsLocked()
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		gen, core := runtime.prepareGen, runtime.core
+		runtime.prepareCancel = cancel
 		var req *client.PairRequest
 		var err error
-		if request.Link != "" {
-			req, err = client.PrepareLink(ctx, nil, request.Link)
-		} else {
-			req, err = client.Prepare(ctx, nil, remoteURL)
+		func() {
+			runtime.Unlock()
+			defer runtime.Lock()
+			defer cancel()
+			if request.Link != "" {
+				req, err = client.PrepareLink(ctx, nil, request.Link)
+			} else {
+				req, err = client.Prepare(ctx, nil, remoteURL)
+			}
+		}()
+		if runtime.core != core || runtime.prepareGen != gen {
+			return result(nil, errors.New("pairing preparation cancelled"))
 		}
-		cancel()
+		runtime.prepareCancel = nil
 		if err != nil {
 			return result(nil, err)
 		}
@@ -905,6 +925,9 @@ func call(raw string) string {
 		}
 		return result(out, nil)
 	case "pair_cancel":
+		if request.PairID == "" {
+			cancelPrepareLocked()
+		}
 		cancelPairLocked(pairLocked(request.PairID))
 		return result(nil, nil)
 	case "connection_policy_set":
@@ -985,8 +1008,9 @@ func call(raw string) string {
 		runtime.local = cand
 		if err := setPaused(runtime.core, id, paused); err != nil {
 			if perr := persistLocked(old); perr != nil {
-				// runtime.local stays cand (= disk); the running state
-				// differs until the next start applies the saved one
+				// Never keep serving under a setting we could not restore.
+				runtime.core.Fence(id)
+				runtime.broken[id] = "pause rollback failed: restart to reapply saved state"
 				return result(nil, fmt.Errorf("%v; rolling back identity.json also failed (%v): the saved setting takes effect at the next start", err, perr))
 			}
 			runtime.local = old

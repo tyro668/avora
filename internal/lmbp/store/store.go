@@ -42,7 +42,7 @@ type DeviceAuth struct {
 	TenantID       string
 	PublicKey      []byte
 	DeviceName     string
-	Status         string // pending | approved | denied | consumed
+	Status         string // pending | approved | denied | consumed | expired
 	OwnerID        string
 	DeviceID       string
 	ExpiresAt      time.Time
@@ -106,6 +106,24 @@ func IsTerminalState(s string) bool { return s == "SUCCEEDED" || s == "FAILED" |
 // Optional, so existing custom stores keep compiling.
 type UnfinishedLister interface {
 	UnfinishedTasks(ctx context.Context) ([]Task, error)
+}
+
+// AtomicApprover optionally links registration to a conditional decision.
+// Multi-instance custom stores must also condition UpdateDeviceAuth on
+// the previous status to guarantee a single successful consumption.
+type AtomicApprover interface {
+	ApproveDevice(context.Context, DeviceAuth, Device) error
+}
+
+func authSource(status string) string {
+	switch status {
+	case "consumed":
+		return "approved"
+	case "pending", "denied", "approved", "expired":
+		return "pending"
+	default:
+		return ""
+	}
 }
 
 type Store interface {

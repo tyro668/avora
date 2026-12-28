@@ -129,13 +129,49 @@ func (s *SQLite) DeviceAuthByUserCode(ctx context.Context, tenantID, code string
 }
 
 func (s *SQLite) UpdateDeviceAuth(ctx context.Context, d DeviceAuth) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE device_auths SET status=?,owner_id=?,device_id=?,last_poll=?,attempts=?,interval_s=? WHERE device_code_hash=?`,
-		d.Status, d.OwnerID, d.DeviceID, d.LastPoll.UnixNano(), d.Attempts, d.Interval, d.DeviceCodeHash)
-	return err
+	return updateAuth(ctx, s.db, d)
 }
 
-func (s *SQLite) CreateDevice(ctx context.Context, d Device) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO devices(id,tenant_id,owner_id,name,public_key,status,created_at) VALUES(?,?,?,?,?,?,?)`,
+type executor interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func updateAuth(ctx context.Context, db executor, d DeviceAuth) error {
+	source := authSource(d.Status)
+	if source == "" {
+		return ErrExists
+	}
+	res, err := db.ExecContext(ctx, `UPDATE device_auths SET status=?,owner_id=?,device_id=?,last_poll=?,attempts=?,interval_s=?,expires_at=? WHERE device_code_hash=? AND status=? AND expires_at>=? AND (? OR expires_at>?)`,
+		d.Status, d.OwnerID, d.DeviceID, d.LastPoll.UnixNano(), d.Attempts, d.Interval, d.ExpiresAt.Unix(), d.DeviceCodeHash, source, d.ExpiresAt.Unix(), d.Status == "pending" || d.Status == "expired", time.Now().Unix())
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n != 1 {
+		return ErrExists
+	}
+	return err
+}
+func (s *SQLite) ApproveDevice(ctx context.Context, d DeviceAuth, dev Device) error {
+	if d.Status != "approved" || d.DeviceID != dev.ID {
+		return ErrExists
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = updateAuth(ctx, tx, d); err != nil {
+		return err
+	}
+	if err = insertDevice(ctx, tx, dev); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+func (s *SQLite) CreateDevice(ctx context.Context, d Device) error { return insertDevice(ctx, s.db, d) }
+func insertDevice(ctx context.Context, db executor, d Device) error {
+	_, err := db.ExecContext(ctx, `INSERT INTO devices(id,tenant_id,owner_id,name,public_key,status,created_at) VALUES(?,?,?,?,?,?,?)`,
 		d.ID, d.TenantID, d.OwnerID, d.Name, d.PublicKey, d.Status, d.CreatedAt.Unix())
 	return err
 }

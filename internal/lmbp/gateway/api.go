@@ -85,12 +85,23 @@ func (g *Gateway) decide(ctx context.Context, tenantID, owner, userCode, jkt str
 		d.Status = "denied"
 	} else {
 		d.Status, d.OwnerID, d.DeviceID = "approved", owner, lmbp.RandomID("dev_")
-		if err := g.cfg.Store.CreateDevice(ctx, store.Device{ID: d.DeviceID, TenantID: tenantID, OwnerID: owner, Name: d.DeviceName, PublicKey: d.PublicKey, Status: "active", CreatedAt: time.Now()}); err != nil {
+		dev := store.Device{ID: d.DeviceID, TenantID: tenantID, OwnerID: owner, Name: d.DeviceName, PublicKey: d.PublicKey, Status: "active", CreatedAt: time.Now()}
+		if a, ok := g.cfg.Store.(store.AtomicApprover); ok {
+			err := a.ApproveDevice(ctx, d, dev)
+			if err == nil {
+				g.releasePending(tenantID, d.DeviceCodeHash)
+			}
+			return d, err
+		}
+		if err := g.cfg.Store.CreateDevice(ctx, dev); err != nil {
 			return d, err
 		}
 	}
-	g.releasePending(tenantID, d.DeviceCodeHash)
-	return d, g.cfg.Store.UpdateDeviceAuth(ctx, d)
+	err = g.cfg.Store.UpdateDeviceAuth(ctx, d)
+	if err == nil {
+		g.releasePending(tenantID, d.DeviceCodeHash)
+	}
+	return d, err
 }
 
 // RevokeDevice revokes owner's device: the session ends and refresh is refused.

@@ -88,8 +88,29 @@ func (m *Memory) DeviceAuthByUserCode(_ context.Context, tenantID, code string) 
 
 func (m *Memory) UpdateDeviceAuth(_ context.Context, d DeviceAuth) error {
 	defer m.lock()()
-	if _, ok := m.auths[d.DeviceCodeHash]; !ok {
+	return m.updateAuth(d)
+}
+
+func (m *Memory) ApproveDevice(_ context.Context, d DeviceAuth, dev Device) error {
+	defer m.lock()()
+	if _, ok := m.devices[dev.ID]; ok || d.Status != "approved" || d.DeviceID != dev.ID {
+		return ErrExists
+	}
+	if err := m.updateAuth(d); err != nil {
+		return err
+	}
+	m.devices[dev.ID] = dev
+	m.order = append(m.order, dev.ID)
+	return nil
+}
+
+func (m *Memory) updateAuth(d DeviceAuth) error {
+	old, ok := m.auths[d.DeviceCodeHash]
+	if !ok {
 		return ErrNotFound
+	}
+	if old.Status != authSource(d.Status) || old.Status == "" || d.ExpiresAt.After(old.ExpiresAt) || (d.Status != "pending" && d.Status != "expired" && !time.Now().Before(old.ExpiresAt)) {
+		return ErrExists
 	}
 	m.auths[d.DeviceCodeHash] = d
 	return nil

@@ -159,21 +159,39 @@ func VerifyMetadata(pub ed25519.PublicKey, jws, issuer, tenant string, now time.
 	if m.SaaS == nil || strings.TrimSpace(m.SaaS.Name) == "" {
 		return m, errors.New("metadata lacks saas.name")
 	}
-	if m.Exp == 0 || now.Unix() > m.Exp+30 || now.Unix()+30 < m.Iat || time.Duration(m.Exp-m.Iat)*time.Second > MetadataMaxAge {
+	if m.Iat <= 0 || m.Exp <= m.Iat || now.Unix()-30 > m.Exp || now.Unix()+30 < m.Iat || m.Exp-m.Iat > int64(MetadataMaxAge/time.Second) {
 		return m, errors.New("metadata expired or validity too long")
 	}
-	for _, u := range []string{m.JWKSURI, m.DeviceAuthorizationEndpoint, m.TokenEndpoint} {
-		if !SameOrigin(u, issuer) {
-			return m, fmt.Errorf("endpoint %q is not on the issuer origin", u)
+	endpoints := []string{m.JWKSURI, m.DeviceAuthorizationEndpoint, m.TokenEndpoint}
+	if m.ChatCompletionsEndpoint != "" {
+		endpoints = append(endpoints, m.ChatCompletionsEndpoint)
+	}
+	for _, u := range endpoints {
+		if !validEndpoint(u, issuer, false) {
+			return m, errors.New("invalid HTTP endpoint or mismatched issuer")
 		}
 	}
+	if !validEndpoint(m.ConnectEndpoint, issuer, true) {
+		return m, errors.New("invalid WebSocket endpoint or mismatched issuer")
+	}
 	return m, nil
+}
+
+func validEndpoint(raw, issuer string, ws bool) bool {
+	u, err := url.Parse(raw)
+	if err != nil || !SameOrigin(raw, issuer) {
+		return false
+	}
+	if ws {
+		return u.Scheme == "ws" || u.Scheme == "wss"
+	}
+	return u.Scheme == "http" || u.Scheme == "https"
 }
 
 // SameOrigin reports whether u is an URL on the given origin.
 func SameOrigin(u, origin string) bool {
 	p, err := url.Parse(u)
-	if err != nil {
+	if err != nil || p.User != nil || p.Host == "" || p.Fragment != "" {
 		return false
 	}
 	o, err := Origin(p.Scheme + "://" + p.Host)

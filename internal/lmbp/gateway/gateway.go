@@ -576,31 +576,49 @@ func (g *Gateway) token(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	switch req.GrantType {
 	case deviceGrant:
+		// Serialize the proof/state read-modify-write with Decide, including
+		// for legacy custom stores. Release before writing the response.
+		g.pairMu.Lock()
+		locked := true
+		unlock := func() {
+			if locked {
+				g.pairMu.Unlock()
+				locked = false
+			}
+		}
+		defer unlock()
 		d, err := g.cfg.Store.DeviceAuthByCodeHash(ctx, sha(req.DeviceCode))
 		if err != nil {
+			unlock()
 			oauthError(w, 400, "invalid_grant")
 			return
 		}
 		pc, err := lmbp.VerifyProof(d.PublicKey, req.Proof, "", lmbp.ProofToken, req.DeviceCode, time.Now())
 		if err != nil || g.jtis.Seen(pc.Jti) {
+			unlock()
 			oauthError(w, 400, "invalid_grant")
 			return
 		}
 		// A code that can no longer yield a token answers without remembering
 		// the proof's jti: polling a dead code costs the gateway nothing.
-		if time.Now().After(d.ExpiresAt) {
+		if !time.Now().Before(d.ExpiresAt) || d.Status == "expired" {
+			unlock()
 			oauthError(w, 400, "expired_token")
 			return
 		}
 		switch d.Status {
 		case "denied":
+			unlock()
 			oauthError(w, 400, "access_denied")
 			return
-		case "consumed":
+		case "pending", "approved":
+		default:
+			unlock()
 			oauthError(w, 400, "invalid_grant")
 			return
 		}
 		if !g.jtis.Use(pc.Jti, time.Now().Add(3*time.Minute)) {
+			unlock()
 			oauthError(w, 400, "invalid_grant")
 			return
 		}
@@ -615,9 +633,17 @@ func (g *Gateway) token(w http.ResponseWriter, r *http.Request) {
 			dead := (d.Interval-initialInterval)/5 > MaxSlowDowns
 			if dead {
 				d.ExpiresAt = now
+				d.Status = "expired"
+			}
+			if err := g.cfg.Store.UpdateDeviceAuth(ctx, d); err != nil {
+				unlock()
+				oauthError(w, 500, "server_error")
+				return
+			}
+			unlock()
+			if dead {
 				g.releasePending(d.TenantID, d.DeviceCodeHash)
 			}
-			_ = g.cfg.Store.UpdateDeviceAuth(ctx, d)
 			switch {
 			case dead:
 				oauthError(w, 400, "expired_token")
@@ -630,14 +656,22 @@ func (g *Gateway) token(w http.ResponseWriter, r *http.Request) {
 		}
 		dev, err := g.cfg.Store.GetDevice(ctx, d.DeviceID)
 		if err != nil {
+			unlock()
 			oauthError(w, 500, "server_error")
+			return
+		}
+		if dev.Status != "active" || dev.TenantID != d.TenantID || dev.OwnerID != d.OwnerID {
+			unlock()
+			oauthError(w, 400, "invalid_grant")
 			return
 		}
 		d.Status = "consumed" // the device code is single-use
 		if err := g.cfg.Store.UpdateDeviceAuth(ctx, d); err != nil {
+			unlock()
 			oauthError(w, 500, "server_error")
 			return
 		}
+		unlock()
 		writeJSON(w, 200, g.issue(dev, g.issuer(r)))
 	case jwtBearerGrant:
 		// Client assertion signed by the device key (RFC 7523 style). The device

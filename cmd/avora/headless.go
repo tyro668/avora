@@ -131,7 +131,8 @@ func serveCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := control.PrepareDir(dir); err != nil {
+	dir, err = control.PrepareDir(dir)
+	if err != nil {
 		return fmt.Errorf("control channel: %w", err)
 	}
 	if _, err := envelope(native.Start(mustJSON(map[string]any{"data_dir": dir}))); err != nil {

@@ -17,7 +17,7 @@ import (
 )
 
 // PrepareDir is a no-op: Windows control uses the user-restricted named pipe, not the directory.
-func PrepareDir(string) error { return nil }
+func PrepareDir(dir string) (string, error) { return dir, nil }
 
 // Address is the named pipe for dataDir: one pipe per data directory.
 func Address(dataDir string) string {

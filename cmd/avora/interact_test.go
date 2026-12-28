@@ -103,12 +103,10 @@ func TestServePreflightBeforeKernel(t *testing.T) {
 	if err := os.Symlink(d, alias); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(d, 0775); err != nil {
+		t.Fatal(err)
+	}
 	for _, p := range []string{alias, d} {
-		if p == d {
-			if err := os.Chmod(d, 0755); err != nil {
-				t.Fatal(err)
-			}
-		}
 		if err := serveCmd([]string{"--data-dir", p}); err == nil || !strings.Contains(err.Error(), "0700") {
 			t.Fatalf("%s: %v", p, err)
 		}
@@ -116,7 +114,7 @@ func TestServePreflightBeforeKernel(t *testing.T) {
 		if err != nil || len(entries) != 0 {
 			t.Fatalf("wrote kernel files %v %v", entries, err)
 		}
-		if info, err := os.Stat(d); err != nil || p == d && info.Mode().Perm() != 0755 {
+		if info, err := os.Stat(d); err != nil || info.Mode().Perm() != 0775 {
 			t.Fatal("unexpected permissions change")
 		}
 	}

@@ -5,6 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -35,11 +40,75 @@ type SQLite struct {
 	c  *Cipher
 }
 
-// OpenSQLite opens (or creates) a database file; use ":memory:" for tests.
+// The old gateway passed an unescaped filename to SQLite's URI parser. An
+// upgrade must not quietly create an empty store next to the old one. This
+// is only a migration check: never open, rename or adopt the inferred file.
+func checkLegacyFilename(path string) error {
+	if !strings.ContainsAny(path, "#?%") {
+		return nil
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		return err
+	}
+	old, _, _ := strings.Cut(path, "?")
+	old, _, _ = strings.Cut(old, "#")
+	// SQLite decodes valid %xx escapes even alongside literal '%' characters.
+	var b strings.Builder
+	for i := 0; i < len(old); i++ {
+		if old[i] == '%' && i+2 < len(old) {
+			if ch, err := url.PathUnescape(old[i : i+3]); err == nil {
+				if ch == "\x00" {
+					break
+				}
+				b.WriteString(ch)
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte(old[i])
+	}
+	old = b.String()
+	if old == "" || old == path {
+		return nil
+	}
+	st, err := os.Stat(old)
+	if os.IsNotExist(err) || err == nil && st.IsDir() {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("possible legacy SQLite file %q: check and back up the existing database before migrating to the literal path %q", old, path)
+}
+
+// OpenSQLite accepts a literal filename, not a SQLite URI. Use ":memory:" for tests.
 func OpenSQLite(path string, c *Cipher) (*SQLite, error) {
 	dsn := path
 	if path != ":memory:" {
-		dsn = "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
+		if path == "" || strings.IndexByte(path, 0) >= 0 {
+			return nil, errors.New("invalid gateway database path")
+		}
+		if err := checkLegacyFilename(path); err != nil {
+			return nil, err
+		}
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return nil, err
+		}
+		// Set private permissions before SQLite creates the WAL and SHM. Leave
+		// existing files (including deliberately migrated stores) untouched.
+		if f, err := os.OpenFile(abs, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600); err == nil {
+			if err = f.Close(); err != nil {
+				return nil, err
+			}
+		} else if !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
+		file := filepath.ToSlash(abs)
+		if !strings.HasPrefix(file, "/") {
+			file = "/" + file
+		} // Windows drive
+		dsn = (&url.URL{Scheme: "file", Path: file, RawQuery: "_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"}).String()
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {

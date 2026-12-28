@@ -22,6 +22,11 @@ import lmbpserver "github.com/tyro668/avora/sdk/go"
 
 需要 Go ≥ 1.22（`go.mod` 下限）；为包含标准库安全修复，建议用 Go ≥ 1.24.6。SQLite 存储使用纯 Go 驱动，无需 cgo。
 
+`OpenSQLiteStore(path, key)` 与 `avora server -db` 接收**文件名**，不是 SQLite URI；仅 `:memory:` 表示内存库。`#`、`?`、`%` 按文件名原样处理（受系统文件名限制）。新文件在 Unix 上只允许属主访问。
+
+升级提醒：旧版可能在 `#` 或 `?` 前截断路径，或把 `%61` 等当成转义字符。若原路径尚不存在而旧落点已有文件，启动会停止并提示 `possible legacy SQLite file`，不会自动接管数据库。先停写并核实各实例实际连接的文件，使用 SQLite 备份功能创建一致性备份，核对租户与配对记录，再把确认的备份恢复到指定的独立文件名，验证后重启。若多套配置曾指向同一个文件，先核清数据归属，不要直接复制给各租户或只移动 `.db` 而忽略 WAL。
+
+
 ## 快速开始（net/http）
 
 ```go

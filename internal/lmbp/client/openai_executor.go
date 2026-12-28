@@ -105,7 +105,11 @@ func RelayOpenAIStream(ctx context.Context, r io.Reader, emit func(lmbp.TaskDelt
 			} `json:"error"`
 		}
 		if json.Unmarshal([]byte(p), &upErr) == nil && upErr.Error != nil {
-			return nil, &lmbp.ErrorBody{Code: lmbp.ErrUpstream, Message: "local model reported a stream error"}
+			msg := "local model reported a stream error"
+			if strings.Contains(strings.ToLower(upErr.Error.Message), "overloaded") {
+				msg = "local model overloaded"
+			}
+			return nil, &lmbp.ErrorBody{Code: lmbp.ErrUpstream, Message: msg}
 		}
 		var ch struct {
 			Choices []struct {

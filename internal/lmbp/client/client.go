@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -120,7 +121,7 @@ func postForm(ctx context.Context, hc *http.Client, u string, in map[string]stri
 		return 0, err
 	}
 	defer resp.Body.Close()
-	return resp.StatusCode, json.NewDecoder(resp.Body).Decode(out)
+	return resp.StatusCode, readDocument(resp.Body, out)
 }
 
 // Discovery is the public, secret-free document a SaaS serves at /.well-known/avora.
@@ -133,6 +134,11 @@ type Discovery struct {
 
 func Discover(ctx context.Context, hc *http.Client, remoteURL string) (Discovery, error) {
 	var d Discovery
+	origin, err := lmbp.Origin(remoteURL)
+	if err != nil {
+		return d, err
+	}
+	remoteURL = origin
 	if hc == nil {
 		hc = defaultHTTP()
 	}
@@ -145,8 +151,21 @@ func Discover(ctx context.Context, hc *http.Client, remoteURL string) (Discovery
 		return d, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == 200 && json.NewDecoder(resp.Body).Decode(&d) == nil && d.GatewayURL != "" && d.Tenant != "" {
+	if resp.StatusCode == 200 && readDocument(resp.Body, &d) == nil && d.GatewayURL != "" && d.Tenant != "" {
 		return d, nil
 	}
 	return Discovery{}, fmt.Errorf("remote service does not support lmbp discovery (HTTP %d)", resp.StatusCode)
+}
+
+// Discovery, metadata and OAuth each carry one small JSON document.
+func readDocument(r io.Reader, out any) error {
+	const max = 256 << 10
+	raw, err := io.ReadAll(io.LimitReader(r, max+1))
+	if err != nil {
+		return err
+	}
+	if len(raw) > max {
+		return errors.New("gateway document too large")
+	}
+	return lmbp.DecodeJSON(raw, out)
 }

@@ -584,7 +584,7 @@ func (c *Client) session(ctx context.Context, ready chan<- error) error {
 			continue
 		}
 		var e lmbp.Envelope
-		if json.Unmarshal(raw, &e) != nil || e.V != lmbp.Version { // malformed or not 2.0: dropped (§7.4)
+		if lmbp.DecodeJSON(raw, &e) != nil || e.V != lmbp.Version { // malformed or not 2.0: dropped (§7.4)
 			continue
 		}
 		switch e.Type {
@@ -615,23 +615,40 @@ func (c *Client) session(ctx context.Context, ready chan<- error) error {
 				c.onAck(e.TaskID, a.Seq)
 			}
 		case lmbp.TypeTaskCancel:
-			c.mu.Lock()
-			t := c.tasks[e.TaskID]
-			c.mu.Unlock()
-			if t == nil {
-				continue
-			}
-			if t.cancel != nil {
-				t.cancel()
-			} else if !t.finished { // still collecting blobs
-				c.finish(t, nil, &lmbp.ErrorBody{Code: lmbp.ErrCancelled, Message: "cancelled"})
-			}
+			var reason lmbp.TaskCancel
+			_ = lmbp.DecodeJSON(e.Data, &reason)
+			c.cancelTask(e.TaskID, reason.Reason)
 		case lmbp.TypePing:
 			_ = c.control(lmbp.Envelope{Type: lmbp.TypePong, ID: e.ID})
 		case lmbp.TypeSessionToken, lmbp.TypePong:
 		case lmbp.TypeError:
 			c.cfg.Logger.Printf("lmbp: gateway error: %s", e.Data)
 		}
+	}
+}
+
+// unknown_task means the gateway has no consumer for this stream. In
+// particular it will never ACK a terminal; release both windows now.
+func (c *Client) cancelTask(id, reason string) {
+	c.mu.Lock()
+	t := c.tasks[id]
+	if t == nil {
+		c.mu.Unlock()
+		return
+	}
+	cancel, collecting := t.cancel, !t.started && !t.finished
+	forgotten := reason == "unknown_task"
+	if forgotten {
+		t.finished = true
+		delete(c.tasks, id)
+		c.out.Forget(id)
+		c.in.Forget(id)
+	}
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	} else if collecting && !forgotten {
+		c.finish(t, nil, &lmbp.ErrorBody{Code: lmbp.ErrCancelled, Message: "cancelled"})
 	}
 }
 
@@ -680,7 +697,7 @@ func (c *Client) refreshLoop(ctx context.Context, exp int64) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(wait):
+		case <-time.After(max(wait, time.Second)):
 		}
 		tok, claims, err := c.accessToken(ctx)
 		if err != nil {
@@ -774,14 +791,16 @@ func (c *Client) onRun(e lmbp.Envelope) {
 // onChunk appends a blob.chunk to its blob (offsets MUST be contiguous).
 func (c *Client) onChunk(e lmbp.Envelope) {
 	var ch lmbp.BlobChunk
-	c.mu.Lock()
-	t := c.tasks[e.TaskID]
-	c.mu.Unlock()
-	if t == nil || t.finished || t.started || json.Unmarshal(e.Data, &ch) != nil {
+	if lmbp.DecodeJSON(e.Data, &ch) != nil {
 		return
 	}
 	data, err := lmbp.UnB64(ch.Data)
 	c.mu.Lock()
+	t := c.tasks[e.TaskID]
+	if t == nil || t.finished || t.started {
+		c.mu.Unlock()
+		return
+	}
 	buf := t.blobs[ch.BlobID]
 	var ref lmbp.BlobRef
 	for _, r := range t.run.Blobs {
@@ -804,7 +823,7 @@ func (c *Client) onChunk(e lmbp.Envelope) {
 // maybeStart runs the task once every blob is complete and verified.
 func (c *Client) maybeStart(t *ctask) {
 	c.mu.Lock()
-	if t.started || t.finished {
+	if c.tasks[t.id] != t || t.started || t.finished {
 		c.mu.Unlock()
 		return
 	}
@@ -901,6 +920,9 @@ func (c *Client) finishSealed(t *ctask, done *lmbp.TaskDone, fail *lmbp.ErrorBod
 		return
 	}
 	t.finished = true
+	if t.cancel != nil {
+		t.cancel()
+	}
 	runDone := c.runDone
 	c.mu.Unlock()
 	// Callers include the WS read loop (immediate rejects, cancels during

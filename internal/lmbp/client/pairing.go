@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+
 	"net/http"
 	"net/url"
 	"strings"
@@ -93,7 +93,7 @@ func getJSON(ctx context.Context, hc *http.Client, u string, out any) error {
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("GET %s: HTTP %d", u, resp.StatusCode)
 	}
-	return json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(out)
+	return readDocument(resp.Body, out)
 }
 
 func prepare(ctx context.Context, hc *http.Client, gatewayURL, tenant, remote, linkURL string) (*PairRequest, error) {

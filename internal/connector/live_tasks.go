@@ -39,17 +39,17 @@ type LiveToolCall struct {
 // LiveTaskSnapshot is a point-in-time view of one running or recently finished
 // task, carrying only the text delta appended after the caller's offset.
 type LiveTaskSnapshot struct {
-	Key              string         `json:"key"`
-	TaskID           string         `json:"task_id"`
-	ConnectionID     string         `json:"connection_id,omitempty"`
-	SaaSName         string         `json:"saas_name,omitempty"`
-	AdapterID        string         `json:"adapter_id"`
-	SchemeName       string         `json:"scheme_name"`
-	AdapterType      string         `json:"adapter_type"`
-	Model            string         `json:"model"`
-	Status           string         `json:"status"` // running | done | error | cancelled
-	StartedAt        int64          `json:"started_at"`
-	FinishedAt       int64          `json:"finished_at,omitempty"`
+	Key               string         `json:"key"`
+	TaskID            string         `json:"task_id"`
+	ConnectionID      string         `json:"connection_id,omitempty"`
+	SaaSName          string         `json:"saas_name,omitempty"`
+	AdapterID         string         `json:"adapter_id"`
+	SchemeName        string         `json:"scheme_name"`
+	AdapterType       string         `json:"adapter_type"`
+	Model             string         `json:"model"`
+	Status            string         `json:"status"` // running | done | error | cancelled
+	StartedAt         int64          `json:"started_at"`
+	FinishedAt        int64          `json:"finished_at,omitempty"`
 	Offset            int            `json:"offset"`
 	NextOffset        int            `json:"next_offset"`
 	TotalBytes        int            `json:"total_bytes"`
@@ -62,10 +62,10 @@ type LiveTaskSnapshot struct {
 	RawNextOffset     int            `json:"raw_next_offset,omitempty"`
 	RawDelta          string         `json:"raw_delta,omitempty"`
 	ToolCalls         []LiveToolCall `json:"tool_calls,omitempty"`
-	FinishReason     string         `json:"finish_reason,omitempty"`
-	Error            string         `json:"error,omitempty"`
-	PromptTokens     int            `json:"prompt_tokens,omitempty"`
-	CompletionTokens int            `json:"completion_tokens,omitempty"`
+	FinishReason      string         `json:"finish_reason,omitempty"`
+	Error             string         `json:"error,omitempty"`
+	PromptTokens      int            `json:"prompt_tokens,omitempty"`
+	CompletionTokens  int            `json:"completion_tokens,omitempty"`
 }
 
 // LiveTasksResponse is the payload returned by Connector.LiveTasks and the
@@ -112,6 +112,7 @@ type liveTaskHub struct {
 	nowFunc  func() time.Time
 	maxBytes int
 	ttl      time.Duration
+	expiry   *time.Timer
 }
 
 func newLiveTaskHub() *liveTaskHub {
@@ -316,7 +317,40 @@ func (h *liveTaskHub) finish(key string, done *lmbp.TaskDone, fail *lmbp.ErrorBo
 		}
 	}
 	h.pruneLocked()
+	h.armExpiryLocked()
 	h.broadcastLocked()
+}
+
+// One wake-up for the oldest completed task. A quiet UI must not keep
+// model output in memory indefinitely. All callbacks share the hub lock.
+func (h *liveTaskHub) armExpiryLocked() {
+	if h.closed || h.expiry != nil {
+		return
+	}
+	var earliest time.Time
+	for _, task := range h.tasks {
+		if task.status != "running" && (earliest.IsZero() || task.finishedAt.Before(earliest)) {
+			earliest = task.finishedAt
+		}
+	}
+	if earliest.IsZero() {
+		return
+	}
+	delay := earliest.Add(h.ttl).Sub(h.now())
+	h.expiry = time.AfterFunc(max(delay, time.Millisecond), func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.closed {
+			return
+		}
+		h.expiry = nil
+		before := len(h.tasks)
+		h.pruneLocked()
+		if before > len(h.tasks) {
+			h.broadcastLocked()
+		}
+		h.armExpiryLocked()
+	})
 }
 
 func (h *liveTaskHub) shutdown() {
@@ -326,6 +360,10 @@ func (h *liveTaskHub) shutdown() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.closed = true
+	if h.expiry != nil {
+		h.expiry.Stop()
+		h.expiry = nil
+	}
 	h.tasks = map[string]*liveTask{}
 	h.order = nil
 	h.broadcastLocked()
@@ -341,7 +379,7 @@ func (h *liveTaskHub) pruneLocked() {
 			continue
 		}
 		if t.status != "running" {
-			if now.Sub(t.finishedAt) > h.ttl {
+			if now.Sub(t.finishedAt) >= h.ttl {
 				delete(h.tasks, k)
 				continue
 			}

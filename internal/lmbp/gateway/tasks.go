@@ -63,6 +63,7 @@ type gtask struct {
 	persisted         int64 // highest device seq durably stored; never ACK beyond it
 	ackAt             time.Time
 	grace             *time.Timer
+	timeout           *time.Timer
 	slot              bool
 }
 
@@ -77,11 +78,15 @@ func (g *Gateway) newTask(ds *dstate, id, tenant, owner, reqModel string, e2ee, 
 		ds.mu.Lock()
 		ds.tasks[id] = t
 		ds.mu.Unlock()
-		time.AfterFunc(g.cfg.TaskTimeout, func() {
-			if t.cancel("timeout") {
-				t.failLocal(lmbp.ErrTimeout, "task timed out", false)
-			}
-		})
+		t.mu.Lock()
+		if !t.done {
+			t.timeout = time.AfterFunc(g.cfg.TaskTimeout, func() {
+				if t.cancel("timeout") {
+					t.failLocal(lmbp.ErrTimeout, "task timed out", false)
+				}
+			})
+		}
+		t.mu.Unlock()
 		go t.watchdog()
 	}
 	return t
@@ -92,6 +97,9 @@ func (g *Gateway) newTask(ds *dstate, id, tenant, owner, reqModel string, e2ee, 
 func (t *gtask) abandon() {
 	t.mu.Lock()
 	t.done = true
+	if t.timeout != nil {
+		t.timeout.Stop()
+	}
 	t.mu.Unlock()
 	t.g.mu.Lock()
 	if t.g.tasks[t.id] == t {
@@ -273,6 +281,11 @@ func (t *gtask) onDeviceFrame(in lmbp.Envelope) {
 		return
 	}
 	t.events = append(t.events, event{Seq: in.Seq, Type: in.Type, Data: data})
+	// Start a slow-consumer interval only when an actual durable
+	// backlog appears, not while waiting for the model's first token.
+	if t.persisted <= t.acked {
+		t.ackAt = time.Now()
+	}
 	t.persisted = in.Seq
 	t.broadcastLocked()
 	t.mu.Unlock()
@@ -290,6 +303,14 @@ func (t *gtask) persistFailed(seq int64, what string, err error) {
 	t.g.cfg.Logger.Printf("lmbp: task %s: persisting %s for seq %d failed: %v (not acknowledged)", t.id, what, seq, err)
 	t.storeFailed.Store(true)
 	t.abort("internal_error", lmbp.ErrInternal, "gateway could not persist task output")
+}
+
+// resumePosition advertises only progress that was eligible for an
+// ordinary ACK. Never hold t.mu while entering the device registry.
+func (t *gtask) resumePosition() int64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return min(t.acked, t.persisted)
 }
 
 // maybeAck acknowledges what every attached subscriber has consumed (or all
@@ -332,9 +353,8 @@ func (t *gtask) watchdog() {
 		case <-t.ctx.Done():
 			return
 		case <-tick.C:
-			recv := t.recvSeq()
 			t.mu.Lock()
-			stalled := len(t.subs) > 0 && recv > t.acked && time.Since(t.ackAt) > t.g.cfg.SlowConsumer
+			stalled := len(t.subs) > 0 && t.persisted > t.acked && time.Since(t.ackAt) > t.g.cfg.SlowConsumer
 			t.mu.Unlock()
 			if stalled && t.cancel("slow_consumer") {
 				t.failLocal(lmbp.ErrSlowConsumer, "client did not consume the stream in time", false)
@@ -455,6 +475,9 @@ func (t *gtask) finishWith(state string, fromDevice, _ bool) {
 		return
 	}
 	t.done = true
+	if t.timeout != nil {
+		t.timeout.Stop()
+	}
 	slot := t.slot
 	t.slot = false
 	if t.grace != nil {

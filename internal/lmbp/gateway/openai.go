@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -237,8 +236,7 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req chatRequest
-	dec := json.NewDecoder(bytes.NewReader(body))
-	if err := dec.Decode(&req); err != nil || req.Model == "" {
+	if err := lmbp.DecodeJSON(body, &req); err != nil || req.Model == "" {
 		apiError(w, 400, lmbp.ErrBadRequest, "invalid JSON body or missing model")
 		return
 	}

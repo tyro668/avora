@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"math/big"
 	"net/http"
@@ -339,7 +340,11 @@ func params(r *http.Request, max int64) (map[string]string, error) {
 		return out, nil
 	}
 	var m map[string]any
-	if err := json.NewDecoder(r.Body).Decode(&m); err != nil {
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		return nil, err
+	}
+	if err := lmbp.DecodeJSON(raw, &m); err != nil {
 		return nil, err
 	}
 	for k, v := range m {

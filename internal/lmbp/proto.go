@@ -536,8 +536,13 @@ const (
 	ErrSlowConsumer    = "SLOW_CONSUMER"
 )
 
-func B64(b []byte) string            { return base64.RawURLEncoding.EncodeToString(b) }
-func UnB64(s string) ([]byte, error) { return base64.RawURLEncoding.DecodeString(s) }
+func B64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
+func UnB64(s string) ([]byte, error) {
+	if strings.ContainsAny(s, "\r\n") {
+		return nil, errors.New("non-canonical base64url")
+	}
+	return base64.RawURLEncoding.Strict().DecodeString(s)
+}
 
 func RandomID(prefix string) string {
 	b := make([]byte, 16)
@@ -604,7 +609,7 @@ func VerifyJWS(pub ed25519.PublicKey, jws, typ string) ([]byte, error) {
 	}
 	var h map[string]json.RawMessage
 	hb, err := UnB64(parts[0])
-	if err != nil || json.Unmarshal(hb, &h) != nil || h == nil {
+	if err != nil || DecodeJSON(hb, &h) != nil || h == nil {
 		return nil, errors.New("bad JWS header")
 	}
 	for k := range h {
@@ -634,7 +639,7 @@ func VerifyJWS(pub ed25519.PublicKey, jws, typ string) ([]byte, error) {
 		return nil, errors.New("bad JWS payload")
 	}
 	var obj map[string]json.RawMessage
-	if json.Unmarshal(p, &obj) != nil || obj == nil {
+	if DecodeJSON(p, &obj) != nil || obj == nil {
 		return nil, errors.New("JWS payload must be a JSON object")
 	}
 	return p, nil
@@ -645,7 +650,7 @@ type claimSet map[string]json.RawMessage
 
 func claimsOf(p []byte) claimSet {
 	var c claimSet
-	_ = json.Unmarshal(p, &c)
+	_ = DecodeJSON(p, &c)
 	return c
 }
 
@@ -744,7 +749,7 @@ func VerifyTaskRun(pub ed25519.PublicKey, envTaskID, jws string) (TaskRun, error
 	if err := checkBlobRefs(c["blobs"]); err != nil {
 		return run, err
 	}
-	if json.Unmarshal(p, &run) != nil || run.TaskID == "" || run.TaskID != envTaskID {
+	if DecodeJSON(p, &run) != nil || run.TaskID == "" || run.TaskID != envTaskID {
 		return run, errors.New("task.run payload/task_id mismatch")
 	}
 	return run, nil
@@ -803,7 +808,7 @@ func VerifyProof(pub ed25519.PublicKey, proof, deviceID, aud, credential string,
 	if err := claimsOf(p).require([]string{"iat"}, []string{"aud", "jti", "ath"}, []string{"iss"}); err != nil {
 		return c, fmt.Errorf("proof claims invalid: %w", err)
 	}
-	if json.Unmarshal(p, &c) != nil || c.Aud != aud || c.Iss != deviceID || c.Jti == "" || c.Ath != Ath(credential) {
+	if DecodeJSON(p, &c) != nil || c.Aud != aud || c.Iss != deviceID || c.Jti == "" || c.Ath != Ath(credential) {
 		return c, errors.New("proof claims invalid")
 	}
 	if d := now.Unix() - c.Iat; d > 60 || d < -60 {
@@ -844,7 +849,7 @@ func VerifyJWT(pub ed25519.PublicKey, tok, typ, aud string, now time.Time) (Clai
 	if _, _, err := cs.timeRange(); err != nil {
 		return c, err
 	}
-	if json.Unmarshal(pb, &c) != nil {
+	if DecodeJSON(pb, &c) != nil {
 		return c, errors.New("bad token payload")
 	}
 	if c.Aud != aud {
@@ -868,7 +873,7 @@ func UnverifiedClaims(tok string) (Claims, error) {
 	if err != nil {
 		return c, err
 	}
-	return c, json.Unmarshal(pb, &c)
+	return c, DecodeJSON(pb, &c)
 }
 
 // VerifyTaskRunAt is VerifyTaskRun plus the expiry check (now > exp rejects).

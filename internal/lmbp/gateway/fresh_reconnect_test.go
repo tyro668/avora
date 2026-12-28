@@ -57,3 +57,13 @@ func TestReviewFreshReconnect(t *testing.T) {
 		})
 	}
 }
+func TestResumeWithLaggingSubscribers(t *testing.T) {
+	task := gtask{acked: 3, persisted: 10}
+	if task.resumePosition() != 3 {
+		t.Fatal("resume over-acked")
+	}
+	task.persisted = 2
+	if task.resumePosition() != 2 {
+		t.Fatal("resume acknowledged unpersisted event")
+	}
+}

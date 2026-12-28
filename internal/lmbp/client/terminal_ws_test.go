@@ -112,7 +112,10 @@ func (p *ackProxy) release() {
 // floodExec streams model "a" until the flow window is full; model "b" is
 // advertised at first and then withdrawn locally, so a task.run for it is
 // rejected immediately by the read loop.
-type floodExec struct{ bGone atomic.Bool }
+type floodExec struct {
+	bGone atomic.Bool
+	usage func() (int, int)
+}
 
 func (f *floodExec) Models() []string {
 	if f.bGone.Load() {
@@ -122,7 +125,18 @@ func (f *floodExec) Models() []string {
 }
 
 func (f *floodExec) Execute(ctx context.Context, run lmbp.TaskRun, emit func(lmbp.TaskDelta) error) (*lmbp.TaskDone, *lmbp.ErrorBody) {
+	// A blocked *large* frame no longer prevents a smaller terminal on
+	// another task from using residual connection credit. Measure the first
+	// envelope, then fill the connection window exactly with seq=2.
 	chunk := strings.Repeat("x", 8<<10)
+	if err := emit(lmbp.TaskDelta{Text: chunk}); err != nil {
+		return nil, &lmbp.ErrorBody{Code: lmbp.ErrInternal}
+	}
+	_, used := f.usage()
+	n := lmbp.MaxFrameBytes - used - (used - len(chunk))
+	if n > 0 {
+		_ = emit(lmbp.TaskDelta{Text: strings.Repeat("x", n)})
+	}
 	for i := 0; i < 64 && ctx.Err() == nil; i++ { // 512 KiB > the 256 KiB window
 		if emit(lmbp.TaskDelta{Text: chunk}) != nil {
 			break
@@ -152,6 +166,7 @@ func TestImmediateRejectWithExhaustedCredit(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			ex.usage = c.OutboxUsage
 			rctx, rcancel := context.WithCancel(ctx)
 			defer rcancel()
 			ready, ran := make(chan error, 1), make(chan struct{})

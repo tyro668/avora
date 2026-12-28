@@ -144,7 +144,7 @@ func VerifyMetadata(pub ed25519.PublicKey, jws, issuer, tenant string, now time.
 	if _, _, err := cs.timeRange(); err != nil {
 		return m, err
 	}
-	if json.Unmarshal(p, &m) != nil {
+	if DecodeJSON(p, &m) != nil {
 		return m, errors.New("bad metadata payload")
 	}
 	if !speaks(m.ProtocolVersions) {

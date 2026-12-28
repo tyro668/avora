@@ -32,3 +32,26 @@ func TestShutdownStopsHealth(t *testing.T) {
 		t.Fatal("base not cancelled")
 	}
 }
+func TestIdleHubErasesFinishedPreviews(t *testing.T) {
+	h := newLiveTaskHub()
+	defer h.shutdown()
+	h.ttl = 10 * time.Millisecond
+	for _, key := range []string{"live", "done"} {
+		h.start(key, key, "", "", "", "", "", "")
+	}
+	h.finish("done", nil, nil)
+	until := time.Now().Add(time.Second)
+	for {
+		time.Sleep(5 * time.Millisecond)
+		h.mu.Lock()
+		n := len(h.tasks)
+		ok := h.tasks["live"] != nil
+		h.mu.Unlock()
+		if n == 1 && ok {
+			return
+		}
+		if time.Now().After(until) {
+			t.Fatal("idle preview not erased")
+		}
+	}
+}

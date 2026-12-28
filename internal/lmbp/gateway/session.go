@@ -291,7 +291,7 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 	var env lmbp.Envelope
 	var hello lmbp.Hello
 	mt, raw, err := conn.ReadMessage()
-	if err != nil || mt != websocket.TextMessage || json.Unmarshal(raw, &env) != nil || env.Type != lmbp.TypeHello {
+	if err != nil || mt != websocket.TextMessage || lmbp.DecodeJSON(raw, &env) != nil || env.Type != lmbp.TypeHello {
 		return
 	}
 	wmu := &sync.Mutex{}
@@ -308,7 +308,7 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 		early(lmbp.ErrBadRequest, msg)
 		return
 	}
-	if json.Unmarshal(env.Data, &hello) != nil {
+	if lmbp.DecodeJSON(env.Data, &hello) != nil {
 		early(lmbp.ErrBadRequest, "malformed hello")
 		return
 	}
@@ -424,7 +424,7 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 				lost = append(lost, t) // device no longer has it: never re-executed
 				continue
 			}
-			resumeTasks = append(resumeTasks, lmbp.ResumeTask{TaskID: id, RecvSeq: ds.in.Recv(id)})
+			resumeTasks = append(resumeTasks, lmbp.ResumeTask{TaskID: id, RecvSeq: t.resumePosition()})
 		}
 	}
 	tokenOut := ds.resumeToken
@@ -551,7 +551,7 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var in lmbp.Envelope
-		if json.Unmarshal(raw, &in) != nil || in.V != lmbp.Version {
+		if lmbp.DecodeJSON(raw, &in) != nil || in.V != lmbp.Version {
 			ds.sendErr(in.ID, lmbp.ErrBadRequest, "malformed frame") // after the handshake: dropped, session kept (§7.4)
 			continue
 		}
@@ -562,7 +562,7 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 			}
 		case lmbp.TypeTaskAck:
 			var a lmbp.TaskAck
-			if json.Unmarshal(in.Data, &a) == nil {
+			if lmbp.DecodeJSON(in.Data, &a) == nil {
 				ds.out.Ack(in.TaskID, a.Seq)
 			}
 		case lmbp.TypeSessionToken:
@@ -572,7 +572,7 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 			}
 		case lmbp.TypeModelsUpdate:
 			var mu lmbp.ModelsUpdate
-			if msg := checkAnnounce(in.Data, false); msg != "" || json.Unmarshal(in.Data, &mu) != nil {
+			if msg := checkAnnounce(in.Data, false); msg != "" || lmbp.DecodeJSON(in.Data, &mu) != nil {
 				if msg == "" {
 					msg = "malformed models.update"
 				}
@@ -723,7 +723,7 @@ func (g *Gateway) onDeviceData(ds *dstate, in lmbp.Envelope, size int) bool {
 // refreshSession validates a mid-connection token and extends its expiry.
 func (g *Gateway) refreshSession(ctx context.Context, ds *dstate, dev store.Device, in lmbp.Envelope) bool {
 	var st lmbp.SessionToken
-	if json.Unmarshal(in.Data, &st) != nil {
+	if lmbp.DecodeJSON(in.Data, &st) != nil {
 		return false
 	}
 	ds.mu.Lock()

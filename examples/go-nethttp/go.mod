@@ -2,7 +2,7 @@ module example.com/lmbp-go-nethttp
 
 go 1.23.0
 
-toolchain go1.24.4
+toolchain go1.24.13
 
 require (
 	github.com/anthropics/anthropic-sdk-go v1.13.0

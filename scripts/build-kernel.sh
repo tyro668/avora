@@ -6,6 +6,7 @@ set -eu
 repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 out_dir=${1:-"$repo_dir/build/kernel"}
 mkdir -p "$out_dir"
+out_dir=$(CDPATH= cd -- "$out_dir" && pwd)
 case "$(uname -s)" in
   Darwin) lib=libavora.dylib ;;
   Linux) lib=libavora.so ;;
@@ -15,9 +16,26 @@ cd "$repo_dir"
 if [ "$(uname -s)" = Darwin ]; then
   tmp_dir=$(mktemp -d)
   trap 'rm -rf "$tmp_dir"' EXIT
-  GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 CC='clang -arch arm64' go build -trimpath -buildmode=c-shared -o "$tmp_dir/arm64.dylib" ./cmd/avora_native
-  GOOS=darwin GOARCH=amd64 CGO_ENABLED=1 CC='clang -arch x86_64' go build -trimpath -buildmode=c-shared -o "$tmp_dir/amd64.dylib" ./cmd/avora_native
+  export MACOSX_DEPLOYMENT_TARGET=12.0
+  export CGO_CFLAGS="${CGO_CFLAGS:-} -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
+  export CGO_LDFLAGS="${CGO_LDFLAGS:-} -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
+  slice() {
+    GOOS=darwin GOARCH="$1" CGO_ENABLED=1 CC="clang -arch $2" \
+      go build -trimpath -buildmode=c-shared -ldflags='-extldflags=-Wl,-headerpad_max_install_names' \
+      -o "$tmp_dir/$1.dylib" ./cmd/avora_native
+    install_name_tool -id "@rpath/$lib" "$tmp_dir/$1.dylib"
+    codesign --force --sign - "$tmp_dir/$1.dylib"
+  }
+  slice arm64 arm64
+  slice amd64 x86_64
   lipo -create -output "$out_dir/$lib" "$tmp_dir/arm64.dylib" "$tmp_dir/amd64.dylib"
+  lipo "$out_dir/$lib" -verify_arch arm64 x86_64 || exit 1
+  for arch in arm64 x86_64; do
+    otool -arch "$arch" -D "$out_dir/$lib" | grep -Fx "@rpath/$lib" >/dev/null || exit 1
+    otool -arch "$arch" -l "$out_dir/$lib" | awk '
+      $1 == "minos" { seen=1; if ($2 !~ /^12[.]0([.]0)?$/) exit 1 }
+      END { if (!seen) exit 1 }' || { echo "unexpected macOS deployment target for $arch" >&2; exit 1; }
+  done
 else
   go build -trimpath -buildmode=c-shared -o "$out_dir/$lib" ./cmd/avora_native
 fi

@@ -10,7 +10,12 @@ on:
       - 'desktop/**'
       - 'cmd/**'
       - 'internal/**'
-      - 'scripts/build-*'
+      - 'scripts/**'
+      - 'examples/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'sdk/**'
+      - 'spec/**'
       - 'mock/**'
       - 'packaging/**'
       - '.github/workflows/desktop-release.yml'
@@ -44,7 +49,7 @@ jobs:
       number: ${{ steps.v.outputs.number }}
       run_tests: ${{ steps.v.outputs.run_tests }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - id: v
@@ -75,20 +80,56 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "version=$name build=$GITHUB_RUN_NUMBER tests=$tests"
 
-  macos:
+  checks:
+    # Read-only, independent runner. No signing environment or certificate access.
     needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      CHROME: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.13'
+      - name: Validate release policy without signing
+        run: |
+          python3 -m pip install 'PyYAML==6.0.3'
+          python3 scripts/test-release-policy.py
+          go mod verify
+      - name: Exercise all SDKs, contract tests, mocks and browser clients
+        run: |
+          export LMBP_OFFICIAL_CLIENTS="$PWD/scripts/official-clients.sh"
+          scripts/verify-all.sh
+      - name: Concurrency regression
+        run: go test -race -count=1 -p 1 -timeout=360s ./internal/lmbp/... ./internal/connector ./internal/control ./internal/native
+
+  macos:
+    needs: [version, checks]
     runs-on: macos-15
     environment: ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.ref_protected && 'desktop-signing' || 'desktop-unsigned' }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -101,7 +142,7 @@ jobs:
         if: needs.version.outputs.run_tests == 'true'
         run: |
           go test -short ./internal/... ./cmd/avora
-          (cd desktop && flutter test)
+          (cd desktop && flutter analyze --no-pub && flutter test --no-pub)
       - name: Import signing certificate
         id: cert
         if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.ref_protected
@@ -113,13 +154,14 @@ jobs:
           if [ -z "$MACOS_CERT_P12" ] || [ -z "$MACOS_SIGN_IDENTITY" ]; then
             echo "::error::Missing macOS signing identity or certificate"; exit 1
           fi
+          umask 077
           keychain="$RUNNER_TEMP/signing.keychain-db"
           kc_pass=$(openssl rand -hex 16)
           printf '%s' "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
           security create-keychain -p "$kc_pass" "$keychain"
           security set-keychain-settings -lut 21600 "$keychain"
           security unlock-keychain -p "$kc_pass" "$keychain"
-          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign -t cert -f pkcs12 -k "$keychain"
           security set-key-partition-list -S apple-tool:,apple: -k "$kc_pass" "$keychain" >/dev/null
           # shellcheck disable=SC2046
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
@@ -149,7 +191,7 @@ jobs:
         run: |
           rm -f "$RUNNER_TEMP/cert.p12"
           security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Avora-${{ needs.version.outputs.name }}-macos
           path: |
@@ -158,7 +200,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    needs: version
+    needs: [version, checks]
     runs-on: windows-2022
     environment: ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.ref_protected && 'desktop-signing' || 'desktop-unsigned' }}
     timeout-minutes: 60
@@ -166,14 +208,14 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -181,11 +223,13 @@ jobs:
       - name: Ensure toolchain (gcc for CGO, Inno Setup)
         run: |
           if (-not (Get-Command gcc -ErrorAction SilentlyContinue)) {
-            choco install mingw -y --no-progress
+            choco install mingw --version=13.2.0 -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "missing pinned MinGW" }
             "C:\ProgramData\mingw64\mingw64\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
           }
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
-            choco install innosetup -y --no-progress
+            choco install innosetup --version=6.4.3 -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "missing pinned Inno Setup" }
           }
       - run: |
           gcc --version
@@ -234,7 +278,7 @@ jobs:
       - name: Remove certificate
         if: always()
         run: Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP 'cert.pfx')
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Avora-${{ needs.version.outputs.name }}-windows
           path: |
@@ -244,14 +288,14 @@ jobs:
 
   cli:
     # headless CLI (avora serve/pair/scheme/...): pure Go, cross-built
-    needs: version
+    needs: [version, checks]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
@@ -264,7 +308,7 @@ jobs:
         env:
           BUILD_NAME: ${{ needs.version.outputs.name }}
         run: ./scripts/build-cli.sh "$BUILD_NAME"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Avora-${{ needs.version.outputs.name }}-cli
           path: |
@@ -280,14 +324,14 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist
           merge-multiple: true
       - run: |
           ls -la dist
           (cd dist && sha256sum ./* > SHA256SUMS.txt)
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           name: Avora ${{ needs.version.outputs.name }}
           prerelease: ${{ contains(needs.version.outputs.name, '-') }}

@@ -6,9 +6,9 @@
 
 | 触发方式 | 行为 |
 |---|---|
-| 推送 `v*` tag（如 `v2.1.11`、`v2.2.0-beta.1`） | 构建 macOS + Windows 并发布 GitHub Release（含 `-` 自动标为 prerelease） |
+| 推送受保护的 `v*` tag（如 `v2.1.11`、`v2.2.0-beta.1`） | 构建 macOS + Windows 并发布 GitHub Release（含 `-` 自动标为 prerelease） |
 | 手动触发（`workflow_dispatch`） | 仅构建并上传 Artifact，可自定义版本号及是否跳过快速测试 |
-| PR（涉及 desktop / cmd / internal / 打包文件）或 `ci-*` / `ci/**` 分支 | 仅构建验证，不创建 Release |
+| PR（含 SDK、示例、协议、Go 依赖和打包文件）或 `ci-*` / `ci/**` 分支 | 仅构建验证，不创建 Release |
 
 推送 tag 发版（版本号自动取 tag 去掉 `v`，同时注入 `--build-name` 与 `AVORA_VERSION`）：
 
@@ -52,7 +52,7 @@ $env:CGO_ENABLED = '1'
 
 调试模式启动：macOS `./scripts/debug-macos.sh`，Windows `.\scripts\debug-windows.ps1`。
 
-## 代码签名与公证（可选 Secrets）
+## 代码签名与公证（受保护的 desktop-signing 环境）
 
 | Secret | 说明 |
 |---|---|
@@ -60,7 +60,9 @@ $env:CGO_ENABLED = '1'
 | `APPLE_ID` / `APPLE_TEAM_ID` / `APPLE_APP_PASSWORD` | `notarytool` 公证凭据（需同时配置上述 macOS 签名项） |
 | `WINDOWS_CERT_PFX` / `WINDOWS_CERT_PASSWORD` | Windows 代码签名证书（base64）与密码 |
 
-未配置证书时，macOS 自动回退为 ad-hoc 签名，Windows 不签名；配置齐全后自动启用 Hardened Runtime 并完成 `.app` / `.dmg` 公证与 staple。
+受保护版本必须同时提供两个平台的签名证书。仅在公证凭据齐全时执行公证及 staple。手动、普通分支、PR 或未保护标签构建不读取正式凭据，macOS 使用 ad-hoc 签名、Windows 不签名，均不创建正式发布。仅允许 `x.y.z[-pre]`，不支持 `+` 构建元数据。
+
+管理员需配置 `v*` 标签保护、`desktop-signing` 环境的标签白名单与人工审批，不得把凭据放在仓库/组织级别；`desktop-unsigned` 必须无秘密。将 `checks` 设为合并前必过。手动开关仅控制额外快速测试，不关闭独立验证作业。Action 的 SHA、工具及依赖更新需单独复核；Windows 优先使用运行器预装工具。发布前仍需在干净运行器上校验签名、时间戳、双架构 `@rpath/libavora.dylib` 和最低支持系统启动。
 
 ## 未签名构建的注意事项
 

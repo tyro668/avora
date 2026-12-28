@@ -1,5 +1,6 @@
 """Offline smoke checks. Requires PyYAML; never loads credentials or signs."""
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -8,14 +9,18 @@ import yaml
 jobs = yaml.safe_load(Path('.github/workflows/desktop-release.yml').read_text())['jobs']
 for job in jobs.values():
     for step in job['steps']:
+        if 'uses' in step:
+            assert re.fullmatch(r'[A-Za-z0-9._/-]+@[0-9a-f]{40}', step['uses'])
         assert '${{' not in step.get('run', ''), step.get('name')
 for target in ['macos', 'windows']:
+    assert 'checks' in jobs[target]['needs']
     assert 'github.ref_protected' in jobs[target]['environment']
     for step in jobs[target]['steps']:
         for key, value in step.get('env', {}).items():
             if 'secrets.' in str(value):
                 assert ('github.ref_protected' in step.get('if', '') or
                         'github.ref_protected' in value or 'steps.cert.outputs.keychain' in value), key
+assert 'environment' not in jobs['checks'] and 'secrets.' not in str(jobs['checks'])
 assert 'github.ref_protected' in jobs['release']['if']
 version = next(step['run'] for step in jobs['version']['steps'] if step.get('id') == 'v')
 for valid, names in [(True, ['1.0.0', '0.8.9-test.2', '2.1.21', '2.0.1-rc1']),

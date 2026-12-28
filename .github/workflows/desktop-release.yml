@@ -45,6 +45,8 @@ jobs:
       run_tests: ${{ steps.v.outputs.run_tests }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - id: v
         env:
           INPUT_VERSION: ${{ inputs.version }}
@@ -57,10 +59,13 @@ jobs:
           else
             name=$(sed -n 's/^version: *\([^+]*\).*/\1/p' desktop/pubspec.yaml)
           fi
-          case "$name" in
-            [0-9]*.[0-9]*.[0-9]*) ;;
-            *) echo "::error::version '$name' is not semver (x.y.z[-pre])"; exit 1 ;;
-          esac
+          export LC_ALL=C
+          number='(0|[1-9][0-9]*)'
+          part="($number|[0-9]*[A-Za-z-][A-Za-z0-9-]*)"
+          pattern="^$number[.]$number[.]$number(-$part([.]$part)*)?$"
+          if (( ${#name} > 96 )) || [[ ! $name =~ $pattern ]]; then
+            echo '::error::Expected a single x.y.z[-pre] version'; exit 1
+          fi
           tests=true
           [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$INPUT_TESTS" = false ] && tests=false
           {
@@ -73,9 +78,12 @@ jobs:
   macos:
     needs: version
     runs-on: macos-15
+    environment: ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.ref_protected && 'desktop-signing' || 'desktop-unsigned' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
@@ -88,7 +96,7 @@ jobs:
       - run: flutter --version && go version
       - name: Pub get
         working-directory: desktop
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
       - name: Quick tests
         if: needs.version.outputs.run_tests == 'true'
         run: |
@@ -96,14 +104,14 @@ jobs:
           (cd desktop && flutter test)
       - name: Import signing certificate
         id: cert
+        if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.ref_protected
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
           MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
         run: |
           if [ -z "$MACOS_CERT_P12" ] || [ -z "$MACOS_SIGN_IDENTITY" ]; then
-            echo "No signing secrets: ad-hoc signing"
-            exit 0
+            echo "::error::Missing macOS signing identity or certificate"; exit 1
           fi
           keychain="$RUNNER_TEMP/signing.keychain-db"
           kc_pass=$(openssl rand -hex 16)
@@ -125,9 +133,9 @@ jobs:
           USE_LIPO_SHIM: '1'
           MACOS_KEYCHAIN: ${{ steps.cert.outputs.keychain }}
           MACOS_SIGN_IDENTITY: ${{ steps.cert.outputs.keychain != '' && secrets.MACOS_SIGN_IDENTITY || '' }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_ID: ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.ref_protected && secrets.APPLE_ID || '' }}
+          APPLE_TEAM_ID: ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.ref_protected && secrets.APPLE_TEAM_ID || '' }}
+          APPLE_APP_PASSWORD: ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.ref_protected && secrets.APPLE_APP_PASSWORD || '' }}
         run: |
           if [ -n "$MACOS_SIGN_IDENTITY" ] && [ -n "$APPLE_ID" ] && [ -n "$APPLE_TEAM_ID" ] && [ -n "$APPLE_APP_PASSWORD" ]; then
             export NOTARIZE=1
@@ -137,8 +145,10 @@ jobs:
           # 内核以 -trimpath 构建：不应带 CI 检出目录的绝对路径
           if strings desktop/build/macos/Build/Products/Release/Avora.app/Contents/Frameworks/libavora.dylib | grep -qF "$GITHUB_WORKSPACE/"; then echo 'libavora.dylib embeds the checkout path; build it with -trimpath' >&2; exit 1; fi
       - name: Clean up keychain
-        if: always() && steps.cert.outputs.keychain != ''
-        run: security delete-keychain "${{ steps.cert.outputs.keychain }}" || true
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
       - uses: actions/upload-artifact@v4
         with:
           name: Avora-${{ needs.version.outputs.name }}-macos
@@ -150,12 +160,15 @@ jobs:
   windows:
     needs: version
     runs-on: windows-2022
+    environment: ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.ref_protected && 'desktop-signing' || 'desktop-unsigned' }}
     timeout-minutes: 60
     defaults:
       run:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
@@ -180,7 +193,7 @@ jobs:
           flutter --version
       - name: Pub get
         working-directory: desktop
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
       - name: Quick tests
         if: needs.version.outputs.run_tests == 'true'
         env:
@@ -190,6 +203,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Push-Location desktop; flutter test; $code = $LASTEXITCODE; Pop-Location; exit $code
       - name: Decode signing certificate
+        if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.ref_protected
         env:
           WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
         run: |
@@ -197,13 +211,15 @@ jobs:
             $path = Join-Path $env:RUNNER_TEMP 'cert.pfx'
             [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX))
             "WINDOWS_CERT_PFX_PATH=$path" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          } else { Write-Output 'No signing secrets: unsigned build' }
+          } else { throw 'Missing Windows signing certificate' }
       - name: Build and package
         env:
           CGO_ENABLED: '1'
-          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          BUILD_NAME: ${{ needs.version.outputs.name }}
+          BUILD_NUMBER: ${{ needs.version.outputs.number }}
+          WINDOWS_CERT_PASSWORD: ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.ref_protected && secrets.WINDOWS_CERT_PASSWORD || '' }}
         run: |
-          ./scripts/build-windows.ps1 -BuildName '${{ needs.version.outputs.name }}' -BuildNumber '${{ needs.version.outputs.number }}' -Package
+          ./scripts/build-windows.ps1 -BuildName $env:BUILD_NAME -BuildNumber $env:BUILD_NUMBER -Package
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           # 内核以 -trimpath 构建：avora.dll 不应带 CI 检出目录的绝对路径
           $dll = 'desktop/build/windows/x64/runner/Release/avora.dll'
@@ -233,6 +249,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
@@ -243,7 +261,9 @@ jobs:
       - name: Vet all targets
         run: for os in linux darwin windows; do GOOS=$os go vet ./cmd/avora ./internal/control ./internal/native; done
       - name: Build
-        run: ./scripts/build-cli.sh '${{ needs.version.outputs.name }}'
+        env:
+          BUILD_NAME: ${{ needs.version.outputs.name }}
+        run: ./scripts/build-cli.sh "$BUILD_NAME"
       - uses: actions/upload-artifact@v4
         with:
           name: Avora-${{ needs.version.outputs.name }}-cli
@@ -253,7 +273,8 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.ref_protected
+    environment: desktop-signing
     needs: [version, macos, windows, cli]
     runs-on: ubuntu-latest
     permissions:

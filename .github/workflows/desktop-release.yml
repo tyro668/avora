@@ -138,7 +138,8 @@ jobs:
 
   macos:
     needs: version
-    runs-on: macos-15
+    # Use the standard Intel pool; the package must still run on both architectures.
+    runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -170,9 +171,14 @@ jobs:
           USE_LIPO_SHIM: '1'
         run: |
           ./scripts/build-macos.sh
-          lipo -archs desktop/build/macos/Build/Products/Release/Avora.app/Contents/Frameworks/libavora.dylib
+          contents=desktop/build/macos/Build/Products/Release/Avora.app/Contents
+          for binary in MacOS/Avora MacOS/avora-cli Frameworks/libavora.dylib Frameworks/App.framework/App Frameworks/FlutterMacOS.framework/FlutterMacOS; do
+            echo "$binary: $(lipo -archs "$contents/$binary")"
+            lipo "$contents/$binary" -verify_arch arm64
+            lipo "$contents/$binary" -verify_arch x86_64
+          done
           # 内核以 -trimpath 构建：不应带 CI 检出目录的绝对路径
-          if strings desktop/build/macos/Build/Products/Release/Avora.app/Contents/Frameworks/libavora.dylib | grep -qF "$GITHUB_WORKSPACE/"; then echo 'libavora.dylib embeds the checkout path; build it with -trimpath' >&2; exit 1; fi
+          if strings "$contents/Frameworks/libavora.dylib" | grep -qF "$GITHUB_WORKSPACE/"; then echo 'libavora.dylib embeds the checkout path; build it with -trimpath' >&2; exit 1; fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Avora-${{ needs.version.outputs.name }}-macos

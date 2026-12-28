@@ -56,15 +56,20 @@ class AppTray with WindowListener {
   Future<void> quit() => _quitting ??= _quit();
 
   Future<void> _quit() async {
-    await _closeFuture;
     try {
-      await stopKernel().timeout(quitTimeout);
-    } catch (_) {}
-    try {
-      await _channel.invokeMethod<void>('quitReady');
-    } catch (_) {}
-    await windowManager.setPreventClose(false);
-    await windowManager.destroy();
+      await _closeFuture;
+      try {
+        await stopKernel().timeout(quitTimeout);
+      } catch (_) {}
+      try {
+        await _channel.invokeMethod<void>('quitReady');
+      } catch (_) {}
+      await windowManager.setPreventClose(false);
+      await windowManager.destroy();
+    } catch (_) {
+      _quitting = null;
+      rethrow;
+    }
   }
 
   @override
@@ -73,9 +78,11 @@ class AppTray with WindowListener {
   }
 
   Future<void> _hideConfig() async {
-    await windowManager.hide();
-    if (Platform.isMacOS) {
-      await _channel.invokeMethod<void>('hideDock');
-    }
+    try {
+      await windowManager.hide();
+      if (Platform.isMacOS) {
+        await _channel.invokeMethod<void>('hideDock');
+      }
+    } catch (_) {}
   }
 }

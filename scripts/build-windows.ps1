@@ -15,7 +15,7 @@ function Invoke-Sign([string[]]$Files) {
   $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
     Sort-Object FullName -Descending | Select-Object -First 1
   if (-not $signtool) { throw 'signtool.exe not found' }
-  Invoke-Checked { & $signtool.FullName sign /f $pfx /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com @Files }
+  Invoke-Checked { & $signtool.FullName sign /f $pfx /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /td SHA256 /tr https://timestamp.digicert.com @Files }
 }
 
 # 1. 内核：FFI DLL 与 CLI（server/pairing 等设备侧命令）
@@ -41,7 +41,8 @@ if (-not (Test-Path (Join-Path $out 'Avora.exe'))) { throw 'Flutter build did no
 # 3. 整合：DLL 放到 Avora.exe 同目录（native_api.dart 的加载路径），CLI 一并输出
 Copy-Item -Force (Join-Path $kernel 'avora.dll') $out
 Copy-Item -Force (Join-Path $kernel 'avora.exe') (Join-Path $out 'avora-cli.exe')
-Invoke-Sign @((Join-Path $out 'Avora.exe'), (Join-Path $out 'avora.dll'), (Join-Path $out 'avora-cli.exe'))
+$signTargets = Get-ChildItem -Path $out -File | Where-Object { $_.Extension -in '.exe', '.dll' } | Select-Object -ExpandProperty FullName
+if ($signTargets) { Invoke-Sign $signTargets }
 Write-Output "Built $out"
 if (-not $Package) { exit 0 }
 

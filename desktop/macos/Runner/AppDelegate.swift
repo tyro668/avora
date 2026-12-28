@@ -97,6 +97,14 @@ class AppDelegate: FlutterAppDelegate {
     return false
   }
 
+  // 点击 Dock 图标或再次打开应用时，如果当前无可见窗口则拉起配置界面。
+  override func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    if !flag {
+      trayChannel?.invokeMethod("config", arguments: nil)
+    }
+    return true
+  }
+
   override func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
     return true
   }

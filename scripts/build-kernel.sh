@@ -29,8 +29,8 @@ if [ "$(uname -s)" = Darwin ]; then
   slice arm64 arm64
   slice amd64 x86_64
   lipo -create -output "$out_dir/$lib" "$tmp_dir/arm64.dylib" "$tmp_dir/amd64.dylib"
-  lipo "$out_dir/$lib" -verify_arch arm64 x86_64 || exit 1
   for arch in arm64 x86_64; do
+    lipo "$out_dir/$lib" -verify_arch "$arch" || exit 1
     otool -arch "$arch" -D "$out_dir/$lib" | grep -Fx "@rpath/$lib" >/dev/null || exit 1
     otool -arch "$arch" -l "$out_dir/$lib" | awk '
       $1 == "minos" { seen=1; if ($2 !~ /^12[.]0([.]0)?$/) exit 1 }

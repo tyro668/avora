@@ -15,6 +15,7 @@
 
 [Setup]
 AppId={{6F1D2B57-3C4A-4E8B-9A51-0D7C2E9F4B13}
+AppMutex=Local\Avora.Desktop.SingleInstance
 AppName=Avora
 AppVersion={#AppVersion}
 VersionInfoVersion={#AppVersionNumeric}
@@ -28,7 +29,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutputDir}
 OutputBaseFilename=Avora-{#AppVersion}-windows-x64-setup
-SetupIconFile={#SourceDir}\..\..\..\..\..\windows\runner\resources\app_icon.ico
+SetupIconFile=..\..\desktop\windows\runner\resources\app_icon.ico
 UninstallDisplayIcon={app}\Avora.exe
 Compression=lzma2
 SolidCompression=yes

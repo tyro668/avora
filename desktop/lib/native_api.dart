@@ -112,16 +112,18 @@ class NativeApi {
   // lmbp pairing, step 1: resolve the SaaS (https origin or lmbp://pair
   // link) and verify the gateway's signed metadata. Returns
   // {state: consent, consent: {saas: {...}, gateway, tenant, ...}}.
-  Map<String, dynamic> pairPrepare(String urlOrLink) =>
-      (_invoke(() => _call, {
-                'action': 'pair_prepare',
-                if (urlOrLink.startsWith('lmbp://'))
-                  'link': urlOrLink
-                else
-                  'remote_url': urlOrLink,
-              })
-              as Map)
-          .cast<String, dynamic>();
+  Map<String, dynamic> pairPrepare(String urlOrLink) {
+    final trimmed = urlOrLink.trim();
+    return (_invoke(() => _call, {
+              'action': 'pair_prepare',
+              if (trimmed.toLowerCase().startsWith('lmbp://'))
+                'link': trimmed
+              else
+                'remote_url': trimmed,
+            })
+            as Map)
+        .cast<String, dynamic>();
+  }
 
   // Step 2a: the user approved the consent screen and chose the models this
   // SaaS may use (allow; empty denies all). Returns the RFC 8628 user code

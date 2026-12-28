@@ -8,6 +8,9 @@ n=0
 for f in "$dir"/run/*.pid; do
   [ -f "$f" ] || continue
   pid=$(cat "$f")
+  case "$pid" in
+    ''|*[!0-9]*|0*) rm -f "$f"; continue ;;
+  esac
   if kill "$pid" 2>/dev/null; then
     i=0
     while kill -0 "$pid" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done

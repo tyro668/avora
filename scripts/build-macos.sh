@@ -18,8 +18,8 @@ kernel_dir="$repo_dir/build/kernel/release"
 cd "$repo_dir"
 tmp_cli=$(mktemp -d)
 trap 'rm -rf "$tmp_cli"' EXIT
-GOOS=darwin GOARCH=arm64 go build -trimpath -o "$tmp_cli/arm64" ./cmd/avora
-GOOS=darwin GOARCH=amd64 go build -trimpath -o "$tmp_cli/amd64" ./cmd/avora
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o "$tmp_cli/arm64" ./cmd/avora
+CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -o "$tmp_cli/amd64" ./cmd/avora
 lipo -create -output "$kernel_dir/avora" "$tmp_cli/arm64" "$tmp_cli/amd64"
 
 # 2. UI：Flutter 发布构建（shims 目录修复 Xcode 27 lipo 与 Flutter 工具的兼容问题）

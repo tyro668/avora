@@ -6,22 +6,29 @@ import subprocess
 import tempfile
 import yaml
 
+TAG_GATE = "github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')"
+
 jobs = yaml.safe_load(Path('.github/workflows/desktop-release.yml').read_text())['jobs']
 for job in jobs.values():
     for step in job['steps']:
         if 'uses' in step:
             assert re.fullmatch(r'[A-Za-z0-9._/-]+@[0-9a-f]{40}', step['uses'])
         assert '${{' not in step.get('run', ''), step.get('name')
+        for key, value in step.get('with', {}).items():
+            assert 'secrets.' not in str(value), f'secret in with.{key}'
 for target in ['macos', 'windows']:
     assert 'checks' in jobs[target]['needs']
-    assert 'github.ref_protected' in jobs[target]['environment']
+    env_expr = str(jobs[target]['environment'])
+    assert TAG_GATE in env_expr and 'desktop-signing' in env_expr and 'desktop-unsigned' in env_expr
+    assert 'github.ref_protected' not in env_expr
     for step in jobs[target]['steps']:
         for key, value in step.get('env', {}).items():
             if 'secrets.' in str(value):
-                assert ('github.ref_protected' in step.get('if', '') or
-                        'github.ref_protected' in value or 'steps.cert.outputs.keychain' in value), key
+                assert (TAG_GATE in str(step.get('if', '')) or
+                        TAG_GATE in str(value) or 'steps.cert.outputs.keychain' in str(value)), key
 assert 'environment' not in jobs['checks'] and 'secrets.' not in str(jobs['checks'])
-assert 'github.ref_protected' in jobs['release']['if']
+assert TAG_GATE in str(jobs['release']['if']) and 'github.ref_protected' not in str(jobs['release']['if'])
+assert jobs['release'].get('environment') == 'desktop-signing'
 version = next(step['run'] for step in jobs['version']['steps'] if step.get('id') == 'v')
 for valid, names in [(True, ['1.0.0', '0.8.9-test.2', '2.1.21', '2.0.1-rc1']),
                      (False, ['01.0.0', '1.1.1-', '1.2.3\n', '1.2.3\r', '1.2.3 test',

@@ -257,6 +257,7 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
   bool _autoScroll = true;
   bool _copied = false;
   String? _pollError;
+  int _pollErrorCount = 0;
   Timer? _pollTimer;
   Timer? _clockTimer;
   Timer? _copiedTimer;
@@ -306,9 +307,15 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
   void _scheduleNextPoll() {
     if (!mounted) return;
     _pollTimer?.cancel();
-    final delay = NativeApi.isNative
-        ? const Duration(milliseconds: 50)
-        : const Duration(milliseconds: 120);
+    final Duration delay;
+    if (_pollError != null) {
+      final shift = (_pollErrorCount - 1).clamp(0, 4);
+      delay = Duration(milliseconds: (500 << shift).clamp(500, 5000));
+    } else {
+      delay = NativeApi.isNative
+          ? const Duration(milliseconds: 50)
+          : const Duration(milliseconds: 120);
+    }
     _pollTimer = Timer(delay, () => _poll(initial: false));
   }
 
@@ -400,6 +407,7 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
         _seq = nextSeq;
         _loading = false;
         _pollError = null;
+        _pollErrorCount = 0;
       });
 
       if (selectedGrew && _autoScroll) {
@@ -412,6 +420,7 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
       setState(() {
         _loading = false;
         _pollError = '$e';
+        _pollErrorCount++;
       });
     } finally {
       _polling = false;

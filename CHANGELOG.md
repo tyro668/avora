@@ -1,5 +1,14 @@
 # 更新记录
 
+## 2.1.22
+
+安全与稳定性全面审计修复：
+
+- **回归与构建/发布修复**：压缩 CLI 工具 `ResponseSchema()` 为单行紧凑 JSON 并在 Windows `.cmd` 参数转义中覆盖 `=`/`\t`；修复 `build-kernel.sh` 双架构 `lipo -verify_arch` 与 `build-macos.sh` `CGO_ENABLED=0` 兼容性；移除 `desktop-release.yml` 对 tag 恒为 false 的 `github.ref_protected` 条件（改由 `desktop-signing` 环境标签保护与审批承担平台门禁）并补充 Flutter analyze 与扩展 `-race` 检查；修复 Java `StandaloneServer` 分块传输按块行独立预算与按路由请求体上限。
+- **Go 协议、网关与设备运行时**：补齐严格 `DecodeJSON`（含 `ContentPart`、`e2ee`、`task.delta/done/error`、`/v1/messages` 等）、`Jti` 长度与缓存上限、`/lmbp/v1/token` 速率限制与请求体读超时、移除 `pairMu` 锁内签名校验、修复 `Retransmit` 后失活会话误激活与 `Gap` 拒绝序号排空底线、补齐 `Purge()` 内存定时器回收；修复 `connector` 回环地址判断、隔离态状态回报与 `live_tasks` 工具参数边界；修复 `codex` / `grokbuild` / `antigravity` / `ollama` / `anthropic` 后端参数、错误脱敏与输出缓冲区上限；修复 `avora` 退出时审计保留协程回收与终端输出转义。
+- **多语言 SDK（Java / Node / Python）与示例**：统一修复 `lmbp_e2ee: null` 参数绕过、负数 `Last-Event-ID` 截断、`models.update` 变更前校验 `e2ee_key`、WebSocket 强制 `Bearer ` 前缀与常量时间 `resume_token` 校验、出站队列上限、JTI/失败计数内存上限、Java `HttpRequest` 请求体释放与 `LmbpFilter` 探针线程中断、Node `modelCaps` 空原型防原型链碰撞与 Fastify 路由大小限制、Python ASGI 按路由请求体上限与事务边界；为 `examples/` 演示认证增加回环来源与跨站 POST 保护。
+- **桌面端与安装包**：拆分外链与目录打开校验并校验退出码、修复配对轮询重入与过期倒计时、清理编辑器 API Key 缓冲并完善 Codex 登录取消与过期状态保护、增加实时任务轮询失败退避、修复托盘隐藏/退出异常恢复与 macOS Dock 重开窗口、加固 Windows DLL 搜索路径 / 关机消息 / 空指针保护及 Inno Setup `AppMutex` 与签名脚本。
+
 ## 2.1.16
 
 - 修复 Codex 订阅方案通过 Sophon 调用 `bash` 时可能出现的 `invalid JSON arguments`。多行脚本、引号和反斜杠按原文传递。

@@ -4,7 +4,7 @@ on:
   push:
     tags: ['v*']
     # CI 分支：只构建、不发布，便于在合并前验证打包流程
-    branches: ['ci-*', 'ci/**']
+    branches: ['main', 'ci-*', 'ci/**']
   pull_request:
     paths:
       - 'desktop/**'
@@ -114,12 +114,15 @@ jobs:
           export LMBP_OFFICIAL_CLIENTS="$PWD/scripts/official-clients.sh"
           scripts/verify-all.sh
       - name: Concurrency regression
-        run: go test -race -count=1 -p 1 -timeout=360s ./internal/lmbp/... ./internal/connector ./internal/control ./internal/native
+        run: go test -race -count=1 -p 1 -timeout=480s ./internal/lmbp/... ./internal/backend/... ./internal/connector ./internal/control ./internal/native ./internal/audit
 
   macos:
     needs: [version, checks]
     runs-on: macos-15
-    environment: ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.ref_protected && 'desktop-signing' || 'desktop-unsigned' }}
+    # GitHub's desktop-signing environment (configured with a v* deployment tag
+    # rule and required reviewers) enforces tag protection; github.ref_protected
+    # is only populated for branch protection rules and is false on tag pushes.
+    environment: ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && 'desktop-signing' || 'desktop-unsigned' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -145,7 +148,7 @@ jobs:
           (cd desktop && flutter analyze --no-pub && flutter test --no-pub)
       - name: Import signing certificate
         id: cert
-        if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.ref_protected
+        if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
@@ -175,9 +178,9 @@ jobs:
           USE_LIPO_SHIM: '1'
           MACOS_KEYCHAIN: ${{ steps.cert.outputs.keychain }}
           MACOS_SIGN_IDENTITY: ${{ steps.cert.outputs.keychain != '' && secrets.MACOS_SIGN_IDENTITY || '' }}
-          APPLE_ID: ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.ref_protected && secrets.APPLE_ID || '' }}
-          APPLE_TEAM_ID: ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.ref_protected && secrets.APPLE_TEAM_ID || '' }}
-          APPLE_APP_PASSWORD: ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.ref_protected && secrets.APPLE_APP_PASSWORD || '' }}
+          APPLE_ID: ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_ID || '' }}
+          APPLE_TEAM_ID: ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_TEAM_ID || '' }}
+          APPLE_APP_PASSWORD: ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_APP_PASSWORD || '' }}
         run: |
           if [ -n "$MACOS_SIGN_IDENTITY" ] && [ -n "$APPLE_ID" ] && [ -n "$APPLE_TEAM_ID" ] && [ -n "$APPLE_APP_PASSWORD" ]; then
             export NOTARIZE=1
@@ -202,7 +205,7 @@ jobs:
   windows:
     needs: [version, checks]
     runs-on: windows-2022
-    environment: ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.ref_protected && 'desktop-signing' || 'desktop-unsigned' }}
+    environment: ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && 'desktop-signing' || 'desktop-unsigned' }}
     timeout-minutes: 60
     defaults:
       run:
@@ -245,9 +248,14 @@ jobs:
         run: |
           go test -short ./internal/... ./cmd/...
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Push-Location desktop; flutter test; $code = $LASTEXITCODE; Pop-Location; exit $code
+          Push-Location desktop
+          flutter analyze --no-pub
+          $code = $LASTEXITCODE
+          if ($code -eq 0) { flutter test --no-pub; $code = $LASTEXITCODE }
+          Pop-Location
+          exit $code
       - name: Decode signing certificate
-        if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.ref_protected
+        if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
         env:
           WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
         run: |
@@ -261,7 +269,7 @@ jobs:
           CGO_ENABLED: '1'
           BUILD_NAME: ${{ needs.version.outputs.name }}
           BUILD_NUMBER: ${{ needs.version.outputs.number }}
-          WINDOWS_CERT_PASSWORD: ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.ref_protected && secrets.WINDOWS_CERT_PASSWORD || '' }}
+          WINDOWS_CERT_PASSWORD: ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && secrets.WINDOWS_CERT_PASSWORD || '' }}
         run: |
           ./scripts/build-windows.ps1 -BuildName $env:BUILD_NAME -BuildNumber $env:BUILD_NUMBER -Package
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -317,7 +325,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.ref_protected
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
     environment: desktop-signing
     needs: [version, macos, windows, cli]
     runs-on: ubuntu-latest

@@ -84,8 +84,9 @@ class _HomePageState extends State<HomePage> {
   // Verified SaaS identity awaiting the user's explicit approve/deny.
   Map<String, dynamic>? consent;
 
-  /// When the current pair code was issued (drives the countdown).
-  DateTime? pairStartedAt;
+  /// When the current pair code expires (drives the countdown).
+  DateTime? pairExpiresAt;
+  bool _pollingPair = false;
   // Pairing session id (pair_id) and the models chosen on the consent page
   // (default deny: nothing is checked until the user picks).
   String? pairId;
@@ -286,10 +287,18 @@ class _HomePageState extends State<HomePage> {
     try {
       final p = await pairApproveAsync(pairId, consentAccess.allow);
       if (mounted) {
+        final rawExp = p['expires_at'];
+        final rawIn = p['expires_in'];
+        final exp = rawExp is String
+            ? DateTime.tryParse(rawExp)
+            : rawIn is num && rawIn > 0
+            ? DateTime.now().add(Duration(seconds: rawIn.toInt()))
+            : null;
         setState(() {
           consent = null;
           awaitingCode = true;
-          pairStartedAt = DateTime.now();
+          pairExpiresAt =
+              exp ?? DateTime.now().add(const Duration(minutes: 10));
           pairUserCode = p['user_code'] as String?;
           pairLinkUrl = p['link_url'] as String?;
         });
@@ -364,11 +373,14 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> pollPairing() async {
-    if (pairUserCode == null || !awaitingCode) return;
+    if (_pollingPair || pairUserCode == null || !awaitingCode) return;
+    _pollingPair = true;
+    final id = pairId;
     try {
-      final st = await pairStatusAsync(pairId);
-      if (!mounted) return;
-      if (st['state'] == 'paired') {
+      final st = await pairStatusAsync(id);
+      if (!mounted || pairId != id || !awaitingCode) return;
+      final state = st['state'];
+      if (state == 'paired') {
         setState(() {
           awaitingCode = false;
           adding = false;
@@ -376,18 +388,34 @@ class _HomePageState extends State<HomePage> {
           pendingRemoteURL = null;
           pairUserCode = null;
           pairLinkUrl = null;
+          pairExpiresAt = null;
         });
         await refresh(force: true);
         show('配对成功，正在连接远端服务');
-      } else if (st['state'] == 'failed' || st['state'] == 'denied') {
+      } else if (state == 'failed' || state == 'denied') {
         setState(() {
           awaitingCode = false;
+          pairId = null;
+          pendingRemoteURL = null;
           pairUserCode = null;
           pairLinkUrl = null;
+          pairExpiresAt = null;
         });
         show('配对失败：${st['error'] ?? ''}', error: true);
+      } else if (state == 'cancelled' || state == 'idle') {
+        setState(() {
+          awaitingCode = false;
+          pairId = null;
+          pendingRemoteURL = null;
+          pairUserCode = null;
+          pairLinkUrl = null;
+          pairExpiresAt = null;
+        });
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _pollingPair = false;
+    }
   }
 
   Future<void> cancelPairing() async {
@@ -401,6 +429,7 @@ class _HomePageState extends State<HomePage> {
         pendingRemoteURL = null;
         pairUserCode = null;
         pairLinkUrl = null;
+        pairExpiresAt = null;
       });
     }
   }
@@ -745,16 +774,46 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  /// Opens a URL with the platform handler (pairing confirmation page,
-  /// data directory).
-  Future<void> openExternal(String target) async {
+  /// Opens a verified external URL (https, or loopback http) in the browser.
+  Future<void> openUrl(String target) async {
+    if (!isSafeExternalUrl(target)) {
+      show('链接地址不受支持，已阻止打开', error: true);
+      return;
+    }
     try {
+      final ProcessResult res;
       if (Platform.isMacOS) {
-        await Process.run('open', [target]);
+        res = await Process.run('open', ['--', target]);
       } else if (Platform.isWindows) {
-        await Process.run('explorer.exe', [target]);
+        res = await Process.run('explorer.exe', [target]);
       } else {
-        await Process.run('xdg-open', [target]);
+        res = await Process.run('xdg-open', [target]);
+      }
+      if (res.exitCode != 0 && !Platform.isWindows) {
+        show('无法打开链接（退出码 ${res.exitCode}）', error: true);
+      }
+    } catch (e) {
+      show('无法打开：$e', error: true);
+    }
+  }
+
+  /// Opens an existing local directory in the platform file manager.
+  Future<void> openDirectory(String dirPath) async {
+    if (dirPath.isEmpty || !Directory(dirPath).existsSync()) {
+      show('目录不存在：$dirPath', error: true);
+      return;
+    }
+    try {
+      final ProcessResult res;
+      if (Platform.isMacOS) {
+        res = await Process.run('open', ['--', dirPath]);
+      } else if (Platform.isWindows) {
+        res = await Process.run('explorer.exe', [dirPath]);
+      } else {
+        res = await Process.run('xdg-open', [dirPath]);
+      }
+      if (res.exitCode != 0 && !Platform.isWindows) {
+        show('无法打开目录（退出码 ${res.exitCode}）', error: true);
       }
     } catch (e) {
       show('无法打开：$e', error: true);
@@ -812,10 +871,9 @@ class _HomePageState extends State<HomePage> {
           ],
         );
       case 2: // 确认授权：show the pairing code for the remote page
-        final left = pairStartedAt == null
+        final left = pairExpiresAt == null
             ? const Duration(minutes: 10)
-            : const Duration(minutes: 10) -
-                  DateTime.now().difference(pairStartedAt!);
+            : pairExpiresAt!.difference(DateTime.now());
         final expired = left.isNegative || left == Duration.zero;
         final mm = left.inMinutes.clamp(0, 99).toString().padLeft(2, '0');
         final ss = (left.inSeconds % 60)
@@ -946,7 +1004,7 @@ class _HomePageState extends State<HomePage> {
                   label: '在浏览器中打开确认页 ›',
                   icon: LucideIcons.externalLink,
                   variant: ButtonVariant.primary,
-                  onPressed: () => openExternal(pairLinkUrl!),
+                  onPressed: () => openUrl(pairLinkUrl!),
                 ),
               ),
             ],
@@ -1145,22 +1203,43 @@ class _HomePageState extends State<HomePage> {
             : KernelErrorPage(
                 error: kernelError ?? '内核启动失败',
                 onRetry: boot,
-                onOpenDataDir: () => openExternal(dataDirPath()),
+                onOpenDataDir: () => openDirectory(dataDirPath()),
               ),
       ),
     );
   }
 }
 
+/// Only allows https URLs or loopback http URLs with no control/whitespace chars.
+bool isSafeExternalUrl(String raw) {
+  if (raw.isEmpty || RegExp(r'[\s\x00-\x1F\x7F]').hasMatch(raw)) return false;
+  final uri = Uri.tryParse(raw);
+  if (uri == null || uri.host.isEmpty) return false;
+  final scheme = uri.scheme.toLowerCase();
+  if (scheme == 'https') return true;
+  if (scheme == 'http') {
+    final host = uri.host.toLowerCase();
+    return host == 'localhost' ||
+        host == '::1' ||
+        RegExp(r'^127\.\d+\.\d+\.\d+$').hasMatch(host);
+  }
+  return false;
+}
+
 /// The kernel's default data directory (os.UserConfigDir()/avora).
 String dataDirPath() {
   final env = Platform.environment;
-  if (Platform.isWindows) return '${env['APPDATA'] ?? ''}\\avora';
+  if (Platform.isWindows) {
+    final appData = env['APPDATA'] ?? '';
+    return appData.isNotEmpty ? '$appData\\avora' : '';
+  }
   final home = env['HOME'] ?? '';
   if (Platform.isMacOS) {
-    return '$home/Library/Application Support/avora';
+    return home.isNotEmpty ? '$home/Library/Application Support/avora' : '';
   }
-  return '${env['XDG_CONFIG_HOME'] ?? '$home/.config'}/avora';
+  final xdg = env['XDG_CONFIG_HOME'] ?? '';
+  if (xdg.isNotEmpty) return '$xdg/avora';
+  return home.isNotEmpty ? '$home/.config/avora' : '';
 }
 
 /// Shared outer layout: kernel-wide warnings stay visible on every page

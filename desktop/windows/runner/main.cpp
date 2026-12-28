@@ -80,13 +80,27 @@ LRESULT CALLBACK TrayWndProc(HWND window, UINT message, WPARAM wparam,
     case WM_COMMAND:
       switch (LOWORD(wparam)) {
         case kTrayCmdConfig:
-          tray_channel->InvokeMethod("config", nullptr);
+          if (tray_channel) {
+            tray_channel->InvokeMethod("config", nullptr);
+          }
           return 0;
         case kTrayCmdQuit:
-          tray_channel->InvokeMethod("quit", nullptr);
+          if (tray_channel) {
+            tray_channel->InvokeMethod("quit", nullptr);
+          }
           return 0;
       }
       break;
+    case WM_QUERYENDSESSION:
+      return TRUE;
+    case WM_ENDSESSION:
+      if (wparam) {
+        RemoveTrayIcon(window);
+        if (tray_channel) {
+          tray_channel->InvokeMethod("quit", nullptr);
+        }
+      }
+      return 0;
     case WM_NCDESTROY:
       RemoveTrayIcon(window);
       break;
@@ -127,6 +141,10 @@ void AddTrayIcon(HWND window) {
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
+  // Restrict implicit DLL loading to the application directory and System32.
+  ::SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR |
+                             LOAD_LIBRARY_SEARCH_SYSTEM32);
+
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
@@ -171,7 +189,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   AddTrayIcon(window.GetHandle());
 
   ::MSG msg;
-  while (::GetMessage(&msg, nullptr, 0, 0)) {
+  while (::GetMessage(&msg, nullptr, 0, 0) > 0) {
     ::TranslateMessage(&msg);
     ::DispatchMessage(&msg);
   }

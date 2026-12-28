@@ -60,9 +60,9 @@ $env:CGO_ENABLED = '1'
 | `APPLE_ID` / `APPLE_TEAM_ID` / `APPLE_APP_PASSWORD` | `notarytool` 公证凭据（需同时配置上述 macOS 签名项） |
 | `WINDOWS_CERT_PFX` / `WINDOWS_CERT_PASSWORD` | Windows 代码签名证书（base64）与密码 |
 
-受保护版本必须同时提供两个平台的签名证书。仅在公证凭据齐全时执行公证及 staple。手动、普通分支、PR 或未保护标签构建不读取正式凭据，macOS 使用 ad-hoc 签名、Windows 不签名，均不创建正式发布。仅允许 `x.y.z[-pre]`，不支持 `+` 构建元数据。
+受保护版本必须同时提供两个平台的签名证书。仅在公证凭据齐全时执行公证及 staple。手动、普通分支、PR 或非 `v*` 标签构建不读取正式凭据，macOS 使用 ad-hoc 签名、Windows 不签名，均不创建正式发布。仅允许 `x.y.z[-pre]`，不支持 `+` 构建元数据。
 
-管理员需配置 `v*` 标签保护、`desktop-signing` 环境的标签白名单与人工审批，不得把凭据放在仓库/组织级别；`desktop-unsigned` 必须无秘密。将 `checks` 设为合并前必过。手动开关仅控制额外快速测试，不关闭独立验证作业。Action 的 SHA、工具及依赖更新需单独复核；Windows 优先使用运行器预装工具。发布前仍需在干净运行器上校验签名、时间戳、双架构 `@rpath/libavora.dylib` 和最低支持系统启动。
+管理员需配置 `v*` 标签保护规则，并在 GitHub `desktop-signing` 环境中启用仅允许 `v*` 标签部署的白名单策略与人工审批（工作流不依赖对 tag ruleset 恒为 false 的 `github.ref_protected`，而由 `desktop-signing` 环境策略执行平台级保护），不得把凭据放在仓库/组织级别；`desktop-unsigned` 必须无秘密。将 `checks` 设为合并前必过。手动开关仅控制额外快速测试，不关闭独立验证作业。Action 的 SHA、工具及依赖更新需单独复核；Windows 优先使用运行器预装工具。发布前仍需在干净运行器上校验签名、时间戳、双架构 `@rpath/libavora.dylib` 和最低支持系统启动。
 
 ## 未签名构建的注意事项
 

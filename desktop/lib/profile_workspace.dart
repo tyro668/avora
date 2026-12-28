@@ -227,9 +227,31 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
         (defaults.isNotEmpty ? defaults.first : schemes.first)['id'] as String?;
   }
 
+  void _stopCodexLogin() {
+    loginPoll?.cancel();
+    loginPoll = null;
+    if (loginPending) {
+      loginPending = false;
+      loginURL = null;
+      unawaited(cancelCodexLoginAsync().catchError((_) {}));
+    }
+  }
+
   @override
   void dispose() {
-    loginPoll?.cancel();
+    _stopCodexLogin();
+    for (final c in [
+      name,
+      model,
+      baseURL,
+      apiKey,
+      cliPath,
+      contextWindow,
+      maxTokens,
+    ]) {
+      c.removeListener(markDirty);
+    }
+    apiKey.clear();
     for (final c in [
       name,
       model,
@@ -281,6 +303,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
   }
 
   void load(Map<String, dynamic> a) {
+    _stopCodexLogin();
     selectedID = a['id'] as String;
     highlightedID = selectedID;
     editorOpen = true;
@@ -452,6 +475,8 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
         setState(() {
           pending.removeWhere((item) => item['id'] == a['id']);
           if (selectedID == a['id']) {
+            _stopCodexLogin();
+            apiKey.clear();
             selectedID = null;
             editorOpen = false;
             dirty = false;
@@ -462,7 +487,11 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
         return;
       }
       await deleteAdapterAsync(a['id'] as String);
-      if (selectedID == a['id']) selectedID = null;
+      if (selectedID == a['id']) {
+        _stopCodexLogin();
+        apiKey.clear();
+        selectedID = null;
+      }
       dirty = false;
       await widget.onChanged();
     } catch (e) {
@@ -615,6 +644,8 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
 
   Future<void> closeEditor() async {
     if (!await allowDiscard() || !mounted) return;
+    _stopCodexLogin();
+    apiKey.clear();
     setState(() {
       dirty = false;
       editorOpen = false;
@@ -623,6 +654,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
 
   void changeProvider(String? value) {
     if (value == null || value == provider) return;
+    _stopCodexLogin();
     setState(() {
       provider = value;
       cliPath.text = backend.executable ?? '';
@@ -778,14 +810,33 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
         cliPath.text.trim().isEmpty ? 'codex' : cliPath.text.trim(),
       );
       if (!mounted) return;
+      final parsed = Uri.tryParse(url);
+      final scheme = parsed?.scheme.toLowerCase() ?? '';
+      final host = parsed?.host.toLowerCase() ?? '';
+      final safeUrl =
+          parsed != null &&
+          host.isNotEmpty &&
+          !RegExp(r'[\s\x00-\x1F\x7F]').hasMatch(url) &&
+          (scheme == 'https' ||
+              (scheme == 'http' &&
+                  (host == 'localhost' ||
+                      host == '::1' ||
+                      RegExp(r'^127\.\d+\.\d+\.\d+$').hasMatch(host))));
+      if (!safeUrl) {
+        unawaited(cancelCodexLoginAsync().catchError((_) {}));
+        setState(() => error = '登录链接地址不受支持，已取消');
+        return;
+      }
       setState(() {
         loginURL = url;
         loginPending = true;
       });
       if (Platform.isMacOS) {
-        await Process.run('open', [url]);
+        await Process.run('open', ['--', url]);
       } else if (Platform.isWindows) {
-        await Process.run('rundll32.exe', ['url.dll,FileProtocolHandler', url]);
+        await Process.run('explorer.exe', [url]);
+      } else {
+        await Process.run('xdg-open', [url]);
       }
       loginPoll?.cancel();
       loginPoll = Timer.periodic(
@@ -934,14 +985,16 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
       testPassed = false;
     });
     final sw = Stopwatch()..start();
+    final reqID = selectedID;
+    final reqCreating = creating;
     try {
       final draft = body();
       final result = await testAdapterAsync(draft);
-      if (!mounted) return;
+      if (!mounted || selectedID != reqID) return;
       setState(() {
         editorTest = _record(result, sw);
-        if (selectedID != null && !creating) {
-          lastTests[selectedID!] = editorTest!;
+        if (reqID != null && !reqCreating) {
+          lastTests[reqID] = editorTest!;
         }
         testPassed = result['health'] == 'ready';
         testStatus = testPassed
@@ -949,7 +1002,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
             : '连接不可用：${result['auth_state'] == 'required' ? '需要登录' : '请检查地址、密钥和模型 ID'}';
       });
     } catch (e) {
-      if (mounted)
+      if (mounted && selectedID == reqID)
         setState(() {
           testStatus = '连接测试失败';
           editorTest = SchemeTest(
@@ -961,7 +1014,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
           );
         });
     } finally {
-      if (mounted) setState(() => working = false);
+      if (mounted && selectedID == reqID) setState(() => working = false);
     }
   }
 
@@ -975,15 +1028,18 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
       working = true;
       error = null;
     });
+    final draftID = selectedID;
+    final wasCreating = creating;
     try {
       final draft = body();
-      final draftID = selectedID;
-      if (creating) {
+      if (wasCreating) {
         await createAdapterAsync(draft);
         pending.removeWhere((item) => item['id'] == draftID);
       } else {
         await updateAdapterAsync(draft);
       }
+      apiKey.clear();
+      if (!mounted) return;
       selectedID = draft['id'] as String;
       highlightedID = selectedID;
       dirty = false;
@@ -993,7 +1049,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
         setState(() => testStatus ??= '设置已保存');
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && selectedID == draftID) {
         setState(
           () => error = '$e'.contains('scheme name already exists')
               ? '保存失败：方案名称已被其他方案使用，请换一个名称'

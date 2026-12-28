@@ -135,3 +135,45 @@ test('finishTask contract: atomic, no seq reuse, no second terminal (memory + SQ
   assert.equal(sq.getTask('t2').state, 'RUNNING');
   sq.close();
 });
+
+test('RUNNING write failure: stable 500 and task id on both APIs, including restart', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lmbp-start-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'g.db');
+  const store = new SqliteStore(file);
+  for (const op of ['INSERT', 'UPDATE']) {
+    store.db.exec(`CREATE TRIGGER fail_${op} BEFORE ${op} ON lmbp_tasks WHEN json_extract(NEW.doc,'$.state')='RUNNING' BEGIN SELECT RAISE(ABORT,'injected status write failure'); END`);
+  }
+  const request = async (base, ep) => {
+    const r = await fetch(base + ep, { method: 'POST', body: JSON.stringify({ ...BODY, max_tokens: 16 }),
+      headers: { Authorization: 'Bearer ' + KEY, 'X-End-User': 'u1', 'Content-Type': 'application/json', 'Idempotency-Key': ep } });
+    return { status: r.status, task: r.headers.get('x-task-id'), body: await r.json() };
+  };
+  const first = new Map();
+  let runs = 0;
+  const s = await setup(store);
+  const { ws } = await pairAndConnect(s.lmbp, s.base, T, 'u1', { onRun: () => runs++ });
+  try {
+    for (const ep of ['/v1/chat/completions', '/v1/messages']) {
+      const a = await request(s.base, ep);
+      assert.equal(a.status, 500);
+      assert.ok(a.task);
+      assert.equal(a.body.error.code ?? a.body.error.lmbp_code, 'INTERNAL');
+      assert.doesNotMatch(JSON.stringify(a.body), /_gateway_/);
+      first.set(ep, a);
+      assert.deepEqual(await request(s.base, ep), a);
+    }
+    assert.equal(runs, 0);
+    store.db.exec('DROP TRIGGER fail_INSERT; DROP TRIGGER fail_UPDATE');
+    assert.equal((await idemChat(s.base, 'fresh')).status, 200);
+    assert.equal(runs, 1);
+  } finally { ws.close(); await s.close(); store.close(); }
+  const reopened = new SqliteStore(file);
+  const s2 = await setup(reopened);
+  try {
+    for (const [ep, a] of first) {
+      assert.deepEqual(await request(s2.base, ep), a);
+      assert.equal(singleTerminal(reopened, a.task), 'task.error');
+    }
+  } finally { await s2.close(); reopened.close(); }
+});

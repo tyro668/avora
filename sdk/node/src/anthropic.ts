@@ -144,7 +144,8 @@ interface TaskLike {
 
 /** Render a task as an Anthropic response (see Go serveAnthropic). */
 export async function serve(res: ServerResponse, t: TaskLike, after: number, stream: boolean, signal: AbortSignal,
-  json: (res: ServerResponse, status: number, body: unknown) => void): Promise<void> {
+  json: (res: ServerResponse, status: number, body: unknown) => void,
+  failureStatus: (data: Obj) => number = (d) => statusOf(d.code)): Promise<void> {
   const msgID = 'msg_' + t.id.replace(/^task_/, '');
   const usageOf = (u?: Obj) => ({ input_tokens: u?.prompt_tokens ?? 0, output_tokens: u?.completion_tokens ?? 0 });
   if (!stream) {
@@ -165,7 +166,7 @@ export async function serve(res: ServerResponse, t: TaskLike, after: number, str
       else fail = e.data || {};
     });
     if (!ok) return;
-    if (fail) { const f = fail as Obj; const st = statusOf(f.code); return json(res, st, errorBody(st, f.code, f.message)); }
+    if (fail) { const f = fail as Obj; const st = failureStatus(f); return json(res, st, errorBody(st, f.code, f.message)); }
     const content: Obj[] = [];
     if (text) content.push({ type: 'text', text });
     for (const c of calls) content.push({ type: 'tool_use', id: c.id ?? '', name: c.name, input: toolInput(c.args) });

@@ -22,6 +22,8 @@ const STATUS_OF = {
   CONSENT_DENIED: 403,
 };
 const errStatus = (code) => STATUS_OF[code] ?? 502;
+const failureStatus = (data) => data.code === 'INTERNAL' && data._gateway_startup_failed === true
+  ? 500 : errStatus(data.code);
 /** Test-only: raceHooks.hook(task, point) is called at named points of the terminal paths (null in production). */
 export const raceHooks = { hook: null };
 const hook = (t, point) => raceHooks.hook?.(t, point);
@@ -681,9 +683,11 @@ export class Gateway {
       const acked = ds.reclaimed.get(inp.task_id);
       if (acked !== undefined) {
         const seq = Number(inp.seq) || 0;
-        if (acked >= 0 && seq > acked) ds.reclaimed.set(inp.task_id, seq);
-        if (isTerminal(inp.type)) ds.reclaimed.delete(inp.task_id);
-        if (acked >= 0 && seq > acked) ds.control(envelope('task.ack', { task_id: inp.task_id, data: { seq } }));
+        if (seq > acked) {
+          if (isTerminal(inp.type)) ds.reclaimed.delete(inp.task_id);
+          else ds.reclaimed.set(inp.task_id, seq);
+          ds.control(envelope('task.ack', { task_id: inp.task_id, data: { seq } }));
+        }
         return true;
       }
       ds.control(envelope('task.cancel', { task_id: inp.task_id, data: { reason: 'unknown_task' } }));
@@ -936,7 +940,9 @@ export class Gateway {
       const signed = { ...run, exp: iat + 60, nonce: L.randomID('n_') };
       jws = L.signJWS(this.priv, L.TYP.task, this.kid, signed);
     } catch {
-      task.failLocal('INTERNAL', 'task startup failed');
+      res.setHeader('X-Task-Id', taskID);
+      if (!task.decide()) return this.serve(req, res, task, 0, !!r.stream, abort.signal, anthropic);
+      task.commitLocal('INTERNAL', 'task startup failed', false, true);
       return err(500, 'INTERNAL', 'task startup failed');
     }
     this.dispatch(task, jws, blobs);
@@ -994,7 +1000,7 @@ export class Gateway {
   }
 
   async serve(req, res, t, after, stream, signal, anthropic = false) {
-    if (anthropic) return A.serve(res, t, after, stream, signal, json);
+    if (anthropic) return A.serve(res, t, after, stream, signal, json, failureStatus);
     const chunk = (delta, finish, usage, extra) => {
       const m = { id: 'chatcmpl-' + t.id, object: 'chat.completion.chunk', created: t.created, model: t.reqModel, choices: [{ index: 0, delta, finish_reason: finish }] };
       if (usage) m.usage = usage;
@@ -1050,7 +1056,7 @@ export class Gateway {
       } else fail = e.data || {};
     });
     if (!ok) return;
-    if (fail) return apiError(res, errStatus(fail.code), fail.code, fail.message);
+    if (fail) return apiError(res, failureStatus(fail), fail.code, fail.message);
     const finish = done.finish_reason || 'stop';
     const msg = { role: 'assistant', content: text };
     if (calls.length) {
@@ -1089,7 +1095,7 @@ class DState {
       this.slotWait.push(w);
     });
   }
-  // reclaim remembers a locally ended task (task id → highest seq ACKed) so
+  // reclaim remembers a locally ended task (task id → drain floor) so
   // its late frames are ACKed; bounded, oldest dropped first (Map order).
   reclaim(id, acked) {
     this.reclaimed.delete(id);
@@ -1175,12 +1181,16 @@ class Task {
     if (this.done || this.decided) return this.maybeAck();
     if (inp.seq > (this.seen ?? 0)) this.seen = inp.seq;
     let data = inp.data && typeof inp.data === 'object' ? inp.data : {};
+    // Only local startup failures may use this persisted marker.
+    if (inp.type === 'task.error' && '_gateway_startup_failed' in data) {
+      data = { ...data }; delete data._gateway_startup_failed;
+    }
     if (inp.type === 'task.delta' && !this.e2ee && data.e2ee) { data = { ...data }; delete data.e2ee; }
     if (inp.type === 'task.delta') {
       const why = this.checkDelta(data);
       if (why) {
         this.g.cfg.log(`lmbp: task ${this.id}: ${why}`);
-        this.invalidDelta = true; // cannot acknowledge or reclaim past this sequence
+        this.invalidDelta = true; // no normal ACK for this sequence
         this.cancel('protocol_error');
         this.failLocal('INTERNAL', 'device sent an invalid delta: ' + why);
         return;
@@ -1240,10 +1250,12 @@ class Task {
     return true;
   }
   // The caller holds the decision. The seq follows every device seq seen.
-  commitLocal(code, msg, retryable = false) {
+  commitLocal(code, msg, retryable = false, startupFailed = false) {
     hook(this, 'local-terminal-decided');
     const seq = Math.max(this.events.at(-1)?.seq ?? 0, this.seen ?? 0) + 1;
-    this.record({ seq, type: 'task.error', data: errorBody(code, msg, retryable) });
+    const data = errorBody(code, msg, retryable);
+    if (startupFailed) data._gateway_startup_failed = true;
+    this.record({ seq, type: 'task.error', data });
     this.finish(code === 'CANCELLED' ? 'CANCELLED' : 'FAILED', false, false);
   }
   // failOffline ends a task whose device session is gone, whatever ended it
@@ -1290,8 +1302,9 @@ class Task {
         }
         if (!this.devTerminal) ds.reclaim(this.id, late);
       } else if (!this.devTerminal) {
-        // Already cancelled. Never advance the ACK past a rejected sequence.
-        ds.reclaim(this.id, -1);
+        // D1/D2 drain floor: only higher seqs return credit. This never
+        // moves the delivery cursor or acknowledges the rejected frame.
+        ds.reclaim(this.id, this.recvSeq());
       }
       ds.tasks.delete(this.id);
       ds.out.forget(this.id);

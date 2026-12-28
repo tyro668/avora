@@ -240,3 +240,31 @@ for (const e2ee of [false, true]) {
     } finally { ws.close(); await s.close(); }
   });
 }
+
+test('rejected seq sets the drain floor: only later frames return credit', async () => {
+  const s = await setup();
+  let send, forgotten;
+  const done = new Promise((resolve) => { forgotten = resolve; });
+  const acks = [];
+  const { ws } = await manualTask(s, {}, (run, w) => {
+    send = (seq, type, data) => w.send(frame(run, seq, type, data));
+    w.on('message', (raw) => {
+      const e = JSON.parse(raw);
+      if (e.task_id !== run.task_id) return;
+      if (e.type === 'task.ack') acks.push(e.data.seq);
+      if (e.type === 'task.cancel' && e.data.reason === 'unknown_task') forgotten(true);
+    });
+    send(1, 'task.delta', { tool_calls: [{ index: 128, function: { arguments: '{}' } }] });
+  });
+  try {
+    const r = await chat(s.base, { model: 'm1', messages: [{ role: 'user', content: 'x' }] });
+    assert.equal(r.status, 502);
+    assert.equal(r.body.error.code, 'INTERNAL');
+    send(1, 'task.delta', { text: 'duplicate' });
+    send(2, 'task.delta', { text: 'late' });
+    send(3, 'task.error', { code: 'CANCELLED', message: 'cancelled', retryable: false });
+    send(4, 'task.delta', { text: 'after' });
+    assert.ok(await Promise.race([done, sleep(3000).then(() => false)]));
+    assert.deepEqual(acks, [2, 3]);
+  } finally { ws.close(); await s.close(); }
+});

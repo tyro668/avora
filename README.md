@@ -4,9 +4,9 @@ Avora 是一款 macOS / Windows 桌面应用（同时提供跨平台无界面 CL
 
 API 密钥与订阅凭据始终留在本机，本机无需开放端口，SaaS 只能调用你显式授权的模型。
 
-![Avora 架构图](docs/images/architecture.svg)
+**使用已接入 Avora 的应用？** 启动 Avora，配置好模型，就能在已授权的应用中使用。首次连接一台电脑时，按应用提示核对身份、确认允许使用哪些模型。之后 Avora 会自动恢复有效连接。详见[桌面端使用教程](docs/guide.md)。
 
-> 设备主动通过 **LMBP 2.0** 协议（[规范](docs/lmbp-spec.md)）连出到网关。2.0 不兼容 1.x，升级前请先阅读 [LMBP 2.0 升级说明](docs/release.md#lmbp-20-升级)。
+**为你的产品接入 Avora？** 请看 [SaaS 开发者快速接入](docs/saas-quickstart.md)。
 
 ## 快速上手
 
@@ -17,7 +17,7 @@ API 密钥与订阅凭据始终留在本机，本机无需开放端口，SaaS �
 
    ![测试连接通过的方案](docs/images/guide/03-openai-tested.png)
 
-3. **连接 SaaS**：点击底部状态栏「立即连接 ›」，输入 SaaS 地址或 `lmbp://pair?v=2&…` 链接，核对 SaaS 身份并勾选允许使用的模型，最后在 SaaS 页面填入配对码即可。
+3. **首次授权**：从要使用的应用复制配对链接或服务地址，在 Avora 底部点击「立即连接 ›」并粘贴。核对应用身份，勾选允许使用的模型，回到应用页面确认配对。已有有效连接可跳过。
 
    ![确认身份并选择模型](docs/images/guide/08-pair-consent.png)
 
@@ -49,6 +49,10 @@ CLI 方案的隔离边界与限制见 [本地后端架构](docs/backend-architec
 | Node.js | [sdk/node](sdk/node/README.md) | [examples/express](examples/express) |
 | Python（ASGI） | [sdk/python](sdk/python/README.md) | [examples/fastapi](examples/fastapi) |
 | Java（Spring Boot） | [sdk/java](sdk/java/README.md) | [examples/spring-boot-demo](examples/spring-boot-demo/README.md) |
+
+![Avora 架构图](docs/images/architecture.svg)
+
+> 设备主动通过 **LMBP 2.0** 协议（[规范](docs/lmbp-spec.md)）连出到网关。2.0 不兼容 1.x，升级前请先阅读 [LMBP 2.0 升级说明](docs/release.md#lmbp-20-升级)。
 
 - 各语言实现差异与成熟度：[docs/implementations.md](docs/implementations.md)
 - 本机一键联调（假模型 + 网关 + 聊天页）：`scripts/mock-start.sh [go|node|python|java|rust]`，见 [mock/README.md](mock/README.md)

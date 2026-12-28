@@ -177,7 +177,12 @@ class DesignKernel {
             },
             'gateway': 'https://gw1.example.com',
             'tenant': 'acme-prod',
-            'requested_scopes': ['chat.completions', 'models.list'],
+            'requested_scopes': [
+              'lmbp.chat',
+              'lmbp.tools',
+              'lmbp.vision',
+              'lmbp.audio',
+            ],
             'gateway_key_id': 'gk_2026_10_a1f3',
             'verified': true,
           },
@@ -395,6 +400,14 @@ void main() {
     await tap(t, find.text('连接').last);
     expect(find.text('允许 Acme 智能客服 连接'), findsOneWidget);
     expect(find.text('签名已校验'), findsOneWidget);
+    expect(find.text('服务地址'), findsOneWidget);
+    expect(find.text('应用标识'), findsOneWidget);
+    expect(find.text('密钥标识'), findsOneWidget);
+    expect(find.text('模型对话、工具调用、图片理解、音频处理'), findsOneWidget);
+    expect(
+      find.textContaining(RegExp('lmbp', caseSensitive: false)),
+      findsNothing,
+    );
     await tap(t, find.byKey(const ValueKey('model-codex/gpt-5-codex')));
     await tap(t, find.byKey(const ValueKey('model-deepseek/deepseek-chat')));
     expect(find.textContaining('已选 2 / 3'), findsOneWidget);

@@ -20,9 +20,19 @@ export 'tokens.dart';
 export 'ui_kit.dart';
 
 String _transportLabel(Object? transport) => switch (transport) {
-  'wss' => 'WSS（lmbp）',
-  'ws' => 'WS（lmbp，仅本机联调）',
+  'wss' => '加密连接',
+  'ws' => '未加密（仅本机测试）',
   _ => '未连接',
+};
+
+// These are the permissions advertised by the service, not changes to
+// local policy. Never hide an unrecognized permission from the user.
+String _scopeLabel(Object? scope) => switch (scope) {
+  'lmbp.chat' => '模型对话',
+  'lmbp.tools' => '工具调用',
+  'lmbp.vision' => '图片理解',
+  'lmbp.audio' => '音频处理',
+  _ => '未知权限（$scope）',
 };
 
 /// Light theme from the design tokens.
@@ -335,7 +345,7 @@ class _HomePageState extends State<HomePage> {
         pendingRemoteURL = null;
         pairId = null;
       });
-      show('已拒绝该服务的配对请求（CONSENT_DENIED）');
+      show('已拒绝该服务的连接请求');
     }
   }
 
@@ -1035,7 +1045,7 @@ class _HomePageState extends State<HomePage> {
             const _StepHeader(
               icon: LucideIcons.link,
               title: '连接远端服务',
-              desc: '粘贴 SaaS 提供的服务地址或配对链接',
+              desc: '首次使用时，从应用页面复制配对链接或服务地址',
             ),
             const SizedBox(height: 16),
             Container(
@@ -1077,7 +1087,7 @@ class _HomePageState extends State<HomePage> {
                         appTextField(
                           context,
                           controller: remoteUrl,
-                          placeholder: '输入服务地址（https://…）或配对链接（lmbp://pair?…）',
+                          placeholder: '粘贴配对链接或服务地址',
                           clear: true,
                           onSubmitted: (_) {
                             if (!busy) prepareConnection();
@@ -1105,7 +1115,7 @@ class _HomePageState extends State<HomePage> {
                               const SizedBox(width: 6),
                               Expanded(
                                 child: Text(
-                                  '支持 https://… 或 lmbp://pair?… 两种格式。本机只会主动外连，无需开放端口。',
+                                  '请只使用你信任的应用提供的链接。下一步可以核对应用信息，选择允许使用的模型。',
                                   style: AppText.xs.copyWith(color: t.fg3),
                                 ),
                               ),
@@ -2289,18 +2299,20 @@ class _ConsentView extends StatelessWidget {
     final t = AppTokens.of(context);
     final saas = (consent['saas'] as Map?)?.cast<String, dynamic>() ?? {};
     final name = '${saas['name'] ?? ''}'.trim();
-    final scopes = ((consent['requested_scopes'] as List?) ?? []).join('、');
+    final scopes = ((consent['requested_scopes'] as List?) ?? [])
+        .map(_scopeLabel)
+        .join('、');
     final gateway = '${consent['gateway'] ?? ''}';
     final homepage = '${saas['homepage_uri'] ?? ''}';
     final policy = '${saas['policy_uri'] ?? ''}';
     final site = host(homepage).isNotEmpty ? host(homepage) : host(gateway);
     final rows = <(String, String, bool)>[
-      ('网关', gateway, true),
-      ('租户', '${consent['tenant'] ?? ''}', true),
+      ('服务地址', gateway, true),
+      ('应用标识', '${consent['tenant'] ?? ''}', true),
       if (homepage.isNotEmpty && homepage != gateway) ('主页', homepage, true),
       if (policy.isNotEmpty) ('隐私政策', policy, true),
       if (scopes.isNotEmpty) ('请求权限', scopes, false),
-      ('网关密钥', '${consent['gateway_key_id'] ?? ''}', true),
+      ('密钥标识', '${consent['gateway_key_id'] ?? ''}', true),
     ];
     return Container(
       key: const ValueKey('consent-saas'),
@@ -3050,10 +3062,10 @@ class _ConnectionTileState extends State<_ConnectionTile> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        _StatRow('网关', c.issuer, mono: true),
-                        _StatRow('租户', c.tenant, mono: true),
+                        _StatRow('服务地址', c.issuer, mono: true),
+                        _StatRow('应用标识', c.tenant, mono: true),
                         if (c.displayUrl.isNotEmpty)
-                          _StatRow('地址', c.displayUrl, mono: true),
+                          _StatRow('应用地址', c.displayUrl, mono: true),
                         _StatRow(
                           '传输',
                           _transportLabel(c.transport),

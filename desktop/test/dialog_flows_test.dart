@@ -31,6 +31,7 @@ class FakeKernel {
           'pair_id': 'p1',
           'consent': {
             'saas': {'name': 'Acme SaaS'},
+            'requested_scopes': ['lmbp.chat', 'new.scope'],
             'verified': true,
           },
           'available_models': <String>[],
@@ -112,6 +113,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('远端服务连接'), findsOneWidget);
     expect(find.text('输入地址'), findsOneWidget); // step rail visible
+    expect(find.text('粘贴配对链接或服务地址'), findsOneWidget);
+    expect(
+      find.textContaining(RegExp('lmbp', caseSensitive: false)),
+      findsNothing,
+    );
 
     await tester.enterText(
       find.byType(TextField).last,
@@ -121,6 +127,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(kernel.calls, contains('pair_prepare'));
     expect(find.text('允许'), findsOneWidget); // step 1 (consent)
+    expect(find.text('模型对话、未知权限（new.scope）'), findsOneWidget);
     expect(find.textContaining('Acme SaaS'), findsWidgets);
 
     await tester.tap(find.text('允许'));
@@ -143,6 +150,12 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('conn-expand-b_1')));
     await tester.pumpAndSettle();
     expect(find.text('撤销'), findsOneWidget);
+    expect(find.text('加密连接'), findsOneWidget);
+    expect(find.text('端到端加密'), findsOneWidget);
+    expect(
+      find.textContaining(RegExp('lmbp', caseSensitive: false)),
+      findsNothing,
+    );
     expect(dialogs(), findsOneWidget, reason: 'same dialog, content switched');
     await unmount(tester);
   });

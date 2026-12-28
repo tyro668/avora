@@ -5,6 +5,65 @@
 - **已有 SaaS 后端**：优先选择[Go](../sdk/go/README.md)、[Node.js](../sdk/node/README.md)、[Python](../sdk/python/README.md) 或 [Java](../sdk/java/README.md) 的进程内客户端。每次以当前租户和用户创建或获取客户端，不在不同用户间复用带身份的客户端。
 - **已有 OpenAI / Anthropic 客户端**：在服务端配置网关地址、密钥和 `X-End-User`。只允许改 Base URL 和 Key、不能设置请求头的通用客户端不能直接接入。请求体里的 `user`、`metadata` 都不是身份。
 
+## 最短路径：在现有 Python 后端接入 Avora
+
+已有登录系统和 ASGI 应用？只需做三件事：**显示配对链接，确认用户选中的设备，调用用户选中的模型**。服务端 SDK 负责设备连接；这条路径不需要手写用户头、解析模型 ID 或处理设备消息。已经完成接入的后端可以直接跳到[官方客户端示例](#4-使用已有的官方客户端)。
+
+在仓库根目录用 Python 3.10+ 安装 `python -m pip install -e 'sdk/python[server]'`。在后端配置 `AVORA_ORIGIN`（如 `https://ai.example.com`，无路径）和 `TENANT_API_KEY`（随机生成，至少 32 个字符，不交给浏览器）。以下代码放在同一个后端进程，例如 `bridge.py`：
+
+```python
+import os
+from lmbp_server import LMBPServer, TenantConfig
+
+tenant = "acme"
+avora = LMBPServer(
+    tenants=[TenantConfig(tenant, os.environ["TENANT_API_KEY"], {"display_name": "Acme"})],
+    issuer=os.environ["AVORA_ORIGIN"],
+)
+app = avora.asgi()  # 已有应用则用 avora.asgi(existing_app)，把返回值作为 ASGI 入口
+
+
+def pair_link():
+    return avora.pairing.link(tenant)
+
+
+def preview(user_id, code):
+    pending = avora.pairing.lookup(tenant, user_id, code)
+    if pending is None:
+        raise LookupError("配对码无效或已过期")
+    return pending.device_name, pending.jkt
+
+
+def approve(user_id, code, confirmed_fingerprint):
+    if not isinstance(confirmed_fingerprint, str) or not confirmed_fingerprint.strip():
+        raise ValueError("请先确认设备指纹")
+    return avora.pairing.approve(tenant, user_id, code, jkt=confirmed_fingerprint)
+
+
+async def choices(user_id):
+    return await avora.client(tenant, user_id).models()
+
+
+async def ask(user_id, selected_id, prompt):
+    client = avora.client(tenant, user_id)
+    if not any(m["id"] == selected_id for m in await client.models()):
+        raise LookupError("请等待设备上线或重新选择模型")
+    reply = await client.chat.completions.create(
+        model=selected_id, messages=[{"role": "user", "content": prompt}]
+    )
+    return reply["choices"][0]["message"]["content"]
+```
+
+将这些函数接到**已有的登录页面和后端处理函数**，它们不是新增的 HTTP 接口。`user_id` 始终从已验证的会话读取（稳定、1–128 个可打印 ASCII 字符，不含首尾空格），不能取自浏览器提交的表单。按以下顺序验收：
+
+1. 用户打开 `pair_link()` 返回的链接，在 Avora 确认后把配对码填回你的页面。
+2. 调用 `preview`，以纯文本显示名称和指纹。服务端将这次预览绑定到当前会话；用户确认后，才用刚才的配对码和指纹调用 `approve`。配对失败就停下，不要自动重试。
+3. 批准后 `await choices(user_id)` 为空时，提示等待上线或检查模型配置；短暂退避后再查。有模型后，显示 `display_name`（没有则显示 `id`），保存用户选中项的 `id`，调用 `await ask(user_id, selected_id, "你好")`。看到模型回复即接入成功。换一个未配对的登录用户应看不到这些模型。
+
+本机联调让 `AVORA_ORIGIN` 与监听地址一致，例如 `http://127.0.0.1:8000`，用 `uvicorn bridge:app --host 127.0.0.1 --port 8000 --ws websockets` 启动。示例默认单进程内存存储，重启会丢失绑定；上线前配置持久存储、应用鉴权和 CSRF 防护，退出时依次调用 `avora.close()` 和 `avora.store.close()`。要看从路由到调用的完整应用，可参考 [FastAPI 示例](../examples/fastapi/app.py)，不能照搬它的演示身份校验或跳过设备预览。
+
+**首次接入读到这里即可。** 以下是部署、复用已有客户端及异常恢复时的参考。
+
 ## 1. 确定网关地址和用户
 
 独立网关建议使用专用子域名。`issuer` 必填，是对外 HTTPS origin，如 `https://ai.example.com`，不能带 `/v1` 等路径，也不能从请求 `Host` 推断。本机开发可用 HTTP 回环地址。嵌入现有应用时，按相应 SDK 挂载路由，检查 `/.well-known/lmbp`、`/.well-known/jwks.json`、`/healthz`、`/lmbp/v1/*`（含 WebSocket 升级）、`/v1/models`、`/v1/chat/completions` 和 `/v1/messages` 是否冲突。部分中间件会接管整个前缀；如已有同名路由，用独立域名。不要把演示认证或管理接口直接暴露给浏览器。
@@ -29,9 +88,9 @@
 
 带非空 `anthropic-version` 的列表是 Anthropic 格式，空列表时 `first_id`、`last_id` 为 `null`；它不提供 OpenAI 列表的能力数组。要按能力筛选，用不带该头的列表。`capabilities` 中有 `params` 时，只能使用列明的 `temperature`、`top_p`、`stop`、`max_tokens`。没有 `params` 不表示全部支持，最终由设备校验。
 
-## 4. 第一次调用
+## 4. 使用已有的官方客户端
 
-下面是服务端 Python 示例；`user_id` 取自已验证的会话，`selected_id` 取自用户刚才选择的列表项。两种接口择一使用。OpenAI 的 Base URL 包含 `/v1`，Anthropic 的不含。
+下面是服务端 Python 示例（安装 `openai` 和 `anthropic`）；`user_id` 取自已验证的会话，`selected_id` 取自用户刚才选择的列表项。两种接口择一使用。OpenAI 的 Base URL 包含 `/v1`，Anthropic 的不含。
 
 ```python
 import os
@@ -39,21 +98,22 @@ from openai import OpenAI
 from anthropic import Anthropic
 
 
-def ask(user_id, selected_id, prompt, *, messages_api=False):
-    origin = "https://ai.example.com"
-    auth = dict(api_key=os.environ["TENANT_API_KEY"], default_headers={"X-End-User": user_id})
-    chat = OpenAI(base_url=origin + "/v1", **auth)
-    selected = next((m for m in chat.models.list().data if m.id == selected_id), None)
-    if selected is None:
-        raise LookupError("请等待设备上线或重新选择模型")
-    messages = [{"role": "user", "content": prompt}]
-    if messages_api:
+def ask_official(user_id, selected_id, prompt, *, messages_api=False):
+    origin = os.environ["AVORA_ORIGIN"]
+    auth = dict(api_key=os.environ["TENANT_API_KEY"], default_headers={"X-End-User": user_id},
+                max_retries=0)  # 没有幂等键的调用不要自动重跑
+    with OpenAI(base_url=origin + "/v1", **auth) as chat:
+        selected = next((m for m in chat.models.list().data if m.id == selected_id), None)
+        if selected is None:
+            raise LookupError("请等待设备上线或重新选择模型")
+        messages = [{"role": "user", "content": prompt}]
+        if not messages_api:
+            return chat.chat.completions.create(model=selected.id, messages=messages)
         caps = getattr(selected, "capabilities", None) or []
         if "params" in caps and "max_tokens" not in caps:
             raise ValueError("此模型不支持 Messages 必需的 max_tokens，请重新选择")
-        client = Anthropic(base_url=origin, **auth)
-        return client.messages.create(model=selected.id, messages=messages, max_tokens=512)
-    return chat.chat.completions.create(model=selected.id, messages=messages)
+        with Anthropic(base_url=origin, **auth) as client:
+            return client.messages.create(model=selected.id, messages=messages, max_tokens=512)
 ```
 
 先用一条短消息确认接入。HTTP 纯文本体建议不超过 1 MiB，但**编码、签名后的单条任务帧还必须不超过 256 KiB**。按 UTF-8 字节数而非汉字个数估算，编码本身约占原始负载的 4/3，另有 JSON 转义、工具定义、历史消息、签名等开销。约 192 KiB 只是无开销理论上界，不是保证值。参考网关的简单文本样例中 100 KiB 成功、200 KiB 已返回 413；长上下文应先裁剪或摘要。
@@ -72,7 +132,7 @@ def ask(user_id, selected_id, prompt, *, messages_api=False):
 | 429 | 遵循 `Retry-After`（如有），限制重试次数 |
 | 连接中断、超时、`OUTCOME_UNKNOWN` | 可能已执行。先用原键查回结果，不新建有副作用的任务 |
 
-- 在**第一次 POST** 前，为每次逻辑调用生成独立的 `Idempotency-Key`（1–255 个可打印 ASCII 字符）。按租户和用户保存原路径、原始 JSON 字节、键、响应 `X-Task-Id` 及已处理的事件游标。敏感内容按最短必要时间受保护地保存，不写普通日志。
+- 在**第一次 POST** 前，为每次逻辑调用生成独立的 `Idempotency-Key`（1–255 个可打印 ASCII 字符，建议 UUID）。按租户和用户保存原路径、原始 JSON 字节、键、响应 `X-Task-Id` 及已处理的事件游标。敏感内容按最短必要时间受保护地保存，不写普通日志。
 - 优先向**相同 POST 路径**发送**相同字节**和**原键**。不要重新序列化、换接口、改 `stream`、增删字段、调整空格或把 `1` 改成 `1.0`。SDK 不能保证序列化稳定时，在 HTTP 层保留原始字节。非流式重试返回完整响应，不使用游标。幂等仅在记录保留期内有效；到期清理后同键可能重新执行。
 - 流式请求在重发时附 `Last-Event-ID`，值为已完整处理的最后一组事件 ID（十进制）；只提交处理完成的组。Chat 以 `[DONE]`、Messages 以 `message_stop` 为正常结束；错误事件是失败，未收到终止信号就断开是截断。带键断流的参考宽限期为 30 秒，应尽快重接，不保证超时后任务仍在运行。
 - `GET /lmbp/v1/tenant/tasks/{task}/events` **始终返回 Chat SSE**，即使原任务来自 Messages。保留 Anthropic 解析器请重发原 Messages POST。不要把 GET 当成格式无关的续传接口。

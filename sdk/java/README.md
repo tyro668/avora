@@ -58,7 +58,16 @@ lmbp.store=jdbc:sqlite:lmbp.db
   Ai(LmbpClient lmbp) { this.lmbp = lmbp; }
 
   @GetMapping("/app/pair") Map<String, Object> pair() { return Map.of("link", lmbp.pairLink(lmbp.currentUser())); }
-  @PostMapping("/app/pair/approve") Pairing.Decision approve(@RequestBody Map<String, String> b) { return lmbp.approve(lmbp.currentUser(), b.get("user_code")); }
+  @PostMapping("/app/pair/preview") Pairing.Pending preview(@RequestBody Map<String, String> b) {
+    return lmbp.lookup(lmbp.currentUser(), b.get("user_code"));
+  }
+  // 用户确认后传入本次预览的指纹；生产中将预览结果绑定在当前会话。
+  @PostMapping("/app/pair/approve") Pairing.Decision approve(@RequestBody Map<String, String> b) {
+    String user = lmbp.currentUser(), jkt = b.get("jkt");
+    if (user == null || user.isBlank() || jkt == null || jkt.isBlank())
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请先登录并核对设备指纹");
+    return lmbp.server().pairing().approve(lmbp.tenant(), user, b.get("user_code"), jkt);
+  }
   @PostMapping("/app/ask") Map<String, Object> ask(@RequestBody Map<String, Object> req) { return lmbp.chat(req); }          // OpenAI 形状
   @PostMapping("/app/ask/stream") SseEmitter stream(@RequestBody Map<String, Object> req) { return lmbp.stream(req); }   // 浏览器 SSE
 }
@@ -80,7 +89,9 @@ LMBPServer lmbp = LMBPServer.builder()
     .build();
 
 String link = lmbp.pairing().link("acme");                              // 1. 配对
-lmbp.pairing().approve("acme", userId, userCode);
+// 先 lookup 并显示设备名和指纹，确认后从当前会话取回预览的指纹。
+if (confirmedJkt == null || confirmedJkt.isBlank()) throw new IllegalStateException("请先确认设备");
+lmbp.pairing().approve("acme", userId, userCode, confirmedJkt);
 
 InProcessClient c = lmbp.client("acme", userId);                        // 2. 调用
 // model 取自用户选择。空列表、重配导致原选择失效时，应先刷新而非调用其他设备。

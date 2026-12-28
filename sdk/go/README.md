@@ -49,8 +49,14 @@ func pairing(srv *lmbpserver.Server) (lmbpserver.PairingInfo, error) {
     return srv.Pairing.Create("acme") // Link、QRSVG、QRPNG
 }
 
-// 先 Lookup，展示设备名与指纹；仅在用户确认后传入已核对的指纹。
+// 先展示 DeviceName 与 JKT，将预览与当前登录会话绑定。
+func preview(ctx context.Context, srv *lmbpserver.Server, userID, code string) (lmbpserver.PendingPairing, error) {
+    return srv.Pairing.Lookup(ctx, "acme", userID, code)
+}
+
+// 仅在用户确认后传入已核对的指纹。
 func approve(ctx context.Context, srv *lmbpserver.Server, userID, code, jkt string) (lmbpserver.ApproveResult, error) {
+    if jkt == "" { return lmbpserver.ApproveResult{}, errors.New("请先核对设备指纹") }
     return srv.Pairing.Approve(ctx, "acme", userID, code, jkt)
 }
 

@@ -37,7 +37,17 @@ app.use(lmbp.middleware());               // 协议路径 + /v1/*，其余 next(
 app.use(express.json());
 // 1. 配对（审批前先用 lookup 查询待绑定设备，让用户确认指纹 jkt）
 app.get('/app/pair', (req, res) => res.json(lmbp.pairing.create('acme')));   // { link, qrSVG, qrDataURL }
-app.post('/app/pair/approve', (req, res) => res.json(lmbp.pairing.approve('acme', req.user.id, req.body.user_code, { jkt: req.body.jkt })));
+app.post('/app/pair/preview', (req, res) => {
+  const pending = lmbp.pairing.lookup('acme', req.user.id, req.body.user_code);
+  if (!pending) return res.sendStatus(404);
+  res.json({ device_name: pending.deviceName, jkt: pending.jkt });
+});
+// 生产中将预览与当前会话绑定；只在用户确认后批准。
+app.post('/app/pair/approve', (req, res) => {
+  const { user_code, jkt } = req.body;
+  if (typeof jkt !== 'string' || !jkt.trim()) return res.sendStatus(400);
+  res.json(lmbp.pairing.approve('acme', req.user.id, user_code, { jkt }));
+});
 // 2. 调用模型
 app.post('/app/ask', async (req, res) => {
   const c = lmbp.client('acme', req.user.id);

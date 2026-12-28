@@ -41,8 +41,18 @@ def pair(user=Depends(current_user)):
     info = lmbp.pairing.create("acme")            # info.link / info.qr_svg
     return {"link": info.link, "qr_svg": info.qr_svg}
 
+@app.post("/app/pair/preview")
+def preview(body: dict, user=Depends(current_user)):
+    pending = lmbp.pairing.lookup("acme", user.id, body["user_code"])
+    if pending is None:
+        raise HTTPException(404, "配对码无效或已过期")
+    return {"device_name": pending.device_name, "jkt": pending.jkt}
+
+# 生产中将预览与当前会话绑定；只在用户确认后批准。
 @app.post("/app/pair/approve")
 def approve(body: dict, user=Depends(current_user)):
+    if not isinstance(body.get("jkt"), str) or not body["jkt"].strip():
+        raise HTTPException(400, "请先核对设备指纹")
     return lmbp.pairing.approve("acme", user.id, body["user_code"], body["jkt"])  # 先 lookup 并让用户核对指纹
 
 @app.post("/app/ask")                            # 2. 调用模型

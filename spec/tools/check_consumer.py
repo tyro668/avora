@@ -12,16 +12,22 @@ ROOT = Path(__file__).resolve().parents[2]
 SPEC = ROOT / 'spec'
 
 
-def snippet(path, language):
+def snippets(path, language):
     source = (ROOT / path).read_text(encoding='utf-8')
-    return re.search(rf'^```{language}\n(.*?)^```', source, re.M | re.S)[1]
+    return re.findall(rf'^```{language}\n(.*?)^```', source, re.M | re.S)
 
 
-compile(snippet('docs/saas-quickstart.md', 'python'), 'saas-quickstart.md', 'exec')
-compile(snippet('sdk/python/README.md', 'python'), 'sdk/python/README.md', 'exec')
+for path in ('docs/saas-quickstart.md', 'sdk/python/README.md'):
+    samples = snippets(path, 'python')
+    if not samples:
+        raise ValueError(f'missing Python example: {path}')
+    for sample in samples:
+        compile(sample, path, 'exec')
+subprocess.run(['node', '--input-type=module', '--check'], check=True, text=True,
+               input=snippets('sdk/node/README.md', 'js')[0])
 with tempfile.TemporaryDirectory() as d:
     example = Path(d) / 'integration.go'
-    example.write_text(snippet('sdk/go/README.md', 'go'), encoding='utf-8')
+    example.write_text(next(s for s in snippets('sdk/go/README.md', 'go') if s.startswith('package ')), encoding='utf-8')
     subprocess.run(['go', 'build', str(example)], check=True, cwd=ROOT)
 
 # Resolve only local component references and the local shared definitions.

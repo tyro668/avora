@@ -1053,7 +1053,7 @@ final class Gateway {
       if (rec == null || !rec.tenant.equals(tenant) || !rec.owner.equals(owner)) { err.send(404, "BAD_REQUEST", "task no longer available"); return; }
       t = Task.finished(this, rec, reqModel);
     }
-    long after = parseLeadingInt(req.header("last-event-id"));
+    long after = stream ? parseLeadingInt(req.header("last-event-id")) : 0;
     res.setHeader("X-Task-Id", taskID);
     serve(res, t, after, stream, req.abort, anthropic);
   }

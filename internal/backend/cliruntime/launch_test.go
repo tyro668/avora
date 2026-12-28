@@ -63,7 +63,7 @@ func msvcrtSplit(s string) []string {
 	return args
 }
 
-var codexArgs = []string{"app-server", "--stdio", "-c", `web_search="disabled"`, "-c", "mcp_servers={}", "-c", `shell_environment_policy.inherit="none"`, `odd & | < > ^ % ! (x) "q" tail\`}
+var codexArgs = []string{"app-server", "--stdio", "-c", `web_search="disabled"`, "-c", "mcp_servers={}", "-c", `shell_environment_policy.inherit="none"`, "--gemini_dir=C:\\tmp\\dir\t1", `odd & | < > ^ % ! (x) "q" tail\`}
 
 // Review7 #11: npm installs codex as codex.cmd on Windows; it must be run
 // via cmd.exe with every argument surviving cmd's and the CRT's parsing.

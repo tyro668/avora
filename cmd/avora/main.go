@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -101,18 +102,25 @@ func main() {
 			cfg.Adapters = []connector.AdapterConfig{a}
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
+		var auditWG sync.WaitGroup
 		if *auditDB != "" {
 			_ = os.MkdirAll(filepath.Dir(*auditDB), 0o700)
 			al, aerr := audit.Open(*auditDB)
 			if aerr != nil {
+				stop()
 				err = aerr
 				break
 			}
 			defer al.Close()
-			go al.RunRetention(ctx, *auditKeep, time.Hour)
+			auditWG.Add(1)
+			go func() {
+				defer auditWG.Done()
+				al.RunRetention(ctx, *auditKeep, time.Hour)
+			}()
+			defer auditWG.Wait()
 			cfg.Audit = al
 		}
+		defer stop()
 		err = runConnector(ctx, *remoteURL, *pairLink, *yes, *identity, cfg)
 		if errors.Is(err, context.Canceled) {
 			err = nil

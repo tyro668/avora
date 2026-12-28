@@ -99,7 +99,9 @@ func serveConn(ctx context.Context, c net.Conn, h Handler) {
 		}
 	}
 	if errors.Is(sc.Err(), bufio.ErrTooLong) {
-		_, _ = io.WriteString(c, reply(fmt.Errorf("request larger than %d bytes", MaxRequest))+"\n")
+		if c.SetWriteDeadline(time.Now().Add(operationTimeout)) == nil {
+			_, _ = io.WriteString(c, reply(fmt.Errorf("request larger than %d bytes", MaxRequest))+"\n")
+		}
 	}
 }
 

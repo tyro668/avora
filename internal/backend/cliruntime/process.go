@@ -65,6 +65,7 @@ func Exchange(ctx context.Context, o Options, initial []byte, consume func([]byt
 	if readErr != nil {
 		p.Kill()
 	}
+	_ = in.Close()
 	waitErr := p.Finish()
 	if ctx.Err() != nil {
 		return ctx.Err()

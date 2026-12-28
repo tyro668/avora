@@ -107,10 +107,7 @@ func (t *ClientTools) ResponseSchema() string {
 		definitions = `"$defs":` + argumentFieldDefinitions + ","
 		arguments = `{"$ref":"#/$defs/argumentObject"}`
 	}
-	return fmt.Sprintf(`{"type":"object",%s"required":["text","tool_calls"],"additionalProperties":false,"properties":{
-		"text":{"type":"string"},"tool_calls":{"type":"array","minItems":%d,"maxItems":%d,
-		"items":{"type":"object","required":["name","arguments"],"additionalProperties":false,"properties":{
-		"name":{"type":"string","enum":%s},"arguments":%s}}}}}`, definitions, minCalls, lmbp.MaxToolCallIndex+1, enum, arguments)
+	return fmt.Sprintf(`{"type":"object",%s"required":["text","tool_calls"],"additionalProperties":false,"properties":{"text":{"type":"string"},"tool_calls":{"type":"array","minItems":%d,"maxItems":%d,"items":{"type":"object","required":["name","arguments"],"additionalProperties":false,"properties":{"name":{"type":"string","enum":%s},"arguments":%s}}}}}`, definitions, minCalls, lmbp.MaxToolCallIndex+1, enum, arguments)
 }
 
 type clientToolCall struct {

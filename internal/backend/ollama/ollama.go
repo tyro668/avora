@@ -47,11 +47,11 @@ func ollamaMessages(msgs []lmbp.Message) ([]map[string]any, error) {
 		if len(m.ToolCalls) > 0 {
 			var calls []map[string]any
 			for _, tc := range m.ToolCalls {
-				args := json.RawMessage(tc.Function.Arguments)
-				if !json.Valid(args) {
-					args = json.RawMessage("{}")
+				args := bytes.TrimSpace([]byte(tc.Function.Arguments))
+				if len(args) == 0 || args[0] != '{' || !json.Valid(args) {
+					args = []byte("{}")
 				}
-				calls = append(calls, map[string]any{"function": map[string]any{"name": tc.Function.Name, "arguments": args}})
+				calls = append(calls, map[string]any{"function": map[string]any{"name": tc.Function.Name, "arguments": json.RawMessage(args)}})
 			}
 			om["tool_calls"] = calls
 		}
@@ -65,14 +65,15 @@ func ollamaMessages(msgs []lmbp.Message) ([]map[string]any, error) {
 // withholds them so no call can happen; "required" and a named function
 // cannot be enforced and are rejected rather than silently ignored.
 func ollamaTools(run lmbp.TaskRun) (any, error) {
-	if len(run.ToolChoice) == 0 || string(run.ToolChoice) == "null" {
+	trimmed := bytes.TrimSpace(run.ToolChoice)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		if len(run.Tools) == 0 {
 			return nil, nil
 		}
 		return run.Tools, nil
 	}
 	var choice string
-	if json.Unmarshal(run.ToolChoice, &choice) == nil {
+	if json.Unmarshal(trimmed, &choice) == nil {
 		switch choice {
 		case "auto":
 			if len(run.Tools) == 0 {
@@ -83,7 +84,7 @@ func ollamaTools(run lmbp.TaskRun) (any, error) {
 			return nil, nil
 		}
 	}
-	return nil, backend.Failure("CAPABILITY_UNSUPPORTED: Ollama cannot enforce tool_choice " + string(run.ToolChoice) + " (only \"auto\" and \"none\")")
+	return nil, backend.Failure("CAPABILITY_UNSUPPORTED: Ollama only supports tool_choice \"auto\" and \"none\"")
 }
 
 func (x *Adapter) callOllama(ctx context.Context, model string, run lmbp.TaskRun, a backend.Config, out *backend.Emitter) (*lmbp.TaskDone, error) {
@@ -165,11 +166,11 @@ func (x *Adapter) callOllama(ctx context.Context, model string, run lmbp.TaskRun
 		for _, tc := range part.Message.ToolCalls {
 			i := calls
 			calls++
-			args := string(tc.Function.Arguments)
-			if args == "" {
+			args := strings.TrimSpace(string(tc.Function.Arguments))
+			if args == "" || args == "null" {
 				args = "{}"
 			}
-			d.ToolCalls = append(d.ToolCalls, lmbp.ToolCall{Index: &i, ID: fmt.Sprintf("call_%d", i), Type: "function", Function: lmbp.FunctionCall{Name: tc.Function.Name, Arguments: args}})
+			d.ToolCalls = append(d.ToolCalls, lmbp.ToolCall{Index: &i, ID: lmbp.RandomID("call_"), Type: "function", Function: lmbp.FunctionCall{Name: tc.Function.Name, Arguments: args}})
 		}
 		if err := out.Delta(d); err != nil {
 			return nil, err

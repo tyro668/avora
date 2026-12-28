@@ -540,14 +540,31 @@ type clientConsent struct {
 	Verified        bool     `json:"verified"`
 }
 
-func (c clientConsent) print() {
-	fmt.Fprintf(stdout, "SaaS:            %s\n", c.SaaS.Name)
-	if c.SaaS.HomepageURI != "" {
-		fmt.Fprintf(stdout, "Homepage:        %s\n", c.SaaS.HomepageURI)
+func cleanTerm(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			b.WriteByte(' ')
+		} else {
+			b.WriteRune(r)
+		}
 	}
-	fmt.Fprintf(stdout, "Gateway:         %s (tenant %s)\n", c.Gateway, c.Tenant)
+	return b.String()
+}
+
+func (c clientConsent) print() {
+	fmt.Fprintf(stdout, "SaaS:            %s\n", cleanTerm(c.SaaS.Name))
+	if c.SaaS.HomepageURI != "" {
+		fmt.Fprintf(stdout, "Homepage:        %s\n", cleanTerm(c.SaaS.HomepageURI))
+	}
+	fmt.Fprintf(stdout, "Gateway:         %s (tenant %s)\n", cleanTerm(c.Gateway), cleanTerm(c.Tenant))
 	fmt.Fprintf(stdout, "Signed metadata: %v\n", c.Verified)
-	fmt.Fprintf(stdout, "Requests models: %s\n", orNone(c.RequestedModels))
+	cleaned := make([]string, len(c.RequestedModels))
+	for i, m := range c.RequestedModels {
+		cleaned[i] = cleanTerm(m)
+	}
+	fmt.Fprintf(stdout, "Requests models: %s\n", orNone(cleaned))
 }
 
 func orNone(s []string) string {

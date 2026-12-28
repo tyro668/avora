@@ -292,16 +292,22 @@ func reconcileLocked() error {
 		}
 		old := runtime.local.Bindings[i]
 		// A loaded link always gets the saved state, even if it was marked
-		// broken earlier; if that fails it stops taking tasks (never keeps
-		// serving under a state the disk no longer holds).
-		if !slices.Equal(old.Policy.Allow, b.Policy.Allow) || old.Policy.MaxConcurrency != b.Policy.MaxConcurrency {
+		// broken earlier; compare against the actual live state in core.
+		livePol, polErr := runtime.core.Policy(b.ID)
+		if polErr != nil || !slices.Equal(livePol.Allow, b.Policy.Allow) || livePol.MaxConcurrency != b.Policy.MaxConcurrency {
 			if err := runtime.core.SetPolicy(b.ID, b.Policy); err != nil {
+				if runtime.broken == nil {
+					runtime.broken = map[string]string{}
+				}
 				runtime.broken[b.ID] = "apply saved policy: " + err.Error()
 				runtime.core.Fence(b.ID)
 			}
 		}
-		if old.Paused != b.Paused {
+		if old.Paused != b.Paused || runtime.core.Closing(b.ID) {
 			if err := setPaused(runtime.core, b.ID, b.Paused); err != nil {
+				if runtime.broken == nil {
+					runtime.broken = map[string]string{}
+				}
 				runtime.broken[b.ID] = "apply saved pause state: " + err.Error()
 				runtime.core.Fence(b.ID)
 			}
@@ -383,6 +389,8 @@ func statusLocked() map[string]any {
 			c = map[string]any{"id": b.ID, "saas_name": b.SaaSName, "issuer": b.Issuer, "tenant": b.Tenant, "device_id": b.DeviceID,
 				"state": "error", "connected": false, "remote_connected": false, "gateway_connected": false, "running_tasks": 0,
 				"allow": b.Policy.Allow, "paused": b.Paused, "last_error": runtime.broken[b.ID]}
+		} else if msg := runtime.broken[b.ID]; msg != "" {
+			c["state"], c["connected"], c["last_error"] = "error", false, msg
 		}
 		c["display_url"], c["paired_at"] = b.RemoteURL, b.PairedAt
 		out = append(out, c)
@@ -889,11 +897,13 @@ func call(raw string) string {
 		// The network request runs without the global lock (status keeps
 		// answering). On failure the request stays retryable: the consent
 		// page and pair_id remain valid and pair_approve can be sent again.
-		runtime.Unlock()
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		p, err := pairApprove(ctx, req)
-		cancel()
-		runtime.Lock()
+		p, err := func() (*client.Pairing, error) {
+			runtime.Unlock()
+			defer runtime.Lock()
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			return pairApprove(ctx, req)
+		}()
 		if ps.state != "approving" { // cancelled or the kernel stopped meanwhile
 			return result(nil, errors.New("pairing was cancelled"))
 		}
@@ -1011,6 +1021,9 @@ func call(raw string) string {
 			if perr := persistLocked(old); perr != nil {
 				// Never keep serving under a setting we could not restore.
 				runtime.core.Fence(id)
+				if runtime.broken == nil {
+					runtime.broken = map[string]string{}
+				}
 				runtime.broken[id] = "pause rollback failed: restart to reapply saved state"
 				return result(nil, fmt.Errorf("%v; rolling back identity.json also failed (%v): the saved setting takes effect at the next start", err, perr))
 			}

@@ -575,6 +575,8 @@ func (x *Connector) linkStatusLocked(l *link) map[string]any {
 	switch {
 	case l.revoked:
 		state = "revoked"
+	case l.fenced:
+		state = "error"
 	case l.cfg.Paused:
 		state = "disconnected"
 	case l.gatewayOK: // the LMBP session alone decides; remote discovery is display-only
@@ -595,7 +597,7 @@ func (x *Connector) linkStatusLocked(l *link) map[string]any {
 		allow = append(allow, "*")
 	}
 	return map[string]any{"id": l.cfg.ID, "saas_name": id.SaaSName, "issuer": id.Issuer, "tenant": id.Tenant, "device_id": id.DeviceID,
-		"remote_url": l.cfg.RemoteURL, "server_url": id.GatewayURL, "state": state, "connected": l.gatewayOK && !l.revoked && !l.cfg.Paused,
+		"remote_url": l.cfg.RemoteURL, "server_url": id.GatewayURL, "state": state, "connected": l.gatewayOK && !l.revoked && !l.cfg.Paused && !l.fenced,
 		"remote_connected": l.remoteOK, "discovery": discovery, "gateway_connected": l.gatewayOK, "transport": transport, "e2ee": id.E2EEKey != "",
 		"running_tasks": x.linkRunningLocked(l.cfg.ID), "max_concurrency": maxc, "allow": allow, "paused": l.cfg.Paused, "last_error": l.lastErr}
 }

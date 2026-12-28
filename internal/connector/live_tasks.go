@@ -207,25 +207,42 @@ func (h *liveTaskHub) delta(key string, d lmbp.TaskDelta) {
 		if t.toolCalls == nil {
 			t.toolCalls = map[int]*LiveToolCall{}
 		}
+		totalArgs := 0
+		for _, existing := range t.toolCalls {
+			totalArgs += len(existing.Arguments)
+		}
 		for i, tc := range d.ToolCalls {
 			idx := i
 			if tc.Index != nil {
 				idx = *tc.Index
 			}
+			if idx < 0 || idx > lmbp.MaxToolCallIndex {
+				t.truncated = true
+				continue
+			}
 			entry, exists := t.toolCalls[idx]
 			if !exists {
+				if len(t.toolCalls) > lmbp.MaxToolCallIndex {
+					t.truncated = true
+					continue
+				}
 				entry = &LiveToolCall{Index: idx}
 				t.toolCalls[idx] = entry
 			}
-			if tc.ID != "" {
+			if tc.ID != "" && len(tc.ID) <= 128 {
 				entry.ID = tc.ID
 			}
 			if tc.Function.Name != "" {
-				entry.Name += tc.Function.Name
+				if len(entry.Name)+len(tc.Function.Name) <= 256 {
+					entry.Name += tc.Function.Name
+				} else {
+					t.truncated = true
+				}
 			}
 			if tc.Function.Arguments != "" {
-				if len(entry.Arguments)+len(tc.Function.Arguments) <= h.maxBytes {
+				if totalArgs+len(tc.Function.Arguments) <= h.maxBytes {
 					entry.Arguments += tc.Function.Arguments
+					totalArgs += len(tc.Function.Arguments)
 				} else {
 					t.truncated = true
 				}

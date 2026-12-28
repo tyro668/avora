@@ -23,10 +23,12 @@ func (tree) awaitExit(cmd *exec.Cmd, limit time.Duration) bool {
 			}
 		}
 	}()
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
 	select {
 	case <-done:
 		return true
-	case <-time.After(limit):
+	case <-timer.C:
 		return false
 	}
 }

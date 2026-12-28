@@ -168,6 +168,9 @@ func (a *Adapter) Execute(ctx context.Context, r lmbp.TaskRun, out *backend.Emit
 			return nil, err
 		}
 	}
+	if strings.HasPrefix(model, "-") {
+		return nil, backend.Failure("BAD_REQUEST: invalid model id")
+	}
 	if err := writeInferenceAgent(w.Dir); err != nil {
 		return nil, err
 	}

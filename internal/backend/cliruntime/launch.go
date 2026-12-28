@@ -17,7 +17,7 @@ type LaunchSpec struct {
 	CmdLine string   // non-empty: pass verbatim (Windows only)
 }
 
-var cmdMeta = regexp.MustCompile(`([()\][%!^"` + "`" + `<>&|;, *?])`)
+var cmdMeta = regexp.MustCompile(`([()\][%!^"` + "`" + `<>&|;,=*?\t ])`)
 
 // cmdEscapeArg quotes one argument for a batch file run through
 // `cmd.exe /d /s /c "..."`: MSVCRT quoting first, then caret-escaping of cmd

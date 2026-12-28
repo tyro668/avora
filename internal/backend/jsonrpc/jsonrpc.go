@@ -33,14 +33,19 @@ type Message struct {
 	Error   *Error          `json:"error,omitempty"`
 }
 
+func hasID(id json.RawMessage) bool {
+	t := bytes.TrimSpace(id)
+	return len(t) > 0 && !bytes.Equal(t, []byte("null"))
+}
+
 // IsRequest: the peer asks us to do something and waits for an answer.
-func (m Message) IsRequest() bool { return m.Method != "" && len(m.ID) > 0 }
+func (m Message) IsRequest() bool { return m.Method != "" && hasID(m.ID) }
 
 // IsNotification: a method call without an ID.
-func (m Message) IsNotification() bool { return m.Method != "" && len(m.ID) == 0 }
+func (m Message) IsNotification() bool { return m.Method != "" && !hasID(m.ID) }
 
 // IsResponse: an answer to one of our requests.
-func (m Message) IsResponse() bool { return m.Method == "" && len(m.ID) > 0 }
+func (m Message) IsResponse() bool { return m.Method == "" && hasID(m.ID) }
 
 // IntID returns a numeric ID.
 func (m Message) IntID() (int, bool) {

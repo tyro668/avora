@@ -94,3 +94,19 @@ func TestFieldArgumentsPreserveJSONValues(t *testing.T) {
 		t.Fatalf("arguments changed: got %s, want %s", calls[0].Function.Arguments, want)
 	}
 }
+
+func TestResponseSchemaIsSingleLineForWindowsCmd(t *testing.T) {
+	for _, shape := range []ToolArgumentFormat{ObjectToolArguments, FieldListToolArguments} {
+		tools, err := SelectClientTools(lmbp.TaskRun{Tools: []lmbp.Tool{testSheetFunction()}}, shape)
+		if err != nil {
+			t.Fatal(err)
+		}
+		schema := tools.ResponseSchema()
+		if strings.ContainsAny(schema, "\r\n\t") {
+			t.Fatalf("shape %d: ResponseSchema must be single-line compact JSON for Windows .cmd argv, got %q", shape, schema)
+		}
+		if !json.Valid([]byte(schema)) {
+			t.Fatalf("shape %d: ResponseSchema is invalid JSON: %s", shape, schema)
+		}
+	}
+}

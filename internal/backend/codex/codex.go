@@ -70,7 +70,7 @@ func limitedEnvironment() []string {
 }
 
 func startCodex(ctx context.Context, bin string) (*codexRPC, func(), error) {
-	dir, err := os.MkdirTemp("", "avora-codex-*")
+	dir, err := cliruntime.Workspace("codex")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -323,7 +323,11 @@ func runCodexWithEffort(ctx context.Context, model string, msgs []lmbp.Message, 
 }
 
 func runCodexWithPreview(ctx context.Context, model string, msgs []lmbp.Message, bin, effort string, tools *backend.ClientTools, emitText func(string) error, preview func(kind, text string)) (*lmbp.Usage, error) {
-	s, closeFn, err := startCodex(ctx, bin)
+	path, err := resolveCodex(bin)
+	if err != nil {
+		return nil, err
+	}
+	s, closeFn, err := startCodex(ctx, path)
 	if err != nil {
 		return nil, err
 	}
@@ -397,9 +401,9 @@ func runCodexWithPreview(ctx context.Context, model string, msgs []lmbp.Message,
 	s.stateMu.Unlock()
 	var usage *lmbp.Usage
 	phase := map[string]string{}
-	buffers := map[string]string{}
-	sentForItem := map[string]string{}
-	var total int
+	buffers := map[string]*strings.Builder{}
+	sentForItem := map[string]*strings.Builder{}
+	var total, totalBuffered int
 	var finalSeen bool
 	emit := func(itemID, chunk string) error {
 		for len(chunk) > 0 {
@@ -408,6 +412,9 @@ func runCodexWithPreview(ctx context.Context, model string, msgs []lmbp.Message,
 				n = 32 << 10
 				for n > 0 && !utf8.RuneStart(chunk[n]) {
 					n--
+				}
+				if n == 0 {
+					n = 32 << 10
 				}
 			}
 			piece := chunk[:n]
@@ -418,16 +425,27 @@ func runCodexWithPreview(ctx context.Context, model string, msgs []lmbp.Message,
 			if err := emitText(piece); err != nil {
 				return err
 			}
-			sentForItem[itemID] += piece
+			sb := sentForItem[itemID]
+			if sb == nil {
+				sb = &strings.Builder{}
+				sentForItem[itemID] = sb
+			}
+			sb.WriteString(piece)
 			chunk = chunk[n:]
 		}
 		return nil
 	}
 	completeText := func(itemID, text string) error {
 		if text == "" {
-			text = buffers[itemID]
+			if b := buffers[itemID]; b != nil {
+				text = b.String()
+			}
 		}
-		remaining, ok := strings.CutPrefix(text, sentForItem[itemID])
+		sent := ""
+		if sb := sentForItem[itemID]; sb != nil {
+			sent = sb.String()
+		}
+		remaining, ok := strings.CutPrefix(text, sent)
 		if !ok {
 			return errors.New("Codex final output conflicted with streamed text")
 		}
@@ -457,11 +475,14 @@ func runCodexWithPreview(ctx context.Context, model string, msgs []lmbp.Message,
 					Phase string `json:"phase"`
 				} `json:"item"`
 			}
-			if json.Unmarshal(m.Params, &p) != nil || p.TurnID != started.Turn.ID {
-				continue
+			if err := json.Unmarshal(m.Params, &p); err != nil {
+				return nil, backend.Failure("PROTOCOL_MISMATCH: malformed Codex item/started event")
 			}
 			if !isInferenceItem(p.Item.Type) {
 				return nil, backend.Failure("POLICY_DENIED: Codex attempted a tool or action")
+			}
+			if p.TurnID != started.Turn.ID {
+				continue
 			}
 			phase[p.Item.ID] = p.Item.Phase
 		case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
@@ -485,10 +506,16 @@ func runCodexWithPreview(ctx context.Context, model string, msgs []lmbp.Message,
 			if json.Unmarshal(m.Params, &p) != nil || p.TurnID != started.Turn.ID {
 				continue
 			}
-			buffers[p.ItemID] += p.Delta
-			if len(buffers[p.ItemID]) > 10<<20 {
+			totalBuffered += len(p.Delta)
+			if totalBuffered > 10<<20 {
 				return nil, backend.Failure("OUTPUT_LIMIT_EXCEEDED")
 			}
+			b := buffers[p.ItemID]
+			if b == nil {
+				b = &strings.Builder{}
+				buffers[p.ItemID] = b
+			}
+			b.WriteString(p.Delta)
 			if phase[p.ItemID] == "final_answer" {
 				if err := emit(p.ItemID, p.Delta); err != nil {
 					return nil, err
@@ -506,11 +533,14 @@ func runCodexWithPreview(ctx context.Context, model string, msgs []lmbp.Message,
 					Text  string `json:"text"`
 				} `json:"item"`
 			}
-			if json.Unmarshal(m.Params, &p) != nil || p.TurnID != started.Turn.ID {
-				continue
+			if err := json.Unmarshal(m.Params, &p); err != nil {
+				return nil, backend.Failure("PROTOCOL_MISMATCH: malformed Codex item/completed event")
 			}
 			if !isInferenceItem(p.Item.Type) {
 				return nil, backend.Failure("POLICY_DENIED: Codex completed a tool or action")
+			}
+			if p.TurnID != started.Turn.ID {
+				continue
 			}
 			if p.Item.Type != "agentMessage" {
 				continue

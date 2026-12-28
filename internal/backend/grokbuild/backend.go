@@ -182,8 +182,8 @@ func (a *Adapter) Execute(ctx context.Context, r lmbp.TaskRun, out *backend.Emit
 	if err != nil {
 		return nil, err
 	}
-	if tools != nil {
-		o.Args = append(o.Args, "--json-schema", tools.ResponseSchema())
+	if strings.HasPrefix(r.Model, "-") {
+		return nil, backend.Failure("BAD_REQUEST: invalid model id")
 	}
 	if err = os.WriteFile(prompt, []byte(input), 0600); err != nil {
 		return nil, err
@@ -193,6 +193,9 @@ func (a *Adapter) Execute(ctx context.Context, r lmbp.TaskRun, out *backend.Emit
 	// outside the allowlist: the resulting toolset is empty.
 	// The stream also verifies that no tools were actually exposed.
 	o.Args = append(o.Args, "--agent", agent, "--tools", "read_file", "--disallowed-tools", "read_file,search_tool,use_tool", "--no-plan", "--no-subagents", "--disable-web-search", "--permission-mode", "dontAsk", "--sandbox", "read-only", "--max-turns", "1", "--verbatim", "--model", r.Model, "--output-format", "streaming-json", "--prompt-file", prompt)
+	if tools != nil {
+		o.Args = append(o.Args, "--json-schema", tools.ResponseSchema())
+	}
 	if effort != "" {
 		o.Args = append(o.Args, "--reasoning-effort", effort)
 	}
@@ -262,7 +265,7 @@ func (s *stream) consume(line []byte) error {
 			return backend.Failure("POLICY_DENIED: Grok sent a tool inventory without a tools list")
 		}
 		if len(*e.Tools) > 0 {
-			return backend.Failure("POLICY_DENIED: Grok exposed tools despite the inference-only policy: " + strings.Join(*e.Tools, ", "))
+			return backend.Failure("POLICY_DENIED: Grok exposed tools despite the inference-only policy")
 		}
 		s.manifest = true
 		return nil

@@ -1,10 +1,16 @@
 package backend
 
 import (
+	"bytes"
 	"strings"
 
 	"github.com/tyro668/avora/internal/lmbp"
 )
+
+func hasToolChoice(raw []byte) bool {
+	t := bytes.TrimSpace(raw)
+	return len(t) > 0 && !bytes.Equal(t, []byte("null"))
+}
 
 func (r *Registry) CheckRequest(a Config, run lmbp.TaskRun) *lmbp.ErrorBody {
 	caps := r.Capabilities(a)
@@ -22,7 +28,7 @@ func (r *Registry) CheckRequest(a Config, run lmbp.TaskRun) *lmbp.ErrorBody {
 		}
 	}
 	supportsTools := Has(caps, lmbp.ModelCapTools)
-	if (len(run.Tools) > 0 || len(run.ToolChoice) > 0) && !supportsTools {
+	if (len(run.Tools) > 0 || hasToolChoice(run.ToolChoice)) && !supportsTools {
 		return unsupported("model does not support tools")
 	}
 	for _, m := range run.Messages {
@@ -35,6 +41,8 @@ func (r *Registry) CheckRequest(a Config, run lmbp.TaskRun) *lmbp.ErrorBody {
 				return unsupported("model does not accept images")
 			case p.ImageURL != nil && d.InlineImagesOnly && !strings.HasPrefix(p.ImageURL.URL, "data:"):
 				return unsupported(d.Name + " accepts inline (data:) images only")
+			case p.ImageURL != nil && !strings.HasPrefix(p.ImageURL.URL, "https://") && !strings.HasPrefix(p.ImageURL.URL, "data:"):
+				return &lmbp.ErrorBody{Code: lmbp.ErrBadRequest, Message: "image_url must use https:// or data: URI"}
 			case p.InputAudio != nil && (!Has(caps, lmbp.ModelCapAudio) || !d.Audio):
 				return unsupported("model does not accept audio")
 			}

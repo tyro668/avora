@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -151,9 +150,8 @@ func safeURL(raw string) error {
 	if u.Scheme != "http" {
 		return errors.New("HTTPS required")
 	}
-	ip := net.ParseIP(u.Hostname())
-	if ip == nil || !ip.IsLoopback() {
-		return errors.New("plain HTTP is permitted only for a loopback IP")
+	if !lmbp.IsLoopbackHost(u.Hostname()) {
+		return errors.New("plain HTTP is permitted only for a loopback host")
 	}
 	return nil
 }

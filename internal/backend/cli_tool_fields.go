@@ -8,20 +8,7 @@ import (
 
 // A closed schema can carry arbitrary tool objects as key/value entries. Strings
 // (including scripts) stay ordinary JSON values throughout the model's response.
-const argumentFieldDefinitions = `{
-  "argumentObject": {
-    "type":"object","additionalProperties":false,"required":["fields"],
-    "properties":{"fields":{"type":"array","items":{
-      "type":"object","additionalProperties":false,"required":["key","value"],
-      "properties":{"key":{"type":"string"},"value":{"$ref":"#/$defs/argumentValue"}}
-    }}}
-  },
-  "argumentValue":{"anyOf":[
-    {"type":"string"},{"type":"number"},{"type":"boolean"},{"type":"null"},
-    {"type":"array","items":{"$ref":"#/$defs/argumentValue"}},
-    {"$ref":"#/$defs/argumentObject"}
-  ]}
-}`
+const argumentFieldDefinitions = `{"argumentObject":{"type":"object","additionalProperties":false,"required":["fields"],"properties":{"fields":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["key","value"],"properties":{"key":{"type":"string"},"value":{"$ref":"#/$defs/argumentValue"}}}}}},"argumentValue":{"anyOf":[{"type":"string"},{"type":"number"},{"type":"boolean"},{"type":"null"},{"type":"array","items":{"$ref":"#/$defs/argumentValue"}},{"$ref":"#/$defs/argumentObject"}]}}`
 
 func decodeFieldArguments(raw json.RawMessage) (json.RawMessage, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -100,6 +101,8 @@ func Open(path string) (*Log, error) {
 			}
 		} else if !errors.Is(err, os.ErrExist) {
 			return nil, err
+		} else if runtime.GOOS != "windows" {
+			_ = os.Chmod(abs, 0600)
 		}
 		file := filepath.ToSlash(abs)
 		if !strings.HasPrefix(file, "/") {

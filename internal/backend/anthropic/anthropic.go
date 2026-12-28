@@ -49,7 +49,7 @@ func anthropicContent(c lmbp.Content) ([]map[string]any, error) {
 				out = append(out, map[string]any{"type": "image", "source": map[string]any{"type": "url", "url": p.ImageURL.URL}})
 			}
 		default:
-			return nil, backend.Failure("CAPABILITY_UNSUPPORTED: Anthropic adapter does not accept " + p.Type)
+			return nil, backend.Failure("CAPABILITY_UNSUPPORTED: Anthropic adapter does not accept this content part type")
 		}
 	}
 	return out, nil
@@ -77,11 +77,11 @@ func anthropicRequest(model string, run lmbp.TaskRun, a backend.Config) (map[str
 				return nil, err
 			}
 			for _, tc := range m.ToolCalls {
-				input := json.RawMessage(tc.Function.Arguments)
-				if !json.Valid(input) {
-					input = json.RawMessage("{}")
+				input := bytes.TrimSpace([]byte(tc.Function.Arguments))
+				if len(input) == 0 || input[0] != '{' || !json.Valid(input) {
+					input = []byte("{}")
 				}
-				blocks = append(blocks, map[string]any{"type": "tool_use", "id": tc.ID, "name": tc.Function.Name, "input": input})
+				blocks = append(blocks, map[string]any{"type": "tool_use", "id": tc.ID, "name": tc.Function.Name, "input": json.RawMessage(input)})
 			}
 			if len(blocks) > 0 {
 				add(m.Role, blocks)
@@ -119,7 +119,7 @@ func anthropicRequest(model string, run lmbp.TaskRun, a backend.Config) (map[str
 		}
 		payload["tools"] = tools
 	}
-	if len(run.ToolChoice) > 0 {
+	if tc := bytes.TrimSpace(run.ToolChoice); len(tc) > 0 && !bytes.Equal(tc, []byte("null")) {
 		var s string
 		var obj struct {
 			Function struct {
@@ -127,9 +127,11 @@ func anthropicRequest(model string, run lmbp.TaskRun, a backend.Config) (map[str
 			} `json:"function"`
 		}
 		switch {
-		case json.Unmarshal(run.ToolChoice, &s) == nil:
-			payload["tool_choice"] = map[string]map[string]string{"auto": {"type": "auto"}, "required": {"type": "any"}, "none": {"type": "none"}}[s]
-		case json.Unmarshal(run.ToolChoice, &obj) == nil && obj.Function.Name != "":
+		case json.Unmarshal(tc, &s) == nil:
+			if mapped, ok := map[string]map[string]string{"auto": {"type": "auto"}, "required": {"type": "any"}, "none": {"type": "none"}}[s]; ok {
+				payload["tool_choice"] = mapped
+			}
+		case json.Unmarshal(tc, &obj) == nil && obj.Function.Name != "":
 			payload["tool_choice"] = map[string]string{"type": "tool", "name": obj.Function.Name}
 		}
 	}

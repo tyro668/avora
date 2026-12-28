@@ -344,7 +344,7 @@ func retryCleanupLocked() {
 		runtime.cleanErrs = nil
 		return
 	}
-	left, errs := runCleanup(runtime.dir, runtime.local.PendingCleanup)
+	left, errs := cleanupExcept(runtime.dir, runtime.local.PendingCleanup, runtime.local)
 	runtime.cleanErrs = errs
 	if len(left) == len(runtime.local.PendingCleanup) {
 		return
@@ -473,6 +473,7 @@ func start(raw string) string {
 		// restart can reopen audit.db (WAL switch needs the file unlocked)
 		runtime.audit, runtime.auditStop = al, func() { acancel(); <-retired }
 	}
+	runtime.storageWarn = ""
 	runtime.dir, runtime.local = dir, id
 	runtime.uncertain, runtime.keepClosed, runtime.landed = false, nil, nil
 	runtime.leftovers = cleanupOrphans(dir, id) // e.g. a pairing whose identity.json write failed

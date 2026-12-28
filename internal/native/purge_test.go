@@ -3,9 +3,10 @@ package native
 import (
 	"context"
 	"encoding/json"
-	"github.com/tyro668/avora/internal/audit"
 	"testing"
 	"time"
+
+	"github.com/tyro668/avora/internal/audit"
 )
 
 func TestStrictPurgeScope(t *testing.T) {

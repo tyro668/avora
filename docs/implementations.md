@@ -48,7 +48,7 @@ spec/validate.sh
 
 ### 发布工作流的管理前提
 
-`desktop-release.yml` 仅允许 `v*` 标签的 push 事件进入 `desktop-signing` 环境触发签名与发布，手动构建、分支及 PR 仅使用无秘密的 `desktop-unsigned` 环境做无正式签名的构建。管理员必须在 GitHub 为 `v*` 开启受限标签规则，并在 `desktop-signing` 环境配置仅允许 `v*` 标签部署与人工审批（工作流不依赖对 tag ruleset 不生效的 `github.ref_protected`），所有证书及公证凭据只放在该环境，不放在组织或仓库层；`desktop-unsigned` 不放秘密。没有平台保护时不得把工作流本身当作唯一信任边界。受保护版本缺少证书会失败，不回退为无签名发布。可用 PyYAML 运行 `python3 scripts/test-release-policy.py` 验证版本解析和基本门禁，这不代替真实 Actions、签名和公证验收。
+推送任意新 tag 会触发 `desktop-release.yml`，全量检查、平台构建和产物校验都成功后自动公开发布，详情见[构建与发布](release.md)。不读取正式签名凭据；请限制标签推送权限。手动、分支与 PR 构建不发布。可用 PyYAML 运行 `python3 scripts/test-release-policy.py` 验证版本解析和发布条件，这不代替真实 Actions 和安装验收。
 
 ### 集成边界
 

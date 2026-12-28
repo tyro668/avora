@@ -6,15 +6,18 @@
 
 | 触发方式 | 行为 |
 |---|---|
-| 推送受保护的 `v*` tag（如 `v2.1.11`、`v2.2.0-beta.1`） | 构建 macOS + Windows 并发布 GitHub Release（含 `-` 自动标为 prerelease） |
+| 推送任意新 tag（含 `v2.1.23`、`2.2.0-beta.1`、`build/demo`） | 构建 macOS、Windows 和 CLI，全部验证通过后以原 tag 自动公开发布 GitHub Release。删除 tag 不构建。 |
 | 手动触发（`workflow_dispatch`） | 仅构建并上传 Artifact，可自定义版本号及是否跳过快速测试 |
-| PR（含 SDK、示例、协议、Go 依赖和打包文件）或 `ci-*` / `ci/**` 分支 | 仅构建验证，不创建 Release |
+| PR（含 SDK、示例、协议、Go 依赖和打包文件）、`main`、`ci-*` / `ci/**` 分支 | 仅构建验证，不创建 Release |
 
-推送 tag 发版（版本号自动取 tag 去掉 `v`，同时注入 `--build-name` 与 `AVORA_VERSION`）：
+新 tag 应指向含本工作流的提交。每次单独推送一个 tag（GitHub 一次推送超过 3 个 tag 不产生 tag push 事件）。以下假设 GitHub 远端名为 `github`：
 
 ```sh
-git tag v2.1.11 && git push origin v2.1.11
+git tag -a v2.1.23 -m 'Avora 2.1.23'
+git push github refs/tags/v2.1.23
 ```
+
+`[v]x.y.z[-pre]` 标签去掉 `v` 后作为 `--build-name` 与 `AVORA_VERSION`，含预发布后缀时公开为 prerelease。其他 tag 仍按原名发布，但用 `desktop/pubspec.yaml` 版本构建，避免把标签原文传给 shell、安装器或文件路径。手动版本须符合上述格式。版本最多 96 字符，主、次、修订号各不超过 65535。
 
 ## LMBP 2.0 升级
 
@@ -31,6 +34,7 @@ LMBP 2.0 不兼容 1.x 且无降级模式：网关（参考网关或各语言 SD
 |---|---|
 | macOS（universal: arm64 + x86_64） | `Avora-<ver>-macos-universal.dmg`、`Avora-<ver>-macos-universal.zip` |
 | Windows x64 | `Avora-<ver>-windows-x64-setup.exe`（Inno Setup 用户级安装）、`Avora-<ver>-windows-x64.zip`（便携版） |
+| 独立 CLI | `avora-cli-<ver>-<os>-<arch>`：Linux、macOS（darwin）为 `.tar.gz`，Windows 为 `.zip`；均有 amd64 和 arm64 |
 | 校验文件 | `SHA256SUMS.txt` |
 
 打包布局：Go 共享库位于 `Avora.app/Contents/Frameworks/libavora.dylib`（Windows 为 `Avora.exe` 同目录 `avora.dll`）；内置 CLI 为 `Contents/MacOS/avora-cli` / `avora-cli.exe`。
@@ -52,17 +56,11 @@ $env:CGO_ENABLED = '1'
 
 调试模式启动：macOS `./scripts/debug-macos.sh`，Windows `.\scripts\debug-windows.ps1`。
 
-## 代码签名与公证（受保护的 desktop-signing 环境）
+## 发布检查与签名
 
-| Secret | 说明 |
-|---|---|
-| `MACOS_CERT_P12` / `MACOS_CERT_PASSWORD` / `MACOS_SIGN_IDENTITY` | Developer ID Application 证书（base64）、密码与身份名 |
-| `APPLE_ID` / `APPLE_TEAM_ID` / `APPLE_APP_PASSWORD` | `notarytool` 公证凭据（需同时配置上述 macOS 签名项） |
-| `WINDOWS_CERT_PFX` / `WINDOWS_CERT_PASSWORD` | Windows 代码签名证书（base64）与密码 |
+GitHub 构建不读取正式签名凭据，不要求签名环境或人工审批。macOS 使用 ad-hoc 签名，不做 Apple 公证；Windows 不做 Authenticode 签名。本地脚本仍可选择签名和公证。
 
-受保护版本必须同时提供两个平台的签名证书。仅在公证凭据齐全时执行公证及 staple。手动、普通分支、PR 或非 `v*` 标签构建不读取正式凭据，macOS 使用 ad-hoc 签名、Windows 不签名，均不创建正式发布。仅允许 `x.y.z[-pre]`，不支持 `+` 构建元数据。
-
-管理员需配置 `v*` 标签保护规则，并在 GitHub `desktop-signing` 环境中启用仅允许 `v*` 标签部署的白名单策略与人工审批（工作流不依赖对 tag ruleset 恒为 false 的 `github.ref_protected`，而由 `desktop-signing` 环境策略执行平台级保护），不得把凭据放在仓库/组织级别；`desktop-unsigned` 必须无秘密。将 `checks` 设为合并前必过。手动开关仅控制额外快速测试，不关闭独立验证作业。Action 的 SHA、工具及依赖更新需单独复核；Windows 优先使用运行器预装工具。发布前仍需在干净运行器上校验签名、时间戳、双架构 `@rpath/libavora.dylib` 和最低支持系统启动。
+`checks`（包含 `scripts/verify-all.sh` 和并发回归）与各平台只读构建并行。手动开关仅控制额外快速测试。所有作业成功后，`checksums` 核对 10 个文件并生成 `SHA256SUMS.txt`。只有 tag push 的 `release` 作业有写权限，仅下载构建产物，复核校验和后发布。请限制能推送标签的人员，下载后先核对校验和；校验和不等同于发布者身份签名。
 
 ## 未签名构建的注意事项
 

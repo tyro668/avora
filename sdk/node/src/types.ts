@@ -54,6 +54,20 @@ export interface ChatRequest {
   /** Only n=1 is supported. */
   n?: 1;
   stream?: boolean;
+  /** Only neutral defaults are accepted for these output controls (§16.5). */
+  response_format?: { type: 'text' } | null;
+  logprobs?: false | null;
+  presence_penalty?: 0 | null;
+  frequency_penalty?: 0 | null;
+  logit_bias?: Record<string, never> | null;
+  modalities?: ['text'] | null;
+  /** Unsupported output controls: omit or send null, never silently applied. */
+  seed?: null;
+  parallel_tool_calls?: null;
+  top_logprobs?: null;
+  reasoning_effort?: null;
+  prediction?: null;
+  audio?: null;
   /** Sealed request (sealE2EERequest().jwe); messages/tools must then be empty. */
   lmbp_e2ee?: string;
 }
@@ -86,6 +100,12 @@ export interface MessagesRequest {
   temperature?: number; top_p?: number;
   /** Up to 4 stop sequences. */
   stop_sequences?: string[];
+  /** Unsupported output controls: only disabled thinking or null (§16.5). */
+  thinking?: { type: 'disabled' } | null;
+  top_k?: null;
+  container?: null;
+  output_format?: null;
+  output_config?: null;
   stream?: boolean;
 }
 export interface Message {

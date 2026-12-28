@@ -1,9 +1,10 @@
 package gateway
 
 import (
-	"github.com/tyro668/avora/internal/lmbp"
 	"testing"
 	"time"
+
+	"github.com/tyro668/avora/internal/lmbp"
 )
 
 // Use the existing official loopback test rig. Neither hello resumes the other.

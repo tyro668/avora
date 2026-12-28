@@ -46,14 +46,15 @@ type dstate struct {
 	// consumer...) whose device may still send frames. Those late frames
 	// are ACKed so the device frees its resume buffer and flow credit;
 	// the entry goes when the device's terminal frame arrives (bounded).
-	reclaimed  map[string]int64 // task id → highest seq ACKed
+	reclaimed  map[string]int64 // task id → highest seq ACKed, or -1 for discard without ACK
 	reclaimedQ []string
 	slots      int
 	// ready: the current connection's welcome was sent and its sender and
 	// resume state are installed. Only then is the device routable. Review9 P2-6.
-	ready    bool
-	slotWait []chan struct{}
-	dropped  bool
+	ready      bool
+	activating chan struct{} // non-nil only while publishing welcome and the sender
+	slotWait   []chan struct{}
+	dropped    bool
 
 	// ackMu serializes task.ack writes; ackSent is the highest seq ACKed
 	// per task. ACKs are decided on several goroutines (read loop, local
@@ -90,6 +91,18 @@ func (ds *dstate) forgetAck(taskID string) {
 
 func (ds *dstate) connected() bool {
 	ds.mu.Lock()
+	// The device can already have received welcome when the writer has
+	// not returned yet. Rendezvous with that generation, never under locks
+	// and never wait indefinitely for a stalled socket or retransmission.
+	if ch := ds.activating; ch != nil && !ds.ready && !ds.dropped {
+		ds.mu.Unlock()
+		select {
+		case <-ch:
+		case <-time.After(300 * time.Millisecond):
+		}
+		ds.mu.Lock()
+	}
+
 	defer ds.mu.Unlock()
 	return ds.conn != nil && !ds.dropped && ds.ready
 }
@@ -396,6 +409,7 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 	prevConn := ds.conn
 	ds.gen++
 	gen := ds.gen
+	ds.activating = nil
 	ds.ready = false // not routable until welcome, sender and resume state are in place
 	ds.conn, ds.wmu = conn, wmu
 	ds.models, ds.modelCapMap, ds.modelNames, ds.caps, ds.maxConc, ds.tokenExp = hello.Models, hello.ModelCapabilities, cleanNames(hello.ModelNames, hello.Models), caps, conc, claims.Exp
@@ -487,11 +501,18 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 	// newer handshake may already own) and a superseded handshake installs
 	// no sender over the newer one.
 	ds.mu.Lock()
-	current := ds.gen == gen && !ds.dropped
-	ds.mu.Unlock()
-	if !current {
+	if ds.gen != gen || ds.dropped {
+		ds.mu.Unlock()
 		return
 	}
+	published := make(chan struct{})
+	ds.activating = published
+	ds.mu.Unlock()
+	defer func() {
+		if published != nil {
+			close(published)
+		}
+	}()
 	wenv, _ := json.Marshal(lmbp.Envelope{V: lmbp.Version, Type: lmbp.TypeWelcome, ID: env.ID, Data: wb})
 	if write(wenv) != nil {
 		return
@@ -508,16 +529,21 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 		for _, rt := range resumeTasks {
 			_ = ds.out.Retransmit(rt.TaskID, deviceRecv[rt.TaskID])
 		}
-		g.cfg.Logger.Printf("device %s resumed %d task(s)", dev.ID, len(resumeTasks))
-	} else {
-		g.cfg.Logger.Printf("device %s (tenant %s) online, models=%v caps=%v conc=%d", dev.ID, dev.TenantID, hello.Models, caps, conc)
 	}
 	ds.mu.Lock()
 	if ds.gen == gen && !ds.dropped {
+		ds.activating = nil
 		ds.ready = true  // now new requests may be routed here
 		ds.grantLocked() // a reconnect with a higher max_concurrency starts queued requests
 	}
 	ds.mu.Unlock()
+	close(published)
+	published = nil
+	if resumed {
+		g.cfg.Logger.Printf("device %s resumed %d task(s)", dev.ID, len(resumeTasks))
+	} else {
+		g.cfg.Logger.Printf("device %s (tenant %s) online, models=%v caps=%v conc=%d", dev.ID, dev.TenantID, hello.Models, caps, conc)
+	}
 	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(time.Now().Add(60 * time.Second)) })
 	go func() {
 		t := time.NewTicker(g.cfg.PingInterval)
@@ -686,7 +712,7 @@ func (g *Gateway) onDeviceData(ds *dstate, in lmbp.Envelope, size int) bool {
 		ds.mu.Lock()
 		acked, late := ds.reclaimed[in.TaskID]
 		if late {
-			if in.Seq > acked {
+			if acked >= 0 && in.Seq > acked {
 				ds.reclaimed[in.TaskID] = in.Seq
 			}
 			if in.Type == lmbp.TypeTaskDone || in.Type == lmbp.TypeTaskError {
@@ -695,7 +721,7 @@ func (g *Gateway) onDeviceData(ds *dstate, in lmbp.Envelope, size int) bool {
 		}
 		ds.mu.Unlock()
 		if late { // ended here, still running there: release its credit
-			if in.Seq > acked {
+			if acked >= 0 && in.Seq > acked {
 				ds.sendAck(in.TaskID, in.Seq)
 			}
 			return true

@@ -89,8 +89,9 @@ type ctask struct {
 	// is reclaimed only after that AND every frame up to it is acked; an
 	// ACK of the last content chunk alone must not reclaim it (the
 	// terminal frame would then be re-sent from seq 1 and be dropped).
-	terminal bool
-	cancel   context.CancelFunc
+	terminal   bool
+	abortDrain *time.Timer // only for a gateway rejection that prevents cumulative ACKs
+	cancel     context.CancelFunc
 }
 
 // replaySkew tolerates whole-second iat truncation and sub-second clock
@@ -405,6 +406,9 @@ func (c *Client) writeOn(gen uint64, conn *websocket.Conn, e lmbp.Envelope) bool
 // resetLocked aborts all local task state (the gateway did not resume us).
 func (c *Client) resetLocked() {
 	for _, t := range c.tasks {
+		if t.abortDrain != nil {
+			t.abortDrain.Stop()
+		}
 		if t.cancel != nil {
 			t.cancel()
 		}
@@ -516,9 +520,7 @@ func (c *Client) session(ctx context.Context, ready chan<- error) error {
 				if t.cancel != nil {
 					t.cancel()
 				}
-				delete(c.tasks, id)
-				c.out.Forget(id)
-				c.in.Forget(id)
+				c.forgetLocked(t)
 			}
 		}
 		c.in.ResetWindows()
@@ -627,8 +629,17 @@ func (c *Client) session(ctx context.Context, ready chan<- error) error {
 	}
 }
 
-// unknown_task means the gateway has no consumer for this stream. In
-// particular it will never ACK a terminal; release both windows now.
+// forgetLocked releases both windows. Call only for the current task, with c.mu held.
+func (c *Client) forgetLocked(t *ctask) {
+	if t.abortDrain != nil {
+		t.abortDrain.Stop()
+	}
+	t.finished = true
+	delete(c.tasks, t.id)
+	c.out.Forget(t.id)
+	c.in.Forget(t.id)
+}
+
 func (c *Client) cancelTask(id, reason string) {
 	c.mu.Lock()
 	t := c.tasks[id]
@@ -637,17 +648,31 @@ func (c *Client) cancelTask(id, reason string) {
 		return
 	}
 	cancel, collecting := t.cancel, !t.started && !t.finished
-	forgotten := reason == "unknown_task"
-	if forgotten {
-		t.finished = true
-		delete(c.tasks, id)
-		c.out.Forget(id)
-		c.in.Forget(id)
+	switch reason {
+	case "unknown_task":
+		// The gateway has no consumer. Never send a terminal back (§8.6 N3).
+		c.forgetLocked(t)
+		collecting = false
+	case "protocol_error", "internal_error":
+		// N1 still calls for a CANCELLED terminal. Unlike normal cancellations,
+		// rejected or non-durable frames may never receive a cumulative ACK.
+		// Allow the reply to flush, but bound the wait if credit is exhausted.
+		if t.terminal {
+			c.forgetLocked(t)
+		} else if t.abortDrain == nil {
+			t.abortDrain = time.AfterFunc(5*time.Second, func() {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				if c.tasks[id] == t {
+					c.forgetLocked(t)
+				}
+			})
+		}
 	}
 	c.mu.Unlock()
 	if cancel != nil {
 		cancel()
-	} else if collecting && !forgotten {
+	} else if collecting {
 		c.finish(t, nil, &lmbp.ErrorBody{Code: lmbp.ErrCancelled, Message: "cancelled"})
 	}
 }
@@ -668,13 +693,11 @@ func (c *Client) onAck(taskID string, seq int64) {
 	c.reclaimLocked(taskID)
 }
 
-// reclaimLocked forgets a task whose terminal frame is enqueued and acked.
+// Reclaim after the terminal and its ACK, or a definitive rejection by the gateway.
 func (c *Client) reclaimLocked(taskID string) {
 	if t := c.tasks[taskID]; t != nil && t.terminal {
-		if n, _ := c.out.Unacked(taskID); n == 0 {
-			delete(c.tasks, taskID)
-			c.out.Forget(taskID)
-			c.in.Forget(taskID)
+		if n, _ := c.out.Unacked(taskID); n == 0 || t.abortDrain != nil {
+			c.forgetLocked(t)
 		}
 	}
 }

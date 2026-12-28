@@ -47,7 +47,7 @@ type gtask struct {
 	pendingCancel     string      // control frames must not overtake task.run
 	devTerminal       atomic.Bool // the device sent its terminal frame
 	aggBytes          int         // output bytes received so far (under mu)
-	storeFailed       atomic.Bool // ended because output could not be persisted: never ACK unpersisted frames
+	suppressACK       atomic.Bool // invalid or non-durable output: no ACK across the rejected sequence
 	ctx               context.Context
 	stop              context.CancelFunc
 	mu                sync.Mutex
@@ -224,6 +224,7 @@ func (t *gtask) onDeviceFrame(in lmbp.Envelope) {
 			why = t.checkDeltaLocked(data)
 		}
 		if why != "" {
+			t.suppressACK.Store(true)
 			t.mu.Unlock()
 			t.g.cfg.Logger.Printf("lmbp: task %s: %s", t.id, why)
 			t.abort("protocol_error", lmbp.ErrInternal, "device sent an invalid delta: "+why)
@@ -266,7 +267,7 @@ func (t *gtask) onDeviceFrame(in lmbp.Envelope) {
 		if err := t.g.cfg.Store.FinishTask(ctx, ev, state); err != nil {
 			t.g.cfg.Logger.Printf("lmbp: task %s: persisting terminal event and state for seq %d failed: %v (not acknowledged)", t.id, in.Seq, err)
 			t.sendCancel("internal_error")
-			t.storeFailed.Store(true)
+			t.suppressACK.Store(true)
 			t.commitLocal(lmbp.ErrInternal, "gateway could not persist task output", false)
 			return
 		}
@@ -301,7 +302,7 @@ func (t *gtask) onDeviceFrame(in lmbp.Envelope) {
 // gets INTERNAL instead of a result the gateway could not make durable.
 func (t *gtask) persistFailed(seq int64, what string, err error) {
 	t.g.cfg.Logger.Printf("lmbp: task %s: persisting %s for seq %d failed: %v (not acknowledged)", t.id, what, seq, err)
-	t.storeFailed.Store(true)
+	t.suppressACK.Store(true)
 	t.abort("internal_error", lmbp.ErrInternal, "gateway could not persist task output")
 }
 
@@ -506,13 +507,18 @@ func (t *gtask) finishWith(state string, fromDevice, _ bool) {
 			// there); none falls in between. Review8 P2-a.
 			ds.mu.Lock()
 			in = ds.in
-			if in != nil && !t.storeFailed.Load() {
+			if in != nil && !t.suppressACK.Load() {
 				late = in.Recv(t.id)
 			}
 			delete(ds.tasks, t.id)
 			// A task cancelled before dispatch has no peer to send a terminal.
-			if handedOff && !t.storeFailed.Load() && !t.devTerminal.Load() {
-				ds.reclaimLocked(t.id, late)
+			if handedOff && !t.devTerminal.Load() {
+				if t.suppressACK.Load() {
+					// Already cancelled: drain in-flight frames without ACKing a rejected sequence.
+					ds.reclaimLocked(t.id, -1)
+				} else {
+					ds.reclaimLocked(t.id, late)
+				}
 			}
 			ds.mu.Unlock()
 			t.mu.Lock()

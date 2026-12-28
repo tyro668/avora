@@ -56,7 +56,9 @@ func validatePolicy(p *Policy) error {
 		return fmt.Errorf("max_concurrency %d out of range: LMBP allows 1-%d (0 = default)", p.MaxConcurrency, lmbp.MaxConcurrency)
 	}
 	for _, e := range p.Allow {
-		if e == "" || len(e) > 200 || (e != "*" && !strings.Contains(e, "/")) {
+		// The entry includes the adapter prefix. Count code points, as in
+		// checkPublishedIDs, so every published model can be granted exactly.
+		if lmbp.ValidModelID(e) != nil || (e != "*" && !strings.Contains(e, "/")) {
 			return fmt.Errorf("invalid allow entry %q", e)
 		}
 	}

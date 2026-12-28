@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -166,5 +167,35 @@ func TestStatusConnectionsAndFlatPrimary(t *testing.T) {
 	}
 	if s := x.Status(); s["tenant"] != "beta" || s["connections_total"] != 1 {
 		t.Fatalf("after remove %v", s)
+	}
+}
+
+func TestAllowPublishedModelIDBoundaries(t *testing.T) {
+	for _, unit := range []string{"x", "模", "𠀀"} {
+		model := strings.Repeat(unit, lmbp.MaxModelIDChars-2)
+		entry := "a/" + model
+		p := &Policy{Allow: []string{entry}}
+		if err := checkPublishedIDs("a", []string{model}); err != nil {
+			t.Fatal(err)
+		}
+		if err := validatePolicy(p); err != nil {
+			t.Errorf("policy rejected publishable ID (%s): %v", unit, err)
+		}
+		if !p.allows(entry) || p.allows("b/"+model) {
+			t.Fatal("wrong grant")
+		}
+		if validatePolicy(&Policy{Allow: []string{entry + unit}}) == nil {
+			t.Fatal("accepted oversized ID")
+		}
+	}
+	for _, entry := range []string{"a/with space", "a/\xff", "", "missing-adapter"} {
+		if validatePolicy(&Policy{Allow: []string{entry}}) == nil {
+			t.Errorf("accepted invalid entry %q", entry)
+		}
+	}
+	for _, entry := range []string{"*", "a/*", "a/nested/model"} {
+		if err := validatePolicy(&Policy{Allow: []string{entry}}); err != nil {
+			t.Error(err)
+		}
 	}
 }

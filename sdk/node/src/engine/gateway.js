@@ -313,7 +313,7 @@ export class Gateway {
     const now = Date.now();
     let m = this.pending.get(tenant);
     if (!m) this.pending.set(tenant, (m = new Map()));
-    for (const [h, at] of m) if (now > at) m.delete(h);
+    for (const [h, at] of m) if (now >= at) m.delete(h);
     if (m.size >= LIMITS.maxPendingPerTenant) return false;
     m.set(hash, expires);
     return true;
@@ -344,7 +344,7 @@ export class Gateway {
     if (!this.allowAttempt(tenant, owner)) return { error: { status: 429, code: 'RATE_LIMITED', message: 'too many failed codes; wait a minute' } };
     const code = normCode(userCode);
     const d = code ? this.store.deviceAuthByUserCode(tenant, code) : null;
-    if (!d || d.status !== 'pending' || Date.now() > d.expires) {
+    if (!d || d.status !== 'pending' || Date.now() >= d.expires) {
       this.recordFailure(tenant, owner);
       return { error: { status: 404, code: 'BAD_REQUEST', message: 'code invalid, expired or already used' } };
     }
@@ -373,8 +373,8 @@ export class Gateway {
     const code = normCode(userCode);
     const d = code ? this.store.deviceAuthByUserCode(tenant, code) : null;
     // §19: a declined pairing cannot be overridden by a later approval.
-    if (d && d.status === 'denied' && Date.now() <= d.expires) return fail(403, 'CONSENT_DENIED', 'pairing consent was denied for this code');
-    if (!d || d.status !== 'pending' || Date.now() > d.expires) return fail(404, 'BAD_REQUEST', 'code invalid, expired or already used');
+    if (d && d.status === 'denied' && Date.now() < d.expires) return fail(403, 'CONSENT_DENIED', 'pairing consent was denied for this code');
+    if (!d || d.status !== 'pending' || Date.now() >= d.expires) return fail(404, 'BAD_REQUEST', 'code invalid, expired or already used');
     if (jkt && jkt !== L.thumbprint(d.pub)) return fail(409, 'FORBIDDEN', 'device key thumbprint does not match the pairing request');
     return { d: this.decide(d, tenant, owner, deny) };
   }
@@ -413,7 +413,7 @@ export class Gateway {
         if (this.jtis.has(pc.jti)) throw new Error('replay');
       } catch { return oauthError(res, 400, 'invalid_grant'); }
       // A code that can no longer yield a token answers without remembering the proof's jti.
-      if (Date.now() > d.expires) return oauthError(res, 400, 'expired_token');
+      if (Date.now() >= d.expires) return oauthError(res, 400, 'expired_token');
       if (d.status === 'denied') return oauthError(res, 400, 'access_denied');
       if (d.status === 'consumed') return oauthError(res, 400, 'invalid_grant');
       if (!this.useJTI(pc.jti, Date.now() + 180_000)) return oauthError(res, 400, 'invalid_grant');
@@ -576,7 +576,7 @@ export class Gateway {
     else ds.inb.resetWindows();
     const resumeTasks = [], deviceRecv = new Map(), lost = [];
     if (resumed) {
-      for (const rt of hello.resume.tasks || []) deviceRecv.set(rt.task_id, rt.recv_seq | 0);
+      for (const rt of hello.resume.tasks || []) deviceRecv.set(rt.task_id, rt.recv_seq);
       for (const [id, t] of ds.tasks) {
         if (!deviceRecv.has(id) && t.sentRun) { lost.push(t); continue; }
         resumeTasks.push({ task_id: id, recv_seq: ds.inb.recv(id) });
@@ -606,8 +606,10 @@ export class Gateway {
       try { ws.ping(); } catch { /* closed */ }
     }, this.cfg.pingInterval);
     ds.lastSeen = Date.now();
-    ws.on('pong', () => { ds.lastSeen = Date.now(); });
+    const owns = () => this.devs.get(dev.id) === ds && ds.gen === gen && ds.ws === ws;
+    ws.on('pong', () => { if (owns()) ds.lastSeen = Date.now(); });
     ws.on('message', (raw, isBinary) => guard(ws, this.cfg.log, () => {
+      if (!owns()) return;
       ds.lastSeen = Date.now();
       if (isBinary) return ws.close(1003, 'text frames only');
       let inp;
@@ -679,9 +681,9 @@ export class Gateway {
       const acked = ds.reclaimed.get(inp.task_id);
       if (acked !== undefined) {
         const seq = Number(inp.seq) || 0;
-        if (seq > acked) ds.reclaimed.set(inp.task_id, seq);
+        if (acked >= 0 && seq > acked) ds.reclaimed.set(inp.task_id, seq);
         if (isTerminal(inp.type)) ds.reclaimed.delete(inp.task_id);
-        if (seq > acked) ds.control(envelope('task.ack', { task_id: inp.task_id, data: { seq } }));
+        if (acked >= 0 && seq > acked) ds.control(envelope('task.ack', { task_id: inp.task_id, data: { seq } }));
         return true;
       }
       ds.control(envelope('task.cancel', { task_id: inp.task_id, data: { reason: 'unknown_task' } }));
@@ -926,11 +928,17 @@ export class Gateway {
       return this.serve(req, res, task, 0, !!r.stream, abort.signal, anthropic);
     }
     task.slot = true;
-    this.setTaskState(taskID, 'RUNNING');
-    const iat = L.now();
-    run.task_id = taskID; run.iat = iat;
-    const signed = { ...run, exp: iat + 60, nonce: L.randomID('n_') };
-    const jws = L.signJWS(this.priv, L.TYP.task, this.kid, signed);
+    let jws;
+    try {
+      this.setTaskState(taskID, 'RUNNING');
+      const iat = L.now();
+      run.task_id = taskID; run.iat = iat;
+      const signed = { ...run, exp: iat + 60, nonce: L.randomID('n_') };
+      jws = L.signJWS(this.priv, L.TYP.task, this.kid, signed);
+    } catch {
+      task.failLocal('INTERNAL', 'task startup failed');
+      return err(500, 'INTERNAL', 'task startup failed');
+    }
     this.dispatch(task, jws, blobs);
     res.setHeader('X-Task-Id', taskID);
     return this.serve(req, res, task, 0, !!r.stream, abort.signal, anthropic);
@@ -970,7 +978,7 @@ export class Gateway {
       if (!rec || rec.tenant !== tenant || rec.owner !== owner) return err(404, 'BAD_REQUEST', 'task no longer available');
       t = Task.finished(this, rec, reqModel);
     }
-    const after = parseInt(req.headers['last-event-id'] || '0', 10) || 0;
+    const after = stream ? (parseInt(req.headers['last-event-id'] || '0', 10) || 0) : 0;
     const abort = new AbortController();
     res.on('close', () => abort.abort());
     res.setHeader('X-Task-Id', taskID);
@@ -1111,7 +1119,7 @@ class Task {
       ds.tasks.set(id, this);
       this.timeout = setTimeout(() => { if (this.cancel('timeout')) this.failLocal('TIMEOUT', 'task timed out'); }, g.cfg.taskTimeout);
       this.watch = setInterval(() => {
-        const stalled = this.subs.size > 0 && this.recvSeq() > this.acked && Date.now() - this.ackAt > g.cfg.slowConsumer;
+        const stalled = this.subs.size > 0 && this.persisted > this.acked && Date.now() - this.ackAt > g.cfg.slowConsumer;
         if (stalled && this.cancel('slow_consumer')) this.failLocal('SLOW_CONSUMER', 'client did not consume the stream in time');
       }, 1000);
     }
@@ -1172,6 +1180,7 @@ class Task {
       const why = this.checkDelta(data);
       if (why) {
         this.g.cfg.log(`lmbp: task ${this.id}: ${why}`);
+        this.invalidDelta = true; // cannot acknowledge or reclaim past this sequence
         this.cancel('protocol_error');
         this.failLocal('INTERNAL', 'device sent an invalid delta: ' + why);
         return;
@@ -1196,6 +1205,7 @@ class Task {
     }
     if (this.done || (this.decided && !state)) return; // decided elsewhere meanwhile
     this.events.push(ev);
+    if (this.persisted === this.acked) this.ackAt = Date.now();
     this.persisted = inp.seq;
     this.broadcast();
     if (state) return this.finish(state, true, false);
@@ -1268,7 +1278,7 @@ class Task {
     const ds = this.ds;
     if (ds) {
       if (fromDevice) this.maybeAck();
-      else if (!this.storeFailed) {
+      else if (!this.storeFailed && !this.invalidDelta) {
         // Ended here while the device may still be sending: ACK what
         // arrived so far and remember the task (bounded) so later frames,
         // including its terminal frame, are ACKed too. Same rule as the Go
@@ -1279,6 +1289,9 @@ class Task {
           ds.control(envelope('task.ack', { task_id: this.id, data: { seq: late } }));
         }
         if (!this.devTerminal) ds.reclaim(this.id, late);
+      } else if (!this.devTerminal) {
+        // Already cancelled. Never advance the ACK past a rejected sequence.
+        ds.reclaim(this.id, -1);
       }
       ds.tasks.delete(this.id);
       ds.out.forget(this.id);
@@ -1309,11 +1322,14 @@ class Task {
   // stream delivers events with seq > after until the terminal one; false if aborted.
   async stream(after, signal, keepalive, fn) {
     const sub = this.attach(after);
-    let keep;
+    let keep, cursor = 0;
     try {
       for (;;) {
         if (signal?.aborted) return false;
-        const batch = this.events.filter((e) => e.seq > after);
+        // Only visit each entry once per subscription. Snapshot the batch before awaiting writes.
+        while (cursor < this.events.length && this.events[cursor].seq <= after) cursor++;
+        const batch = this.events.slice(cursor);
+        cursor = this.events.length;
         // finished and nothing after the cursor (Last-Event-ID >= terminal seq): end
         if (!batch.length && this.events.length && isTerminal(this.events.at(-1).type)) return true;
         for (const e of batch) {
@@ -1327,7 +1343,13 @@ class Task {
         this.maybeAck();
         if (batch.length) continue;
         await new Promise((resolve) => {
-          const wake = () => { clearTimeout(keep); signal?.removeEventListener('abort', wake); resolve(); };
+          const wake = () => {
+            clearTimeout(keep);
+            signal?.removeEventListener('abort', wake);
+            const i = this.waiters.indexOf(wake);
+            if (i >= 0) this.waiters.splice(i, 1);
+            resolve();
+          };
           this.waiters.push(wake);
           signal?.addEventListener('abort', wake, { once: true });
           if (keepalive) keep = setTimeout(() => { try { keepalive(); } catch { /* closed */ } wake(); }, 15_000);
@@ -1501,7 +1523,7 @@ function helloProblem(h) {
     if (r.tasks !== undefined) {
       if (!Array.isArray(r.tasks) || r.tasks.length > 10000) return 'hello.resume.tasks must be an array';
       for (const t of r.tasks) {
-        if (!isObj(t) || !isStr(t.task_id) || !Number.isInteger(t.recv_seq) || t.recv_seq < 0) return 'hello.resume.tasks[] must be {task_id: string, recv_seq: integer >= 0}';
+        if (!isObj(t) || !isStr(t.task_id) || !Number.isSafeInteger(t.recv_seq) || t.recv_seq < 0) return 'hello.resume.tasks[] must be {task_id: string, recv_seq: integer >= 0}';
       }
     }
   }

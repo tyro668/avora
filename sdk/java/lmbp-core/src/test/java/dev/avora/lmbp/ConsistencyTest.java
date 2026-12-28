@@ -66,6 +66,13 @@ class ConsistencyTest {
     HttpResponse<String> a = call("POST", "/v1/chat/completions", body, "Idempotency-Key", "ret-1");
     HttpResponse<String> b = call("POST", "/v1/chat/completions", body, "Idempotency-Key", "ret-1");
     assertEquals(200, a.statusCode(), a.body());
+    for (String cursor : new String[] {"1", "2", "999"}) {
+      HttpResponse<String> replay = call("POST", "/v1/chat/completions", body, "Idempotency-Key", "ret-1", "Last-Event-ID", cursor);
+      assertEquals(200, replay.statusCode());
+      for (String key : new String[] {"id", "choices", "usage"}) {
+        assertEquals(Json.get(Json.parse(a.body()), key), Json.get(Json.parse(replay.body()), key));
+      }
+    }
     assertEquals(1, runs(), "the immediate replay re-attached");
     assertEquals(Json.get(Json.parse(a.body()), "id"), Json.get(Json.parse(b.body()), "id"));
     String taskId = a.headers().firstValue("X-Task-Id").orElse(null);

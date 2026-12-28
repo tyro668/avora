@@ -44,6 +44,12 @@ for (const kind of ['memory', 'sqlite']) {
       const hdr = { 'Idempotency-Key': 'ret-1' };
       const a = await (await r.call('/v1/chat/completions', body, hdr)).json();
       const b = await (await r.call('/v1/chat/completions', body, hdr)).json();
+      for (const cursor of ['1', '2', '999']) {
+        const resp = await r.call('/v1/chat/completions', body, { ...hdr, 'Last-Event-ID': cursor });
+        assert.equal(resp.status, 200);
+        const replay = await resp.json();
+        for (const key of ['id', 'choices', 'usage']) assert.deepEqual(replay[key], a[key]);
+      }
       assert.equal(r.runs.length, 1, 'the immediate replay re-attached');
       assert.equal(b.id, a.id);
       const taskID = r.runs[0];

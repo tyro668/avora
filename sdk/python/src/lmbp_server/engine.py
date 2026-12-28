@@ -144,7 +144,7 @@ _STD_B64 = re.compile(r"^[A-Za-z0-9+/]*={0,2}$")
 
 
 def strict_b64(s):
-    if not _STD_B64.match(s) or len(s) % 4:
+    if not _STD_B64.fullmatch(s) or len(s) % 4:
         return None
     try:
         return base64.b64decode(s, validate=True)
@@ -385,7 +385,7 @@ class Task:
     async def _watchdog(self):
         while not self.done:
             await asyncio.sleep(1)
-            stalled = self.subs and self.recv_seq() > self.acked and time.monotonic() - self.ack_at > self.g.cfg["slow_consumer"]
+            stalled = self.subs and self.persisted > self.acked and time.monotonic() - self.ack_at > self.g.cfg["slow_consumer"]
             if stalled and self.cancel("slow_consumer"):
                 self.fail_local("SLOW_CONSUMER", "client did not consume the stream in time")
 
@@ -438,6 +438,7 @@ class Task:
             why = self.check_delta(data)
             if why:
                 self.g.log(f"lmbp: task {self.id}: {why}")
+                self.invalid_delta = True
                 self.cancel("protocol_error")
                 self.fail_local("INTERNAL", "device sent an invalid delta: " + why)
                 return None
@@ -465,6 +466,8 @@ class Task:
         if self.done or (getattr(self, "decided", False) and not state):
             return  # decided elsewhere meanwhile
         self.events.append(ev)
+        if self.persisted == self.acked:
+            self.ack_at = time.monotonic()
         self.persisted = inp["seq"]
         self.broadcast()
         if state:
@@ -556,7 +559,7 @@ class Task:
         if ds is not None:
             if from_device:
                 self.maybe_ack()
-            elif not getattr(self, "store_failed", False):
+            elif not getattr(self, "store_failed", False) and not getattr(self, "invalid_delta", False):
                 # Ended here while the device may still be sending: ACK what
                 # arrived so far and remember the task (bounded) so later
                 # frames, including its terminal frame, are ACKed too. Same
@@ -568,6 +571,9 @@ class Task:
                     ds.control(envelope("task.ack", task_id=self.id, data={"seq": late}))
                 if not getattr(self, "dev_terminal", False):
                     ds.reclaim(self.id, late)
+            elif not getattr(self, "dev_terminal", False):
+                # Already cancelled. Do not advance the ACK beyond a rejected sequence.
+                ds.reclaim(self.id, -1)
             ds.tasks.pop(self.id, None)
             ds.out.forget(self.id)
             if ds.inb is not None:
@@ -608,9 +614,13 @@ class Task:
         """Deliver events with seq > after until the terminal one. Cancellation
         (client disconnect) propagates; the subscriber is detached either way."""
         sid = self.attach(after)
+        cursor = 0
         try:
             while True:
-                batch = [e for e in self.events if e["seq"] > after]
+                while cursor < len(self.events) and self.events[cursor]["seq"] <= after:
+                    cursor += 1
+                batch = self.events[cursor:]
+                cursor = len(self.events)
                 # finished and nothing after the cursor (Last-Event-ID >= terminal seq): end
                 if not batch and self.events and is_terminal(self.events[-1]["type"]):
                     return
@@ -631,6 +641,9 @@ class Task:
                 except asyncio.TimeoutError:
                     if keepalive is not None:
                         await keepalive()
+                finally:
+                    if fut in self.waiters:
+                        self.waiters.remove(fut)
         finally:
             self.detach(sid)
 
@@ -815,7 +828,7 @@ class Gateway:
     def handles(self, path: str) -> bool:
         """Whether path belongs to the gateway (frameworks fall through otherwise)."""
         return (path in ("/healthz", "/.well-known/jwks.json") or (bool(self.web_dir) and path in WEB_FILES)
-                or any(rx.match(path) for rx, _ in self.ROUTES))
+                or any(rx.fullmatch(path) for rx, _ in self.ROUTES))
 
     async def route(self, req: Request):
         """Dispatch one request; returns a Response, or None once streamed."""
@@ -828,7 +841,7 @@ class Gateway:
         if self.web_dir and p in WEB_FILES and req.method in ("GET", "HEAD"):
             return await self.serve_web(req)
         for rx, name in self.ROUTES:
-            m = rx.match(p)
+            m = rx.fullmatch(p)
             if m:
                 req.match_info = {k: __import__("urllib.parse").parse.unquote(v) for k, v in m.groupdict().items()}
                 if name in ("list_devices", "task_events", "models") and req.method != "GET":
@@ -1002,7 +1015,7 @@ class Gateway:
             return None, (429, "RATE_LIMITED", "too many failed codes; wait a minute")
         code = norm_code(user_code)
         d = self.store.device_auth_by_user_code(tenant, code) if code else None
-        if d is None or d["status"] != "pending" or time.time() > d["expires"]:
+        if d is None or d["status"] != "pending" or time.time() >= d["expires"]:
             self.record_failure(tenant, owner)
             return None, (404, "BAD_REQUEST", "code invalid, expired or already used")
         return d, None
@@ -1040,10 +1053,10 @@ class Gateway:
             return None, e
         code = norm_code(user_code)
         d = self.store.device_auth_by_user_code(tenant, code) if code else None
-        if d is not None and d["status"] == "denied" and time.time() <= d["expires"]:
+        if d is not None and d["status"] == "denied" and time.time() < d["expires"]:
             # §19: the pairing was declined; a later approval cannot override it.
             return fail(403, "CONSENT_DENIED", "pairing consent was denied for this code")
-        if d is None or d["status"] != "pending" or time.time() > d["expires"]:
+        if d is None or d["status"] != "pending" or time.time() >= d["expires"]:
             return fail(404, "BAD_REQUEST", "code invalid, expired or already used")
         if jkt and jkt != L.thumbprint(d["pub"]):
             return fail(409, "FORBIDDEN", "device key thumbprint does not match the pairing request")
@@ -1087,7 +1100,7 @@ class Gateway:
             except (ValueError, TypeError, KeyError):
                 return oauth_error(400, "invalid_grant")
             # A code that can no longer yield a token answers without remembering the proof's jti.
-            if time.time() > d["expires"]:
+            if time.time() >= d["expires"]:
                 return oauth_error(400, "expired_token")
             if d["status"] == "denied":
                 return oauth_error(400, "access_denied")
@@ -1186,7 +1199,7 @@ class Gateway:
         protos = [p.strip() for p in req.headers.get("Sec-WebSocket-Protocol", "").split(",")]
         if req.headers.get("Upgrade", "").lower() != "websocket" or L.SUBPROTOCOL not in protos:
             return problem(400, "VERSION_UNSUPPORTED", L.VERSION_REQUIRED)
-        if req.headers.get("Origin"):
+        if "Origin" in req.headers:
             return problem(403, "FORBIDDEN", "browser origins are not allowed")
         tok = req.headers.get("Authorization", "").removeprefix("Bearer ")
         iss = self.issuer(req)
@@ -1220,7 +1233,7 @@ class Gateway:
             await ws.send_str(L.dumps(envelope("error", id=env.get("id"), data=error_body(code, m))))
             await ws.close()
             return ws
-        if env.get("v") != L.VERSION:
+        if not L.is_int(env.get("v")) or env.get("v") != L.VERSION:
             return await early("VERSION_UNSUPPORTED", L.VERSION_REQUIRED)
         # §7.4 order: v, schema (BAD_REQUEST), device/proof (UNAUTHENTICATED), extension semantics.
         schema_bad = announce_problem(hello, True)
@@ -1359,7 +1372,11 @@ class Gateway:
         try:
             while True:
                 try:
-                    msg = await ws.receive(timeout=60)
+                    # ASGI consumes transport ping/pong outside this event stream.
+                    # The server owns heartbeat expiry; silence is not a failed peer.
+                    msg = await ws.receive(timeout=None)
+                    if ds.gen != gen or self.devs.get(dev["id"]) is not ds:
+                        break
                 except asyncio.TimeoutError:
                     break
                 if msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.CLOSED, WSMsgType.ERROR):
@@ -1371,7 +1388,7 @@ class Gateway:
                     inp = json.loads(msg.data)
                 except ValueError:
                     inp = None
-                if not isinstance(inp, dict) or inp.get("v") != L.VERSION:
+                if not isinstance(inp, dict) or not L.is_int(inp.get("v")) or inp.get("v") != L.VERSION:
                     ds.send_err(inp.get("id") if isinstance(inp, dict) else None, "BAD_REQUEST", "malformed frame")
                     continue
                 typ = inp.get("type")
@@ -1410,7 +1427,10 @@ class Gateway:
                     pass
                 if not ws.closed:
                     await ws.close()
-                if "resume" not in ds.caps or ds.dropped:
+                # Flushing and closing can yield to a replacement connection.
+                if ds.gen != gen or self.devs.get(dev["id"]) is not ds:
+                    pass
+                elif "resume" not in ds.caps or ds.dropped:
                     self.drop_device(dev["id"], "DEVICE_OFFLINE", "device disconnected")
                 else:
                     def expire():
@@ -1462,11 +1482,11 @@ class Gateway:
                 # device was still running: ACK its late frames so its
                 # reliable buffer and flow credit come back. The decided
                 # outcome is not touched.
-                if seq > acked:
+                if acked >= 0 and seq > acked:
                     ds.reclaimed[tid] = seq
                 if is_terminal(inp.get("type")):
                     ds.reclaimed.pop(tid, None)
-                if seq > acked:
+                if acked >= 0 and seq > acked:
                     ds.control(envelope("task.ack", task_id=tid, data={"seq": seq}))
                 return True
             ds.control(envelope("task.cancel", task_id=tid, data={"reason": "unknown_task"}))
@@ -1750,11 +1770,15 @@ class Gateway:
             resp.headers.update(hdr)
             return resp
         task.slot = True
-        self.set_task_state(task_id, "RUNNING")
-        iat = L.now()
-        run["task_id"], run["iat"] = task_id, iat
-        run["exp"], run["nonce"] = iat + 60, L.random_id("n_")
-        jws = L.sign_jws(self.key, L.TYP_TASK, self.kid, run)
+        try:
+            self.set_task_state(task_id, "RUNNING")
+            iat = L.now()
+            run["task_id"], run["iat"] = task_id, iat
+            run["exp"], run["nonce"] = iat + 60, L.random_id("n_")
+            jws = L.sign_jws(self.key, L.TYP_TASK, self.kid, run)
+        except Exception:
+            task.fail_local("INTERNAL", "task startup failed")
+            return err(500, "INTERNAL", "task startup failed")
         task.dispatcher = asyncio.ensure_future(self.dispatch(task, jws, blobs))
         return await self.serve(req, task, 0, bool(r.get("stream")), {"X-Task-Id": task_id})
 
@@ -1801,7 +1825,7 @@ class Gateway:
                 return self.err_for(req)(404, "BAD_REQUEST", "task no longer available")
             t = Task.finished(self, rec, req_model)
         try:
-            after = int(req.headers.get("Last-Event-ID", "0") or 0)
+            after = int(req.headers.get("Last-Event-ID", "0") or 0) if stream else 0
         except ValueError:
             after = 0
         return await self.serve(req, t, after, stream, {"X-Task-Id": task_id})

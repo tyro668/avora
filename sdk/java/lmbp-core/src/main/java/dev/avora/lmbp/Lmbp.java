@@ -87,7 +87,9 @@ final class Lmbp {
 
   public static byte[] unb64(String s) {
     if (s == null || !B64URL_RE.matcher(s).matches() || s.length() % 4 == 1) throw new IllegalArgumentException("bad base64url");
-    return Base64.getUrlDecoder().decode(s);
+    byte[] decoded = Base64.getUrlDecoder().decode(s);
+    if (!b64(decoded).equals(s)) throw new IllegalArgumentException("bad base64url");
+    return decoded;
   }
 
   public static byte[] sha256(byte[] b) {
@@ -326,16 +328,19 @@ final class Lmbp {
     OTask task(String id) { return tasks.computeIfAbsent(id, k -> new OTask()); }
 
     void wake() {
-      while (!waiters.isEmpty()) {
-        Waiter w = waiters.get(0);
-        if (closed) { waiters.remove(0); w.done = true; w.err = "outbox closed"; continue; }
-        if (forgotten.contains(w.task)) { waiters.remove(0); w.done = true; w.err = "task forgotten"; continue; }
+      // Maintain per-task FIFO while letting other tasks spend available credit.
+      java.util.Set<String> blocked = new java.util.HashSet<>();
+      for (var it = waiters.iterator(); it.hasNext();) {
+        Waiter w = it.next();
+        if (closed) { it.remove(); w.done = true; w.err = "outbox closed"; continue; }
+        if (forgotten.contains(w.task)) { it.remove(); w.done = true; w.err = "task forgotten"; continue; }
+        if (blocked.contains(w.task)) continue;
         OTask t = task(w.task);
         long seq = t.nextSeq + 1;
         String raw = w.mk.apply(seq);
         long n = Json.utf8Len(raw);
-        if (!canSend(flow, t.used, connUsed, n)) break;
-        waiters.remove(0);
+        if (!canSend(flow, t.used, connUsed, n)) { blocked.add(w.task); continue; }
+        it.remove();
         t.nextSeq = seq;
         t.sizes.add(new long[] {seq, n});
         t.raws.add(raw);

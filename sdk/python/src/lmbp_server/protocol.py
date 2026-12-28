@@ -80,9 +80,12 @@ def b64(b: bytes) -> str:
 
 
 def unb64(s: str) -> bytes:
-    if not isinstance(s, str) or not _B64URL_RE.match(s) or len(s) % 4 == 1:
+    if not isinstance(s, str) or not _B64URL_RE.fullmatch(s) or len(s) % 4 == 1:
         raise ValueError("bad base64url")
-    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+    decoded = base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+    if b64(decoded) != s:
+        raise ValueError("bad base64url")
+    return decoded
 
 
 def sha256(b: bytes) -> bytes:
@@ -339,30 +342,35 @@ class Outbox:
         return can_send(self.flow, self._task(tid)["used"], self.conn_used, n)
 
     def _wake(self):
-        """Admit queued sends in strict FIFO order. Admission and credit
+        """Admit queued sends in per-task FIFO order. Admission and credit
         reservation are one synchronous step: the seq is assigned, the frame
         built, recorded unacked and charged to both windows before the waiter
         is released, so concurrent senders cannot jointly overshoot a window
         (audit finding 2)."""
-        while self.waiters:
-            w = self.waiters[0]
+        blocked = set()
+        waiting, self.waiters = self.waiters, []
+        for w in waiting:
+            if w["fut"].cancelled():
+                continue
             if self.closed:
-                self.waiters.pop(0)
                 if not w["fut"].done():
                     w["fut"].set_exception(OutboxClosed())
                 continue
             if w["task"] in self.forgotten:
-                self.waiters.pop(0)
                 if not w["fut"].done():
                     w["fut"].set_exception(TaskForgotten())
+                continue
+            if w["task"] in blocked:
+                self.waiters.append(w)
                 continue
             t = self._task(w["task"])
             seq = t["next"] + 1
             raw = w["mk"](seq)
             n = len(raw.encode())
             if not self._fits(w["task"], n):
-                return
-            self.waiters.pop(0)
+                blocked.add(w["task"])
+                self.waiters.append(w)
+                continue
             t["next"] = seq
             t["unacked"].append((seq, raw, n))
             t["used"] += n

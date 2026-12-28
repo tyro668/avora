@@ -48,7 +48,9 @@ const B64URL_RE = /^[A-Za-z0-9_-]*$/;
 export const b64 = (buf) => Buffer.from(buf).toString('base64url');
 export function unb64(s) {
   if (typeof s !== 'string' || !B64URL_RE.test(s) || s.length % 4 === 1) throw new Error('bad base64url');
-  return Buffer.from(s, 'base64url');
+  const decoded = Buffer.from(s, 'base64url');
+  if (b64(decoded) !== s) throw new Error('bad base64url');
+  return decoded;
 }
 export const sha256 = (b) => crypto.createHash('sha256').update(b).digest();
 export const shaHex = (s) => sha256(Buffer.from(s)).toString('hex');
@@ -187,21 +189,23 @@ export class Outbox {
     return t;
   }
   fits(id, n) { return canSend(this.flow, this.task(id).used, this.connUsed, n); }
-  // wake admits queued sends in strict FIFO order. Admission and credit
+  // wake admits queued sends in per-task FIFO order. Admission and credit
   // reservation are one synchronous step: the seq is assigned, the frame
   // built, recorded unacked and charged to both windows before the waiter is
   // released, so concurrent senders cannot jointly overshoot (audit finding 2).
   wake() {
-    while (this.waiters.length) {
-      const w = this.waiters[0];
-      if (this.closed) { this.waiters.shift(); w.reject(new Error('outbox closed')); continue; }
-      if (this.forgotten.has(w.task)) { this.waiters.shift(); w.reject(new Error('task forgotten')); continue; }
+    const blocked = new Set();
+    const waiting = this.waiters;
+    this.waiters = [];
+    for (const w of waiting) {
+      if (this.closed) { w.reject(new Error('outbox closed')); continue; }
+      if (this.forgotten.has(w.task)) { w.reject(new Error('task forgotten')); continue; }
+      if (blocked.has(w.task)) { this.waiters.push(w); continue; }
       const t = this.task(w.task);
       const seq = t.nextSeq + 1;
       const raw = w.mk(seq);
       const n = Buffer.byteLength(raw);
-      if (!this.fits(w.task, n)) return;
-      this.waiters.shift();
+      if (!this.fits(w.task, n)) { blocked.add(w.task); this.waiters.push(w); continue; }
       t.nextSeq = seq;
       t.unacked.push({ seq, raw, n });
       t.used += n;

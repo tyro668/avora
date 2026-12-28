@@ -195,11 +195,15 @@ export interface SqlDatabase {
   close(): unknown;
 }
 
-const enc = (v: unknown) => JSON.stringify(v, (_k, x) => {
-  if (x && x.type === 'Buffer' && Array.isArray(x.data)) return { $b64: Buffer.from(x.data).toString('base64') };
-  return x;
-});
-const dec = <T>(s: string): T => JSON.parse(s, (_k, x) => (x && typeof x === 'object' && typeof x.$b64 === 'string' ? Buffer.from(x.$b64, 'base64') : x));
+// Only device and device-auth records own a binary public key. Nested JSON
+// (notably tool data and task events) remains opaque, including tag-like keys.
+const enc = (v: any) => JSON.stringify(Buffer.isBuffer(v?.pub)
+  ? { ...v, pub: { $b64: v.pub.toString('base64') } } : v);
+const dec = <T>(s: string): T => {
+  const value = JSON.parse(s);
+  if (typeof value?.pub?.$b64 === 'string') value.pub = Buffer.from(value.pub.$b64, 'base64');
+  return value;
+};
 
 /**
  * SQLite store over better-sqlite3 (an optional dependency), or any driver
@@ -281,11 +285,11 @@ export class SqliteStore implements Store {
   putTask(t: TaskRecord) { this.db.prepare('INSERT OR REPLACE INTO lmbp_tasks (id, doc) VALUES (?, ?)').run(t.id, enc({ ...t, events: [] })); }
   getTask(id: string) {
     const t = this.one<TaskRecord>('SELECT doc FROM lmbp_tasks WHERE id = ?', id);
-    if (t) t.events = this.db.prepare('SELECT doc FROM lmbp_events WHERE task_id = ? ORDER BY seq').all(id).map((r) => dec<TaskEvent>(r.doc));
+    if (t) t.events = this.db.prepare('SELECT doc FROM lmbp_events WHERE task_id = ? ORDER BY seq').all(id).map((r) => JSON.parse(r.doc) as TaskEvent);
     return t;
   }
   appendEvent(id: string, ev: TaskEvent) {
-    const r: any = this.db.prepare('INSERT OR IGNORE INTO lmbp_events (task_id, seq, doc) VALUES (?, ?, ?)').run(id, ev.seq, enc(ev));
+    const r: any = this.db.prepare('INSERT OR IGNORE INTO lmbp_events (task_id, seq, doc) VALUES (?, ?, ?)').run(id, ev.seq, JSON.stringify(ev));
     if (r && r.changes === 0) throw new StoreConflict(`task ${id}: seq ${ev.seq} already stored`);
   }
   /** One transaction: the terminal event row and the task's terminal state. */
@@ -296,7 +300,7 @@ export class SqliteStore implements Store {
       if (!t) throw new StoreNotFound(`task ${id} not found`);
       if (TERMINAL_STATES.has(t.state)) throw new StoreConflict(`task ${id} already ${t.state}`);
       if (this.db.prepare('SELECT 1 FROM lmbp_events WHERE task_id = ? AND seq = ?').get(id, ev.seq)) throw new StoreConflict(`task ${id}: seq ${ev.seq} already stored`);
-      this.db.prepare('INSERT INTO lmbp_events (task_id, seq, doc) VALUES (?, ?, ?)').run(id, ev.seq, enc(ev));
+      this.db.prepare('INSERT INTO lmbp_events (task_id, seq, doc) VALUES (?, ?, ?)').run(id, ev.seq, JSON.stringify(ev));
       this.db.prepare('UPDATE lmbp_tasks SET doc = ? WHERE id = ?').run(enc({ ...t, events: [], state, finished: Date.now() }), id);
       this.db.exec('COMMIT');
     } catch (e) {

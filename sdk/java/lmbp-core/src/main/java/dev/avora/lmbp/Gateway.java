@@ -428,7 +428,7 @@ final class Gateway {
     if (!allowAttempt(tenant, owner)) { r.status = 429; r.code = "RATE_LIMITED"; r.message = "too many failed codes; wait a minute"; return r; }
     String code = normCode(userCode == null ? "" : userCode);
     Store.DeviceAuth d = code.isEmpty() ? null : store.deviceAuthByUserCode(tenant, code);
-    if (d == null || !d.status.equals("pending") || System.currentTimeMillis() > d.expires) return fail(r, tenant, owner, 404, "BAD_REQUEST", "code invalid, expired or already used");
+    if (d == null || !d.status.equals("pending") || System.currentTimeMillis() >= d.expires) return fail(r, tenant, owner, 404, "BAD_REQUEST", "code invalid, expired or already used");
     r.d = d;
     return r;
   }
@@ -459,7 +459,7 @@ final class Gateway {
     long now = System.currentTimeMillis();
     // §19: a declined pairing cannot be overridden by a later approval.
     if (d != null && d.status.equals("denied") && now <= d.expires) return fail(r, tenant, owner, 403, "CONSENT_DENIED", "pairing consent was denied for this code");
-    if (d == null || !d.status.equals("pending") || now > d.expires) return fail(r, tenant, owner, 404, "BAD_REQUEST", "code invalid, expired or already used");
+    if (d == null || !d.status.equals("pending") || now >= d.expires) return fail(r, tenant, owner, 404, "BAD_REQUEST", "code invalid, expired or already used");
     if (jkt != null && !jkt.equals(Lmbp.thumbprint(d.pub))) return fail(r, tenant, owner, 409, "FORBIDDEN", "device key thumbprint does not match the pairing request");
     r.d = decide(d, tenant, owner, deny);
     return r;
@@ -509,7 +509,7 @@ final class Gateway {
       } catch (RuntimeException e) { oauthError(res, 400, "invalid_grant"); return; }
       // A code that can no longer yield a token answers without remembering the proof's jti.
       long now = System.currentTimeMillis();
-      if (now > d.expires) { oauthError(res, 400, "expired_token"); return; }
+      if (now >= d.expires) { oauthError(res, 400, "expired_token"); return; }
       if (d.status.equals("denied")) { oauthError(res, 400, "access_denied"); return; }
       if (d.status.equals("consumed")) { oauthError(res, 400, "invalid_grant"); return; }
       if (!useJTI(jti, now + 180_000)) { oauthError(res, 400, "invalid_grant"); return; }
@@ -694,12 +694,8 @@ final class Gateway {
     };
   }
 
-  /** JavaScript `x | 0`. */
-  static long toInt32(Object v) {
-    if (!Json.isNumber(v)) return 0;
-    double d = ((Number) v).doubleValue();
-    if (Double.isNaN(d) || Double.isInfinite(d)) return 0;
-    return (int) (long) d;
+  static long resumeSeq(Object value) {
+    return Lmbp.isNumericDate(value) ? Json.longOf(value) : 0L;
   }
 
   static boolean validFlow(Object f) {
@@ -747,7 +743,7 @@ final class Gateway {
     List<Task> lost = new ArrayList<>();
     if (resumed) {
       List<Object> rts = Json.asList(resume.get("tasks"));
-      if (rts != null) for (Object rt : rts) deviceRecv.put(String.valueOf(Json.get(rt, "task_id")), toInt32(Json.get(rt, "recv_seq")));
+      if (rts != null) for (Object rt : rts) deviceRecv.put(String.valueOf(Json.get(rt, "task_id")), resumeSeq(Json.get(rt, "recv_seq")));
       for (Map.Entry<String, Task> e : ds.tasks.entrySet()) {
         Task t = e.getValue();
         if (!deviceRecv.containsKey(e.getKey()) && t.sentRun) { lost.add(t); continue; }
@@ -781,8 +777,9 @@ final class Gateway {
       ws.ping();
     });
     ds.lastSeen = System.currentTimeMillis();
-    ws.onPong = () -> ds.lastSeen = System.currentTimeMillis();
+    ws.onPong = () -> { if (ds.ws == ws && ds.gen == gen) ds.lastSeen = System.currentTimeMillis(); };
     ws.onMessage = (raw, binary, size) -> {
+      if (ds.gen != gen || ds.ws != ws || devs.get(dev.id) != ds) return;
       ds.lastSeen = System.currentTimeMillis();
       if (binary) { ws.close(1003, "text frames only"); return; }
       Object inp = Json.tryParse(raw);
@@ -823,7 +820,7 @@ final class Gateway {
     };
     ws.onClose = () -> {
       cancel(ping);
-      if (ds.gen != gen) return; // replaced by a newer connection
+      if (ds.gen != gen || ds.ws != ws || devs.get(dev.id) != ds) return; // superseded session or connection
       ds.out.attach(null);
       ds.ws = null;
       if (!ds.caps.contains("resume") || ds.dropped) { dropDevice(dev.id, "DEVICE_OFFLINE", "device disconnected"); return; }
@@ -860,9 +857,9 @@ final class Gateway {
         // Ended here (cancel, timeout, slow consumer, ...) while the device was still running:
         // ACK its late frames so its reliable buffer and flow credit come back. The decided
         // outcome is not touched.
-        if (seq > acked) ds.reclaimed.put(tid, seq);
+        if (acked >= 0 && seq > acked) ds.reclaimed.put(tid, seq);
         if (inp.get("type") instanceof String ty && isTerminal(ty)) ds.reclaimed.remove(tid);
-        if (seq > acked) ds.control(envelope("task.ack", null, tid, Json.obj("seq", seq)));
+        if (acked >= 0 && seq > acked) ds.control(envelope("task.ack", null, tid, Json.obj("seq", seq)));
         return true;
       }
       ds.control(envelope("task.cancel", null, tid, Json.obj("reason", "unknown_task")));
@@ -1106,14 +1103,21 @@ final class Gateway {
       return;
     }
     task.slot = true;
-    setTaskState(taskID, "RUNNING");
-    long iat = Lmbp.now();
-    run.put("task_id", taskID);
-    run.put("iat", iat);
-    Map<String, Object> signed = new LinkedHashMap<>(run);
-    signed.put("exp", iat + 60);
-    signed.put("nonce", Lmbp.randomID("n_"));
-    String jws = Lmbp.signJWS(key.priv(), Lmbp.TYP_TASK, kid, signed);
+    String jws;
+    try {
+      setTaskState(taskID, "RUNNING");
+      long iat = Lmbp.now();
+      run.put("task_id", taskID);
+      run.put("iat", iat);
+      Map<String, Object> signed = new LinkedHashMap<>(run);
+      signed.put("exp", iat + 60);
+      signed.put("nonce", Lmbp.randomID("n_"));
+      jws = Lmbp.signJWS(key.priv(), Lmbp.TYP_TASK, kid, signed);
+    } catch (RuntimeException failure) {
+      task.failLocal("INTERNAL", "task startup failed", false);
+      err.send(500, "INTERNAL", "task startup failed");
+      return;
+    }
     List<Blob> fb = blobs;
     task.sentRun = true;
     Thread.ofVirtual().start(() -> locked(() -> dispatch(task, jws, fb)));
@@ -1156,7 +1160,7 @@ final class Gateway {
       if (rec == null || !rec.tenant.equals(tenant) || !rec.owner.equals(owner)) { err.send(404, "BAD_REQUEST", "task no longer available"); return; }
       t = Task.finished(this, rec, reqModel);
     }
-    long after = parseLeadingInt(req.header("last-event-id"));
+    long after = stream ? parseLeadingInt(req.header("last-event-id")) : 0;
     res.setHeader("X-Task-Id", taskID);
     serve(res, t, after, stream, req.abort, anthropic);
   }
@@ -1520,6 +1524,7 @@ final class Gateway {
     final List<Store.Event> events = new ArrayList<>();
     final Map<Integer, Long> subs = new LinkedHashMap<>();
     int nextSub;
+    boolean invalidDelta;
     long acked, persisted, seen, ackAt = System.currentTimeMillis();
     boolean devTerminal, storeFailed;
     ScheduledFuture<?> grace, timeout, watch;
@@ -1531,7 +1536,7 @@ final class Gateway {
       ds.tasks.put(id, this);
       timeout = g.later(g.cfg.taskTimeout, () -> { if (cancel("timeout")) failLocal("TIMEOUT", "task timed out", false); });
       watch = g.every(1000, () -> {
-        boolean stalled = !subs.isEmpty() && recvSeq() > acked && System.currentTimeMillis() - ackAt > g.cfg.slowConsumer;
+        boolean stalled = !subs.isEmpty() && persisted > acked && System.currentTimeMillis() - ackAt > g.cfg.slowConsumer;
         if (stalled && cancel("slow_consumer")) failLocal("SLOW_CONSUMER", "client did not consume the stream in time", false);
       });
     }
@@ -1589,6 +1594,7 @@ final class Gateway {
         String why = checkDelta(data);
         if (!why.isEmpty()) {
           g.log("lmbp: task " + id + ": " + why);
+          invalidDelta = true;
           cancel("protocol_error");
           failLocal("INTERNAL", "device sent an invalid delta: " + why, false);
           return;
@@ -1617,6 +1623,7 @@ final class Gateway {
       }
       if (done || (decided && state.isEmpty())) return;
       events.add(ev);
+      if (persisted == acked) ackAt = System.currentTimeMillis();
       persisted = seq;
       broadcast();
       if (!state.isEmpty()) { finish(state, true); return; }
@@ -1696,7 +1703,7 @@ final class Gateway {
       broadcast();
       if (ds != null) {
         if (fromDevice) maybeAck();
-        else if (!storeFailed) {
+        else if (!storeFailed && !invalidDelta) {
           // Ended here while the device may still be sending: ACK what arrived so far and
           // remember the task (bounded) so later frames, including its terminal frame, are
           // ACKed too. Same rule as the Node and Go gateways.
@@ -1706,6 +1713,9 @@ final class Gateway {
             ds.control(envelope("task.ack", null, id, Json.obj("seq", late)));
           }
           if (!devTerminal) ds.reclaim(id, late);
+        } else if (!devTerminal) {
+          // Already cancelled. Ignore in-flight frames without ACKing beyond a rejected sequence.
+          ds.reclaim(id, -1);
         }
         ds.tasks.remove(id);
         ds.out.forget(id);
@@ -1738,13 +1748,14 @@ final class Gateway {
 
     /** Deliver events with seq > after until the terminal one; false if aborted. fn returns false when the client is gone. */
     boolean stream(long after, Abort signal, Runnable keepalive, EventFn fn) {
-      int sub = attach(after);
+      int sub = attach(after), cursor = 0;
       try {
         long lastActivity = System.currentTimeMillis();
         for (;;) {
           if (signal != null && signal.aborted) return false;
-          List<Store.Event> batch = new ArrayList<>();
-          for (Store.Event e : events) if (e.seq() > after) batch.add(e);
+          while (cursor < events.size() && events.get(cursor).seq() <= after) cursor++;
+          List<Store.Event> batch = new ArrayList<>(events.subList(cursor, events.size()));
+          cursor = events.size();
           // finished and nothing after the cursor (Last-Event-ID >= terminal seq): end
           if (batch.isEmpty() && !events.isEmpty() && isTerminal(events.get(events.size() - 1).type())) return true;
           for (Store.Event e : batch) {

@@ -2,7 +2,7 @@ package dev.avora.lmbp;
 
 import java.net.URI;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -20,8 +20,8 @@ final class JsonSchema {
 
   record Err(List<Object> path, String message) {}
 
-  private final Map<String, Map<String, Object>> docs = new HashMap<>();
-  private final Map<String, Pattern> patterns = new HashMap<>();
+  private final Map<String, Map<String, Object>> docs = new ConcurrentHashMap<>();
+  private final Map<String, Pattern> patterns = new ConcurrentHashMap<>();
 
   JsonSchema(List<Object> list) {
     for (Object d : list) { check(d); Map<String, Object> m = Json.asObj(d); docs.put((String) m.get("$id"), m); }
@@ -90,7 +90,11 @@ final class JsonSchema {
     return v(d, value, new ArrayList<>(), id);
   }
 
-  Pattern re(String p) { return patterns.computeIfAbsent(p, Pattern::compile); }
+  Pattern re(String p) {
+    // JSON Schema's `$` must not match before a trailing line terminator.
+    return patterns.computeIfAbsent(p, q -> Pattern.compile(
+        q.endsWith("$") && !q.endsWith("\\$") ? q.substring(0, q.length() - 1) + "\\z" : q));
+  }
 
   static List<Object> plus(List<Object> path, Object k) { List<Object> o = new ArrayList<>(path); o.add(k); return o; }
 

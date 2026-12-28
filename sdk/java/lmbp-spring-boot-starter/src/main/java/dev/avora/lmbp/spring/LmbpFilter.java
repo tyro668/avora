@@ -47,26 +47,32 @@ public class LmbpFilter extends OncePerRequestFilter {
     // container probe below (non-streaming requests).
     AsyncContext ac = req.startAsync(req, res);
     ac.setTimeout(0);
+    // Revoke the probe synchronously on *all* container completion paths,
+    // including early timeouts and errors before the worker's finally runs.
+    Object probeLock = new Object();
+    boolean[] done = {false};
+    Runnable stop = () -> { synchronized (probeLock) { done[0] = true; } };
     ac.addListener(new AsyncListener() {
-      @Override public void onComplete(AsyncEvent e) { }
-      @Override public void onTimeout(AsyncEvent e) { r.abort(); }
-      @Override public void onError(AsyncEvent e) { r.abort(); }
-      @Override public void onStartAsync(AsyncEvent e) { }
+      @Override public void onComplete(AsyncEvent e) { stop.run(); }
+      @Override public void onTimeout(AsyncEvent e) { stop.run(); r.abort(); }
+      @Override public void onError(AsyncEvent e) { stop.run(); r.abort(); }
+      @Override public void onStartAsync(AsyncEvent e) { stop.run(); }
     });
     ServletOutputStream out = res.getOutputStream();
     // A non-streaming response writes nothing until the task ends, so a write failure cannot
     // reveal a disconnect; poll the container's probe (Tomcat) instead.
-    Object probeLock = new Object();
-    boolean[] done = {false};
-    if (req.getAttribute(PROBE_ATTR) instanceof BooleanSupplier probe) {
+    if ("POST".equals(req.getMethod()) && (path.equals("/v1/chat/completions") || path.equals("/v1/messages"))
+        && req.getAttribute(PROBE_ATTR) instanceof BooleanSupplier probe) {
       Thread.ofVirtual().name("lmbp-probe").start(() -> {
         try {
           for (;;) {
             Thread.sleep(PROBE_INTERVAL_MS);
             synchronized (probeLock) {
               if (done[0]) return;
-              if (probe.getAsBoolean()) { r.abort(); return; }
+              if (!probe.getAsBoolean()) continue;
             }
+            r.abort();
+            return;
           }
         } catch (InterruptedException e) { /* stop */ }
       });
@@ -75,6 +81,7 @@ public class LmbpFilter extends OncePerRequestFilter {
       try {
         lmbp.handle(r, new HttpSink() {
           @Override public void start(int status, Map<String, String> h) throws IOException {
+            stop.run(); // response started: disconnects now surface on write
             res.setStatus(status);
             for (Map.Entry<String, String> e : h.entrySet()) {
               if (e.getKey().equalsIgnoreCase("Content-Length")) res.setContentLengthLong(Long.parseLong(e.getValue()));
@@ -89,7 +96,7 @@ public class LmbpFilter extends OncePerRequestFilter {
           }
         });
       } finally {
-        synchronized (probeLock) { done[0] = true; }
+        stop.run();
         try { ac.complete(); } catch (IllegalStateException e) { /* already completed after an error */ }
       }
     });

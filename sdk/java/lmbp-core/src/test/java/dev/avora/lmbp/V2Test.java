@@ -147,7 +147,7 @@ class V2Test {
 
   @Test void lengthsInCodePointsAndAsciiHeaders() throws Exception {
     paired();
-    String pk = Lmbp.b64(new byte[32]).replace('A', 'B');
+    String pk = Lmbp.b64(new byte[32]); // valid canonical public_key fixture
     String form = "tenant=acme&public_key=" + pk + "&device_name=";
     java.util.function.Function<String, Integer> auth = name -> {
       try {

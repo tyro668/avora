@@ -73,6 +73,7 @@ public final class StandaloneServer implements AutoCloseable {
   private void conn(Socket s) {
     try (s) {
       s.setTcpNoDelay(true);
+      s.setSoTimeout(30_000);
       InputStream in = new BufferedInputStream(s.getInputStream());
       OutputStream out = s.getOutputStream();
       int[] budget = {MAX_HEADER_BYTES};
@@ -86,13 +87,19 @@ public final class StandaloneServer implements AutoCloseable {
       Map<String, String> headers = new LinkedHashMap<>();
       for (;;) {
         String h = readLine(in, budget);
-        if (h == null || h.isEmpty()) break;
+        if (h == null) return;
+        if (h.isEmpty()) break;
         int c = h.indexOf(':');
-        if (c <= 0) continue;
-        headers.merge(h.substring(0, c).trim().toLowerCase(), h.substring(c + 1).trim(), (a, b) -> a + ", " + b);
+        if (c <= 0) return;
+        headers.merge(h.substring(0, c).trim().toLowerCase(java.util.Locale.ROOT), h.substring(c + 1).trim(), (a, b) -> a + ", " + b);
       }
-      if ("websocket".equalsIgnoreCase(headers.getOrDefault("upgrade", ""))) { upgrade(new HttpRequest(rl[0], path, query, headers, new byte[0]), s, in, out); return; }
-      HttpRequest req = new HttpRequest(rl[0], path, query, headers, readBody(in, headers)).remoteAddress(s.getInetAddress().getHostAddress());
+      if ("websocket".equalsIgnoreCase(headers.getOrDefault("upgrade", ""))) { s.setSoTimeout(0); upgrade(new HttpRequest(rl[0], path, query, headers, new byte[0]), s, in, out); return; }
+      byte[] body;
+      try { body = readBody(in, headers); }
+      catch (IOException malformed) { reject(out, 400); return; }
+      if (body == null) { reject(out, 413); return; }
+      s.setSoTimeout(0);
+      HttpRequest req = new HttpRequest(rl[0], path, query, headers, body).remoteAddress(s.getInetAddress().getHostAddress());
       boolean[] started = {false};
       HttpSink sink = new HttpSink() {
         @Override public void start(int status, Map<String, String> h) throws IOException {
@@ -120,35 +127,58 @@ public final class StandaloneServer implements AutoCloseable {
     }
   }
 
+  private static void reject(OutputStream out, int status) throws IOException {
+    String head = "HTTP/1.1 " + status + " " + reason(status)
+        + "\r\nContent-Length: 0\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n";
+    out.write(head.getBytes(StandardCharsets.US_ASCII));
+    out.flush();
+  }
+
   static byte[] readBody(InputStream in, Map<String, String> h) throws IOException {
-    int max = LMBPServer.MAX_BODY_BYTES;
-    if (h.getOrDefault("transfer-encoding", "").toLowerCase().contains("chunked")) {
-      ByteArrayOutputStream b = new ByteArrayOutputStream();
-      boolean over = false;
-      int[] budget = {MAX_HEADER_BYTES};
-      for (;;) {
-        String l = readLine(in, budget);
-        if (l == null) break;
-        int semi = l.indexOf(';');
-        int n = Integer.parseInt((semi < 0 ? l : l.substring(0, semi)).trim(), 16);
-        if (n == 0) { while (true) { String t = readLine(in, budget); if (t == null || t.isEmpty()) break; } break; }
-        byte[] chunk = in.readNBytes(n);
-        if (b.size() + chunk.length > max) over = true; else b.write(chunk);
-        readLine(in, budget);
+    return readBody(in, h, LMBPServer.MAX_BODY_BYTES);
+  }
+
+  // Check the remaining budget before reading any chunk; never allocate per declaration.
+  static byte[] readBody(InputStream in, Map<String, String> h, int max) throws IOException {
+    String te = h.get("transfer-encoding"), cl = h.get("content-length");
+    if (te == null && cl == null) return new byte[0];
+    if (te != null && (cl != null || !te.equalsIgnoreCase("chunked"))) throw new IOException("ambiguous body");
+    ByteArrayOutputStream body = new ByteArrayOutputStream();
+    byte[] buf = new byte[8192];
+    int[] budget = {MAX_HEADER_BYTES};
+    for (;;) {
+      String length = cl;
+      if (te != null) {
+        String line = readLine(in, budget);
+        if (line == null) throw new IOException("missing chunk length");
+        int semi = line.indexOf(';');
+        length = semi < 0 ? line : line.substring(0, semi);
       }
-      return over ? null : b.toByteArray();
+      if (length == null || length.isEmpty()) throw new IOException("missing length");
+      int radix = te == null ? 10 : 16;
+      long size = 0;
+      for (int i = 0; i < length.length(); i++) {
+        int digit = Character.digit(length.charAt(i), radix);
+        if (digit < 0) throw new IOException("bad length");
+        size = size * radix + digit;
+        if (size > max - body.size()) return null;
+      }
+      if (te != null && size == 0) {
+        for (;;) {
+          String trailer = readLine(in, budget);
+          if (trailer == null) throw new IOException("missing final CRLF");
+          if (trailer.isEmpty()) return body.toByteArray();
+        }
+      }
+      while (size > 0) {
+        int n = in.read(buf, 0, (int) Math.min(buf.length, size));
+        if (n <= 0) throw new IOException("truncated body");
+        body.write(buf, 0, n);
+        size -= n;
+      }
+      if (te == null) return body.toByteArray();
+      if (in.read() != '\r' || in.read() != '\n') throw new IOException("missing CRLF");
     }
-    String cl = h.getOrDefault("content-length", "");
-    if (cl.isEmpty()) return new byte[0];
-    long n;
-    try { n = Long.parseLong(cl); } catch (NumberFormatException e) { return new byte[0]; }
-    if (n > max) {
-      long left = Math.min(n, 64L << 20);
-      byte[] buf = new byte[64 << 10];
-      while (left > 0) { int r = in.read(buf, 0, (int) Math.min(buf.length, left)); if (r < 0) break; left -= r; }
-      return null;
-    }
-    return in.readNBytes((int) n);
   }
 
   private void upgrade(HttpRequest req, Socket sock, InputStream in, OutputStream out) throws IOException {
@@ -211,6 +241,7 @@ public final class StandaloneServer implements AutoCloseable {
         long n = b1 & 0x7f;
         if (n == 126) n = (in.read() << 8) | in.read();
         else if (n == 127) { n = 0; for (int i = 0; i < 8; i++) n = (n << 8) | in.read(); }
+        if (op >= 8 && (!fin || n > 125)) { peer.close(1002, "invalid control frame"); break; }
         if (n < 0 || n > max || (msg != null && msg.size() + n > max)) { peer.close(1009, "message too big"); break; }
         byte[] mask = in.readNBytes(4);
         byte[] p = in.readNBytes((int) n);

@@ -42,6 +42,15 @@ class LMBPASGI:
                 await send({"type": "websocket.close", "code": 1008})
             return
         scope = dict(scope, path=_path(scope))
+        # Never let last-value header normalization silently change identity or framing.
+        singular = {b"origin", b"host", b"authorization", b"content-length", b"x-end-user",
+                    b"idempotency-key", b"last-event-id", b"transfer-encoding", b"x-api-key"}
+        keys = [k.lower() for k, _ in scope.get("headers", []) if k.lower() in singular]
+        if len(keys) != len(set(keys)) or (b"content-length" in keys and b"transfer-encoding" in keys):
+            if typ == "websocket":
+                await receive()
+                return await send({"type": "websocket.close", "code": 1008})
+            return await Response(400, b'{"error":"ambiguous headers"}', "application/json", {"Cache-Control": "no-store"}).send_to(Request(scope, receive, send, b""))
         if typ == "websocket":
             return await self._websocket(scope, receive, send)
         return await self._http(scope, receive, send)
@@ -55,8 +64,11 @@ class LMBPASGI:
             m = await receive()
             if m["type"] == "http.disconnect":
                 return
-            body += m.get("body", b"")
-            if len(body) > MAX_BODY or not m.get("more_body"):
+            chunk = m.get("body", b"")
+            if len(chunk) > MAX_BODY - len(body):
+                return await Response(413, b'{"error":{"code":"PAYLOAD_TOO_LARGE","message":"request too large"}}', "application/json", {"Cache-Control": "no-store"}).send_to(Request(scope, receive, send, b""))
+            body += chunk
+            if not m.get("more_body"):
                 break
         req = Request(scope, receive, send, bytes(body))
         handler = asyncio.ensure_future(self.engine.route(req))

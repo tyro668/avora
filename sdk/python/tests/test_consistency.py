@@ -35,6 +35,11 @@ async def test_retention_purges_task_and_idempotency(serve_app, tmp_path, kind):
             async with httpx.AsyncClient(base_url=base, headers=hdr, timeout=10) as h:
                 a = (await h.post("/v1/chat/completions", json=body)).json()
                 b = (await h.post("/v1/chat/completions", json=body)).json()
+                for cursor in ("1", "2", "999"):
+                    replay = await h.post("/v1/chat/completions", json=body, headers={"Last-Event-ID": cursor})
+                    assert replay.status_code == 200
+                    for key in ("id", "choices", "usage"):
+                        assert replay.json().get(key) == a.get(key)
                 assert len(runs) == 1, "the immediate replay re-attached"
                 assert a["id"] == b["id"]
                 tid = runs[0]

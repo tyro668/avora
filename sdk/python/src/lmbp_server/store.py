@@ -190,13 +190,16 @@ def _enc(v: Any) -> str:
 
 
 def _dec(s: str) -> Any:
-    def hook(o):
-        if "$b64" in o and len(o) == 1:
-            return base64.b64decode(o["$b64"])
-        if "$dt" in o and len(o) == 1:
-            return datetime.datetime.fromisoformat(o["$dt"])
-        return o
-    return json.loads(s, object_hook=hook)
+    # Only revive schema-owned fields. Event payloads are opaque JSON.
+    doc = json.loads(s)
+    if isinstance(doc, dict):
+        pub = doc.get("pub")
+        if isinstance(pub, dict) and isinstance(pub.get("$b64"), str):
+            doc["pub"] = base64.b64decode(pub["$b64"])
+        created = doc.get("created")
+        if isinstance(created, dict) and isinstance(created.get("$dt"), str):
+            doc["created"] = datetime.datetime.fromisoformat(created["$dt"])
+    return doc
 
 
 class SQLiteStore:
@@ -287,7 +290,7 @@ class SQLiteStore:
     def get_task(self, id):
         t = self._one("SELECT doc FROM lmbp_tasks WHERE id = ?", id)
         if t is not None:
-            t["events"] = [_dec(r[0]) for r in self._x("SELECT doc FROM lmbp_events WHERE task_id = ? ORDER BY seq", id)]
+            t["events"] = [json.loads(r[0]) for r in self._x("SELECT doc FROM lmbp_events WHERE task_id = ? ORDER BY seq", id)]
         return t
 
     def append_event(self, task_id, ev):

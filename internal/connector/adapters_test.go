@@ -190,3 +190,41 @@ func TestOpenAIPassthroughAndCapabilities(t *testing.T) {
 		t.Fatalf("caps: %v (want tools + the param table, no vision/audio)", caps)
 	}
 }
+
+// Actual adapter → connector → live UI snapshot. The HTTP response body is
+// not diagnostic text, and even the status must not travel back to the SaaS.
+func TestLocalHTTPHintStaysLocal(t *testing.T) {
+	for _, tc := range []struct {
+		kind   string
+		status int
+		hint   string
+		retry  bool
+	}{
+		{"ollama_http", 404, "模型", false},
+		{"openai_compatible", 401, "凭据", false},
+		{"anthropic_compatible", 429, "稍后", true},
+		{"openai_compatible", 503, "服务", false},
+	} {
+		t.Run(fmt.Sprint(tc.status), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Error(w, "private-response-marker", tc.status)
+			}))
+			defer srv.Close()
+			x := newX(t, AdapterConfig{ID: "test", Type: tc.kind, BaseURL: srv.URL, APIKey: "fixture", Models: []string{"m"}, SkipModelProbe: true})
+			ctx := context.Background()
+			var c collected
+			_, fail := x.Execute(ctx, run("test/m", []lmbp.Message{{Role: "user", Content: lmbp.Text("hi")}}, nil), c.emit)
+			if fail == nil || fail.Code != lmbp.ErrUpstream || fail.Retryable != tc.retry || strings.Contains(fail.Message, fmt.Sprint(tc.status)) || strings.Contains(fail.Message, "private-response-marker") {
+				t.Fatalf("unexpected remote failure: %+v", fail)
+			}
+			snap := x.live.snapshot(ctx, 0, 0, LiveTaskOffsets{})
+			if len(snap.Tasks) != 1 || snap.Tasks[0].Status != "error" {
+				t.Fatal("missing local error snapshot")
+			}
+			msg := snap.Tasks[0].Error
+			if !strings.Contains(msg, fmt.Sprintf("HTTP %d", tc.status)) || !strings.Contains(msg, tc.hint) || strings.Contains(msg, "private-response-marker") || strings.Contains(msg, srv.URL) {
+				t.Fatalf("bad local hint: %s", msg)
+			}
+		})
+	}
+}

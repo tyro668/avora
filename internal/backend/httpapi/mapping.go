@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/tyro668/avora/internal/backend"
@@ -9,15 +8,10 @@ import (
 )
 
 func Status(code int) error {
-	switch code {
-	case 200:
+	if code == 200 {
 		return nil
-	case 401, 403:
-		return backend.Failure("AUTH_REQUIRED")
-	case 429:
-		return backend.Failure("PROVIDER_RATE_LIMITED")
 	}
-	return backend.Failure(fmt.Sprintf("UPSTREAM_ERROR: provider HTTP %d", code))
+	return backend.HTTPFailure(code)
 }
 
 func MaxTokens(run lmbp.TaskRun, a backend.Config) int {

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 
@@ -130,9 +129,8 @@ func (x *Adapter) callOllama(ctx context.Context, model string, run lmbp.TaskRun
 		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
-		return nil, backend.Failure(fmt.Sprintf("UPSTREAM_ERROR: ollama returned %d: %s", resp.StatusCode, strings.TrimSpace(string(raw))))
+	if err := httpapi.Status(resp.StatusCode); err != nil {
+		return nil, err
 	}
 	sc := bufio.NewScanner(lmbp.BoundedStream(resp.Body))
 	sc.Buffer(make([]byte, 64<<10), 4<<20)

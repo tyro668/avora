@@ -44,5 +44,8 @@ func ErrorBody(err error) *lmbp.ErrorBody {
 		}
 	}
 	msg := class + ": local model request failed"
+	if strings.HasPrefix(string(known), "PROTOCOL_MISMATCH:") && strings.Contains(string(known), "structured tool response") {
+		msg = "PROTOCOL_MISMATCH: missing or invalid structured tool response"
+	}
 	return &lmbp.ErrorBody{Code: lmbp.ErrUpstream, Message: msg, Retryable: retry}
 }

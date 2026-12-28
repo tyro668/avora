@@ -240,43 +240,30 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
   /v1/models:
     get:
-      tags: [openai]
-      summary: OpenAI-compatible model list (only the caller's online devices)
+      tags: [openai, anthropic]
+      summary: Online models of the authenticated end user (may be empty even after approval)
       operationId: listModels
       security:
         - tenantKey: []
+        - anthropicApiKey: []
       parameters:
         - $ref: '#/components/parameters/EndUser'
+        - in: header
+          name: anthropic-version
+          description: Non-empty selects the Anthropic list; x-api-key alone does not.
+          schema: { type: string, minLength: 1, examples: ['2023-06-01'] }
       responses:
         '200':
-          description: Model ids are `<device_id>/<model>`.
+          description: Use the returned id verbatim; display names and source model ids are not routes.
           content:
             application/json:
               schema:
-                type: object
-                required: [object, data]
-                properties:
-                  object: { const: list }
-                  data:
-                    type: array
-                    items:
-                      type: object
-                      required: [id, object]
-                      properties:
-                        id: { type: string, examples: [dev_0192f5e0/lm/qwen3-8b] }
-                        object: { const: model }
-                        owned_by: { type: string }
-                        lmbp:
-                          type: object
-                          description: Structured source when the device advertises model_details.
-                          required: [model_id, scheme, device]
-                          properties:
-                            model_id: { $ref: 'schemas/defs.json#/$defs/modelId' }
-                            scheme: { $ref: '#/components/schemas/NamedID' }
-                            device: { $ref: '#/components/schemas/NamedID' }
-                        display_name: { type: string, description: "Optional device-advertised display name (model_names); requests still use id." }
-                        capabilities: { type: array, items: { $ref: 'schemas/defs.json#/$defs/modelCapability' } }
+                oneOf:
+                  - $ref: '#/components/schemas/OpenAIModelList'
+                  - $ref: '#/components/schemas/AnthropicModelList'
+        '400': { $ref: '#/components/responses/OpenAIError' }
         '401': { $ref: '#/components/responses/OpenAIError' }
+        '500': { $ref: '#/components/responses/OpenAIError' }
   /v1/chat/completions:
     post:
       tags: [openai]
@@ -370,7 +357,8 @@ paths:
   /lmbp/v1/tenant/tasks/{task}/events:
     get:
       tags: [openai]
-      summary: Re-attach to a task's SSE stream (resume after a client disconnect)
+      summary: Read a task as OpenAI Chat SSE, including tasks created by Messages
+      description: To preserve the original format, retry the original streaming POST with identical bytes, Idempotency-Key and Last-Event-ID. Before streaming, errors are Problem Details.
       operationId: taskEvents
       security:
         - tenantKey: []
@@ -388,8 +376,10 @@ paths:
             text/event-stream:
               schema: { type: string }
               x-sse-data-schema: { $ref: '#/components/schemas/ChatCompletionChunk' }
-        '401': { $ref: '#/components/responses/OpenAIError' }
-        '404': { $ref: '#/components/responses/OpenAIError' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '500': { $ref: '#/components/responses/Problem' }
 components:
   securitySchemes:
     tenantKey:
@@ -417,14 +407,14 @@ components:
       in: header
       name: Idempotency-Key
       required: false
-      description: 'Client-chosen key (1–255 printable ASCII characters, §4.1; anything else is 400; draft-ietf-httpapi-idempotency-key-header). A retry with the same key and body re-attaches to the existing task instead of running it again; the same key with a different body fails with 422 IDEMPOTENCY_KEY_REUSED. With a key, a client disconnect does not cancel the task for 30 s.'
+      description: 'Client-chosen key (1–255 printable ASCII characters, §4.1; anything else is 400; draft-ietf-httpapi-idempotency-key-header). A retry with the same tenant, authenticated end user, key, endpoint and byte-identical original JSON body (including whitespace) re-attaches to the existing task instead of running it again; the same key with another valid endpoint or different valid body fails with 422 IDEMPOTENCY_KEY_REUSED. With a key, a client disconnect does not cancel the task for 30 s.'
       schema: { type: string, minLength: 1, maxLength: 255, pattern: '^[\x20-\x7E]+$' }
     LastEventID:
       in: header
       name: Last-Event-ID
       required: false
-      description: SSE id of the last event the client processed (WHATWG HTML §9.2.4); only later events are sent.
-      schema: { type: string, pattern: '^[0-9]+$' }
+      description: On reattachment, send the last processed SSE id (decimal, up to 9007199254740991). Invalid cursors restart at zero. Only later deltas are replayed.
+      schema: { type: string, pattern: '^[0-9]{1,16}$' }
   responses:
     OAuthError:
       description: RFC 6749 §5.2 / RFC 8628 §3.5 error.
@@ -457,6 +447,7 @@ components:
                   message: { type: string }
                   type: { type: string, examples: [lmbp_error] }
                   code: { $ref: 'schemas/defs.json#/$defs/errorCode' }
+                  param: { type: string }
     AnthropicError:
       description: Anthropic-style error object (§6.7).
       content:
@@ -472,14 +463,70 @@ components:
                 properties:
                   type: { type: string, enum: [invalid_request_error, authentication_error, permission_error, not_found_error, request_too_large, rate_limit_error, api_error, overloaded_error] }
                   message: { type: string }
+                  lmbp_param: { type: string }
                   lmbp_code: { $ref: 'schemas/defs.json#/$defs/errorCode' }
   schemas:
+    ModelRoute:
+      type: string
+      minLength: 1
+      examples: [dev_0192f5e0/lm/qwen3-8b]
+      description: Opaque id from /v1/models. A bare name must identify one online device (§6.6).
+    AnthropicModelList:
+      type: object
+      required: [data, has_more, first_id, last_id]
+      properties:
+        has_more: { const: false }
+        first_id: { type: [string, 'null'] }
+        last_id: { type: [string, 'null'] }
+        data:
+          type: array
+          items:
+            type: object
+            required: [id, type, display_name, created_at]
+            properties:
+              id: { $ref: '#/components/schemas/ModelRoute' }
+              type: { const: model }
+              display_name: { type: string }
+              created_at: { type: string, format: date-time, description: Placeholder, not the pairing time. }
+    OpenAIModelList:
+      type: object
+      required: [object, data]
+      properties:
+        object: { const: list }
+        data:
+          type: array
+          items:
+            type: object
+            required: [id, object, capabilities]
+            properties:
+              id: { $ref: '#/components/schemas/ModelRoute' }
+              object: { const: model }
+              owned_by: { type: string }
+              lmbp:
+                type: object
+                description: Structured source when the device advertises model_details.
+                required: [model_id, scheme, device]
+                properties:
+                  model_id: { $ref: 'schemas/defs.json#/$defs/modelId' }
+                  scheme: { $ref: '#/components/schemas/NamedID' }
+                  device: { $ref: '#/components/schemas/NamedID' }
+              display_name: { type: string, description: "Optional device-advertised display name (model_names); requests still use id." }
+              capabilities: { type: array, items: { $ref: 'schemas/defs.json#/$defs/modelCapability' } }
     MessagesRequest:
       type: object
       required: [model, max_tokens, messages]
+      description: See §16.5. A model explicitly excluding max_tokens cannot serve Messages (400 CAPABILITY_UNSUPPORTED).
       properties:
-        model: { type: string }
+        model: { $ref: '#/components/schemas/ModelRoute' }
         max_tokens: { type: integer, minimum: 1 }
+        thinking:
+          oneOf:
+            - { type: 'null' }
+            - { type: object, required: [type], properties: { type: { const: disabled } } }
+        top_k: { type: 'null' }
+        container: { type: 'null' }
+        output_format: { type: 'null' }
+        output_config: { type: 'null' }
         stream: { type: boolean }
         temperature: { type: number, minimum: 0, maximum: 1 }
         top_p: { type: number, minimum: 0, maximum: 1 }
@@ -519,6 +566,7 @@ components:
           required: [type]
           properties:
             type: { enum: [auto, any, none, tool] }
+            disable_parallel_tool_use: { type: 'null' }
             name: { type: string }
     Message:
       type: object
@@ -636,7 +684,7 @@ components:
         max_concurrency: { type: integer }
     Problem:
       type: object
-      required: [type, title, status]
+      required: [type, title, status, code]
       properties:
         type: { type: string, format: uri, examples: ['https://avora.dev/problems/device-offline'] }
         title: { type: string }
@@ -657,7 +705,22 @@ components:
             messages: false
             tools: false
       properties:
-        model: { type: string, description: '`<device_id>/<model>` or a bare model name served by exactly one of the caller''s devices' }
+        model: { $ref: '#/components/schemas/ModelRoute' }
+        response_format:
+          oneOf:
+            - { type: 'null' }
+            - { type: object, required: [type], properties: { type: { const: text } } }
+        seed: { type: 'null' }
+        parallel_tool_calls: { type: 'null' }
+        logprobs: { enum: [false, null] }
+        top_logprobs: { type: 'null' }
+        presence_penalty: { enum: [0, null] }
+        frequency_penalty: { enum: [0, null] }
+        logit_bias: { type: [object, 'null'], maxProperties: 0 }
+        reasoning_effort: { type: 'null' }
+        prediction: { type: 'null' }
+        modalities: { enum: [[text], null] }
+        audio: { type: 'null' }
         messages:
           type: array
           minItems: 1
@@ -671,7 +734,7 @@ components:
         tool_choice: { oneOf: [ { enum: [none, auto, required] }, { type: object } ] }
         stream: { type: boolean, default: false }
         max_tokens: { type: integer, minimum: 1 }
-        max_completion_tokens: { type: integer, minimum: 1, description: Alias of max_tokens. }
+        max_completion_tokens: { type: integer, minimum: 1, description: Alias of max_tokens. If both are present they must agree. }
         temperature: { type: number, minimum: 0, maximum: 2 }
         top_p: { type: number, minimum: 0, maximum: 1 }
         stop:

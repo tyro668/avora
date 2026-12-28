@@ -11,6 +11,7 @@ VENV=$(realpath -m "${VENV:-.venv}")
 [ -x "$VENV/bin/python" ] || { python3 -m venv "$VENV" && "$VENV/bin/pip" install -q -r tools/requirements.txt; }
 echo "== JSON Schema meta-validation";      "$VENV/bin/python" tools/check_schemas.py
 echo "== OpenAPI 3.1";                      "$VENV/bin/openapi-spec-validator" openapi.yaml
+echo "== SaaS snippets and HTTP contracts"; "$VENV/bin/python" tools/check_consumer.py
 echo "== AsyncAPI 3.0";                     (cd tools && npm install --silent && node asyncapi-validate.mjs ../asyncapi.yaml)
 echo "== Spec examples vs strict JOSE vectors; spec §13.2 table vs lmbp-conformance -list"
 (cd .. && $ST go ./internal/lmbp/ -run 'TestSpecExamples' -count=1)

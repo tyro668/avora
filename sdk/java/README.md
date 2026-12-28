@@ -1,5 +1,7 @@
 # LMBP 服务端 Java SDK（`lmbp-core` + `lmbp-spring-boot-starter`）
 
+[首次接入与升级](../../docs/saas-quickstart.md) · 由 SaaS 后端从已认证会话取得用户，不能信任浏览器提供的身份。批准后等待模型上线；按当前用户列表的 `id` 调用。Messages 需要模型支持 `max_tokens`。
+
 让 Java SaaS 后端使用**用户自己电脑上的模型**（经 Avora 桌面端）。业务代码只做两件事：
 
 1. **配对**：展示配对链接，批准用户在桌面端看到的配对码；
@@ -35,11 +37,15 @@ TENANT_API_KEY=$(openssl rand -hex 24) java -jar ../../examples/spring-boot-demo
 ```
 
 ```properties
-lmbp.issuer=https://saas.example.com      # 必填：网关公网 origin；为空时启动失败，绝不从请求 Host 推导
+# 必填：网关公网 origin；为空时启动失败，绝不从请求 Host 推导
+lmbp.issuer=https://saas.example.com
 lmbp.tenant=acme
-lmbp.api-key=${TENANT_API_KEY}            # ≥ 32 字符，服务端密钥
-lmbp.signing-seed=${LMBP_SIGNING_SEED:}   # 可选，32 字节 hex；留空则首次启动生成并保存在 store 中
-lmbp.store=jdbc:sqlite:lmbp.db            # memory（默认）| jdbc（使用应用的 DataSource）| jdbc: URL
+# ≥ 32 字符，服务端密钥
+lmbp.api-key=${TENANT_API_KEY}
+# 可选，32 字节 hex；留空则首次启动生成并保存在 store 中
+lmbp.signing-seed=${LMBP_SIGNING_SEED:}
+# memory（默认）| jdbc（使用应用的 DataSource）| jdbc: URL
+lmbp.store=jdbc:sqlite:lmbp.db
 ```
 
 其他属性：`lmbp.display-name`、`lmbp.profile-file`（与 `mock/tenant-profiles.example.json` 同格式）、`lmbp.max-concurrency`（默认 16）、`lmbp.keepalive-ms`（默认 1000，见限制）、`lmbp.sse-timeout-ms`、`lmbp.jdbc-text-type`、`lmbp.chat-ui-dir`。
@@ -77,11 +83,14 @@ String link = lmbp.pairing().link("acme");                              // 1. �
 lmbp.pairing().approve("acme", userId, userCode);
 
 InProcessClient c = lmbp.client("acme", userId);                        // 2. 调用
+// model 取自用户选择。空列表、重配导致原选择失效时，应先刷新而非调用其他设备。
+if (c.models().stream().noneMatch(x -> x instanceof Map<?, ?> m && m.get("id").equals(model)))
+    throw new IllegalStateException("请等待设备上线或重新选择模型");
 Map<String, Object> r = c.call(Map.of("model", model, "messages", msgs));
 try (LmbpStream st = c.stream(Map.of("model", model, "messages", msgs))) {
-  for (Map<String, Object> chunk : st) { ... }   // 结束于 [DONE]；错误事件抛 LmbpApiException；截断抛 IncompleteStreamException
+  for (Map<String, Object> chunk : st) { /* 消费分片 */ }   // 结束于 [DONE]；错误事件抛 LmbpApiException；截断抛 IncompleteStreamException
 }
-c.cancel(taskId);  c.resume(taskId, lastEventId);
+// 断流时可用 c.resume(taskId, lastEventId) 读取 Chat SSE。取消是另一操作，不是续传前置步骤。
 ```
 
 | 分类 | API |
@@ -120,5 +129,5 @@ scripts/mock-interop.sh spring-boot spring-boot-sqlite  # 演示应用上跑 lmb
 - 只验证了 Spring Boot 3.5 + 内嵌 Tomcat；Jetty / Undertow、WebFlux（响应式栈）未适配或未测试。
 - 引擎用一把全局锁串行化（沿用 Node 单线程语义），阻塞等待会释放锁；单进程吞吐没有做过压测。
 - 未提供二维码生成（Python SDK 有）；把 `pairLink` 交给前端生成二维码。
-- `/v1/messages` 不支持 E2EE；Anthropic 模型列表的 `display_name`、`created_at` 为占位值（与其他 SDK 相同）。
+- `/v1/messages` 不支持 E2EE；Anthropic 模型列表的 `display_name` 缺省回退到 `id`，`created_at` 为占位值（与其他 SDK 相同）。
 - 尚未发布到 Maven Central，需要从源码 `mvn install`。

@@ -41,7 +41,7 @@ CLI 方案的隔离边界与限制见 [本地后端架构](docs/backend-architec
 
 ## SaaS 开发者接入
 
-接入 SDK 后即可处理配对与协议通信，业务代码直接使用官方 `openai` / `anthropic` 客户端调用：
+先看 **[SaaS 快速接入指南](docs/saas-quickstart.md)**：后端绑定登录用户、确认配对、选择在线模型，再用进程内 SDK 或官方 `openai` / `anthropic` 客户端调用。
 
 | 语言 | SDK | 示例 |
 |---|---|---|

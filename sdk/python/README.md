@@ -1,5 +1,7 @@
 # lmbp-server：LMBP 服务端 Python SDK（ASGI）
 
+[首次接入与升级](../../docs/saas-quickstart.md) · 由 SaaS 后端从已认证会话取得用户，不能信任浏览器提供的身份。批准后等待模型上线；按当前用户列表的 `id` 调用。Messages 需要模型支持 `max_tokens`。
+
 让你的 SaaS 后端使用**用户自己电脑上的模型**（经 Avora 桌面端）。业务代码只做两件事：
 
 1. **配对**：展示配对链接 / 二维码，批准用户在桌面端看到的配对码；
@@ -21,7 +23,9 @@ pip install lmbp-server[server]          # 仓库内：pip install -e sdk/python
 ## 快速开始（FastAPI）
 
 ```python
-from fastapi import FastAPI
+import os
+from fastapi import Depends, FastAPI, HTTPException
+from myapp.auth import current_user  # 替换为应用的登录依赖
 from lmbp_server import LMBPServer, LMBPMiddleware, SQLiteStore, TenantConfig
 
 lmbp = LMBPServer(
@@ -33,18 +37,21 @@ app = FastAPI()
 app.add_middleware(LMBPMiddleware, server=lmbp)   # 协议路径 + /v1/*，其余交给 FastAPI
 
 @app.get("/app/pair")                            # 1. 配对
-def pair():
+def pair(user=Depends(current_user)):
     info = lmbp.pairing.create("acme")            # info.link / info.qr_svg
     return {"link": info.link, "qr_svg": info.qr_svg}
 
 @app.post("/app/pair/approve")
 def approve(body: dict, user=Depends(current_user)):
-    return lmbp.pairing.approve("acme", user.id, body["user_code"])
+    return lmbp.pairing.approve("acme", user.id, body["user_code"], body["jkt"])  # 先 lookup 并让用户核对指纹
 
 @app.post("/app/ask")                            # 2. 调用模型
 async def ask(body: dict, user=Depends(current_user)):
     c = lmbp.client("acme", user.id)
-    model = (await c.models())[0]["id"]
+    models = await c.models()
+    model = body.get("model")
+    if not any(item["id"] == model for item in models):
+        raise HTTPException(409, "尚未上线或选择已失效，请刷新模型列表")
     return await c.messages.create(model=model, max_tokens=512, messages=[{"role": "user", "content": body["prompt"]}])
 ```
 
@@ -76,7 +83,7 @@ openai = OpenAI(base_url="https://saas.example.com/v1", api_key=TENANT_API_KEY, 
 claude = Anthropic(base_url="https://saas.example.com", api_key=TENANT_API_KEY, default_headers={"X-End-User": user_id})
 ```
 
-模型 ID 形如 `dev_xxx/qwen3-8b`，从 `models()` 获取。
+从 `models()` 获取调用 `id`，不解析或拼接。断流时优先向原接口重发原始请求字节、原幂等键与游标；按任务 ID 读取的 events 是 Chat SSE。
 
 ## 测试
 
@@ -89,4 +96,4 @@ scripts/mock-interop.sh python python-sqlite fastapi   # lmbp-conformance + 连�
 
 - 尚无 Redis 存储；存储为单实例（单进程 uvicorn worker）。
 - uvicorn 的 `websockets` 实现已被标记为弃用，但目前只有它支持握手阶段返回 HTTP 响应。
-- `/v1/messages` 不支持 E2EE；Anthropic 模型列表的 `display_name`、`created_at` 为占位值。
+- `/v1/messages` 不支持 E2EE；Anthropic 模型列表的 `display_name` 缺省回退到 `id`，`created_at` 为占位值。

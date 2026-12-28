@@ -144,7 +144,7 @@
 |---|---|
 | `POST /lmbp/v1/tenant/devices/approvals` `{user_code, jkt?, deny?}` | 原子、一次性确认或拒绝配对码；`jkt` 不符返 409；每终端用户每分钟失败（含查询）达 10 次返 429 `RATE_LIMITED` |
 | `GET /lmbp/v1/tenant/devices` | 列出当前用户已确认设备（MUST NOT 含待确认配对），含 `created_at`、`public_key`、`jkt`、`e2ee_key` 及在线时的能力/并发/显示名 |
-| `GET /lmbp/v1/tenant/tasks/{task}/events` | 配合 `Last-Event-ID` 重接任务 SSE 流（§14.4） |
+| `GET /lmbp/v1/tenant/tasks/{task}/events` | 配合 `Last-Event-ID` 读取 **OpenAI Chat 格式**任务流，流前错误为 Problem Details（§14.4） |
 | `POST /lmbp/v1/tenant/devices/{device}/revoke` | 吊销设备并立即断会话，在途任务按 §7.5 结束（已下发为 `502 OUTCOME_UNKNOWN`） |
 
 ### 6.5 OpenAI 兼容接口
@@ -152,16 +152,18 @@
 
 - `GET /v1/models`：列出当前用户在线设备模型，`id` 为 `<device_id>/<model>`，可选 `display_name` 与 `lmbp` 详情（§16.1）。
 - `POST /v1/chat/completions`：纯文本体 SHOULD ≤ 1 MiB，含附件 ≤ 48 MiB；响应头带 `X-Task-Id`。支持 `stream`（SSE `chat.completion.chunk` + 15s `: keep-alive` + `[DONE]`；出错发 `data: {"error":...}` 且不发 `[DONE]`）、`tools`、多模态、`lmbp_e2ee`、`Idempotency-Key`、`Last-Event-ID`。调用方断开（**含非流式**）MUST 在 2 秒内发 `task.cancel(client_disconnected)`（带幂等键按 §14.4 宽限）。
-- 参数校验（共享向量 `spec/testvectors/params.json`，非法值 400 `BAD_REQUEST` 带 `param`，`null` 视同未传）：`model`（非空）、`messages`（1–200 条，`tool` 须带 `tool_call_id` 与 `content`，`tool_calls` 仅限 `assistant`）、`temperature`（0–2）、`top_p`（0–1）、`max_tokens`/`max_completion_tokens`（正整数，同时出现取前者）、`stop`（非空串或 1–4 项数组，每项 ≤ 256 码点）、`n`（仅 1）、`stream`（布尔）、`tools`（≤ 128，函数名 `^[A-Za-z0-9_-]{1,64}$`）、`tool_choice`（`none`/`auto`/`required`/指定函数；非 `none` 须有 `tools`）。未列字段处理见 §16.5。
+- 参数校验（共享向量 `spec/testvectors/params.json`，非法值 400 `BAD_REQUEST` 带 `param`，`null` 视同未传）：`model`（非空）、`messages`（1–200 条，`tool` 须带 `tool_call_id` 与 `content`，`tool_calls` 仅限 `assistant`）、`temperature`（0–2）、`top_p`（0–1）、`max_tokens`/`max_completion_tokens`（正整数，同时出现且不相等时拒绝并标出 `max_completion_tokens`）、`stop`（非空串或 1–4 项数组，每项 ≤ 256 码点）、`n`（仅 1）、`stream`（布尔）、`tools`（≤ 128，函数名 `^[A-Za-z0-9_-]{1,64}$`）、`tool_choice`（`none`/`auto`/`required`/指定函数；非 `none` 须有 `tools`）。未列字段处理见 §16.5。
 
 ### 6.6 模型路由
+- 对调用方，`id` 是不透明调用标识，`display_name` 仅用于展示，`lmbp.model_id` 是来源模型名；不得拼接、拆分或跨用户复用路由。批准不代表上线。重配后旧路由不迁移，重新列出并让用户选择。
+- 网关只按第一个 `/` 分割：首段命中本租户本用户的设备 ID（包括已吊销绑定），或为保留的 `dev_` 前缀时按指定设备处理，后续 `/` 原样保留。指定设备无效、已吊销或离线时 MUST NOT 回退。其余字符串按完整裸名匹配（可含 `/`）。自定义设备 ID 不要求 `dev_` 前缀；清理绑定时须保留已发出的自定义前缀，避免退化为裸名。
 - 指定 `<device_id>/<model>`：设备不属调用方或不存在 → 404 `MODEL_NOT_FOUND`；设备离线或未完成握手 → 503 `DEVICE_OFFLINE`；设备在线但未声明该模型 → **404 `MODEL_NOT_FOUND`**；并发已满 → 429 `DEVICE_BUSY` + `Retry-After`。
-- 未指定前缀：优先路由至声明该模型的在线设备；有设备但全部离线 → 503 `DEVICE_OFFLINE`；有在线设备但均未声明或无设备 → 404 `MODEL_NOT_FOUND`。
+- 裸名：仅恰好一台在线设备声明时可用；多个匹配返回 400 `BAD_REQUEST`，请使用列表原始 `id`，不得按列表顺序选取；有设备但全部离线 → 503 `DEVICE_OFFLINE`；有在线设备但均未声明或无设备 → 404 `MODEL_NOT_FOUND`。
 
 ### 6.7 Anthropic Messages 兼容接口
 认证同 §6.4 并兼容 `x-api-key` 头（`anthropic-version` 不校验值）。`POST /v1/messages` 将请求校验并翻译后复用 §6.5/§6.6 全链路：
 
-- **必填与限制**：`model` 与正整数 `max_tokens` 必填；`temperature` 限 0–1；`stop_sequences`（1–4 项，每项 ≤ 256 码点）映射为 `stop`；拒绝 `lmbp_e2ee`、非 `custom` 服务端工具及未知内容块；忽略 `thinking`/`redacted_thinking` 块及 `top_k` 等未列字段。
+- **必填与限制**：`model` 与正整数 `max_tokens` 必填；`temperature` 限 0–1；`stop_sequences`（1–4 项，每项 ≤ 256 码点）映射为 `stop`；拒绝 `lmbp_e2ee`、非 `custom` 服务端工具及未知内容块；忽略历史 `thinking`/`redacted_thinking` 块；顶层输出控制见 §16.5。
 - **块映射**：`system` → 首条 `system` 消息；`image`（base64 / url）→ `image_url`；`tool_use` / `tool_result` → `tool_calls` / `role: "tool"`（`is_error: true` 加 `Error: ` 前缀）；`tool_choice` 的 `any` → `required`。
 - **响应与续传**：非流式返回 `message` 对象（`stop_reason`：`stop`→`end_turn`、`length`→`max_tokens`、`tool_calls`→`tool_use`）；流式返回标准 Anthropic 事件流（`message_start` → `content_block_*` → `message_delta` → `message_stop`，保活 `event: ping`，出错 `event: error`），每组事件的最后一条带 `id: <seq>` 供 `Last-Event-ID` 续传。
 - **错误与模型列表**：错误为 `{"type":"error","error":{"type","message","lmbp_code","lmbp_param?"}}`；`GET /v1/models` 带 `anthropic-version` 头时返回 Anthropic 模型列表格式。
@@ -361,8 +363,10 @@ LMBP_TENANT_KEY=<key> go run ./cmd/lmbp-conformance -gateway https://your-gatewa
 `welcome` 下发一次性 `resume_token`（≥ 128 比特）与 `resume_window_seconds`。设备在窗口内重连时在 `hello.resume` 报告 `{token, tasks:[{task_id, recv_seq}]}`；网关校验后返回 `welcome.resume` 并轮换新 token，双方先按序重传对方未确认帧再发新帧。窗口内网关保持调用方 SSE（发 keep-alive），超时或未列出的在途任务以 `OUTCOME_UNKNOWN` 结束。
 
 ### 14.4 HTTP 侧续传、幂等与持久性保证
+- **接入约定**：优先向原流式接口重复 POST（原键、原始字节、同一用户），以保留原事件格式。GET events 返回 Chat SSE，即使原任务为 Messages；只有需要 Chat 格式时才用它。游标为已完成处理的最后一组事件 ID，1–16 位 ASCII 十进制、最大 9007199254740991；缺省、非法或越界按 0 处理，不解析数字前缀。非流式请求不使用游标。
 - **SSE 重放**：事件带单调 `id:`（前导 0，随后为设备 `seq`）；携带 `Last-Event-ID: <n>`（同键 POST 或 `GET /lmbp/v1/tenant/tasks/{task}/events`）仅补发 `id > n` 的事件，即使已无增量仍需以终止符（`[DONE]` / `message_stop`）收尾。客户端未读到终止符遇 EOF MUST 视为截断（`IncompleteStreamError`）。
-- **幂等与排队**：同一租户与用户内，`Idempotency-Key` + 相同请求体 SHA-256 接回原任务（含排队中任务），异体返回 422 `IDEMPOTENCY_KEY_REUSED`；幂等记录与任务行须同事务创建。带键请求在调用方断连后 SHOULD 宽限 30 秒再取消。
+- **幂等与排队**：同一租户与用户内，同一 `Idempotency-Key` 仅可用原接口和逐字节相同的原始 JSON 重接原任务（含排队中任务）。比较校验通过、翻译前的字节（含空白、键序、数字写法、被忽略的字段）；Chat 沿用 `SHA-256(body)`，Messages 为 `SHA-256(ASCII("POST /v1/messages") || 0x0A || body)`。换接口或异体返回 422 `IDEMPOTENCY_KEY_REUSED`；幂等记录与任务行须同事务创建。带键请求在调用方断连后 SHOULD 宽限 30 秒再取消。
+- **迁移**：旧网关可能仅保存翻译后 Messages 的摘要，无法无损恢复原请求；先排空在途任务、协调切换，旧键可能返回 422，不得自动换新键重跑。详见[接入指南](saas-quickstart.md)。
 - **保留期清理**：定期清理已结束超期任务（生产 ≥ 24h，参考默认 7 天，负值关闭）连同其事件、幂等记录及过期配对；清理后同键重放作为新任务执行。
 - **持久化先于确认与单一终态**：先落盘再推送订阅者并发 `task.ack`；所有终止路径（设备终止/超时/取消/慢消费者/错误）经单次原子决策（CAS/锁）竞争胜出后，在同一事务内写入终止事件与任务终态，保证调用方、存储与重启重放一致（损坏或缺失终止事件时重放 `OUTCOME_UNKNOWN`）。
 
@@ -384,13 +388,16 @@ LMBP_TENANT_KEY=<key> go run ./cmd/lmbp-conformance -gateway https://your-gatewa
 - 大于 16 KiB 的 `data:` URI / 音频由网关转为 blob：载荷改写为 `lmbp-blob:<id>` 并经 `blob.chunk`（每块 ≤ 96 KiB）按序发送，设备校验全部 `size` 与 `sha256` 一致后才执行。单 blob ≤ 20 MiB，单任务 ≤ 32 MiB（超限 413）。
 
 ### 16.4 请求参数能力
-模型声明 `params` 标记后，未列出的参数（`temperature` / `top_p` / `stop` / `max_tokens`）由网关直接 400 `CAPABILITY_UNSUPPORTED` 拒绝（`/v1/messages` 必填的 `max_tokens` 例外：改为剥离不写入 `task.run`）；未带 `params` 时由设备检查，不得静默忽略。
+模型声明 `params` 标记后，未列出的参数（`temperature` / `top_p` / `stop` / `max_tokens`）由网关直接 400 `CAPABILITY_UNSUPPORTED` 拒绝。`/v1/messages` 必填的 `max_tokens` **不得剥离**，模型明确不支持时同样拒绝；未带 `params` 时由设备检查，不得静默忽略。
 
 参考实现中，OpenAI、Anthropic 和 Ollama 声明全部 4 项参数。Codex、Grok Build 和 Antigravity 声明 `tools params`。支持图片输入的 Codex 模型还会声明 `vision`。详见 [CLI 后端](backend-architecture.md#cli-后端)。
 
 ### 16.5 忽略与拒绝字段汇总
 - **拒绝**：§6.5/§6.7 非法取值或 `n ≠ 1`（400）、`/v1/messages` 的 `lmbp_e2ee`/未知块/非 `custom` 工具（400）、缺 `tools`/`vision`/`audio`/参数能力（400 `CAPABILITY_UNSUPPORTED`）、非 `https://`/`data:` 图片（400）、超限载荷或附件（413）。
-- **忽略（不写入 `task.run`）**：Chat 的 `response_format`/`seed`/`logprobs`/`presence_penalty`/`frequency_penalty`/`logit_bias`/`user`/`parallel_tool_calls`/`stream_options`/`service_tier`/`store`/`metadata` 等未列字段；Messages 的 `thinking`/`top_k`/`metadata`/`service_tier`/`container` 等未列字段。
+- **不支持的输出控制**：下列已知字段非 `null` 时，除下述中性值外，网关 MUST 在派发前返回 400 `BAD_REQUEST`，错误中标出 `param` / `lmbp_param`。不得假装已按要求生成。参见 `spec/testvectors/params.json`。
+  - Chat：`response_format`、`seed`、`parallel_tool_calls`、`logprobs`、`top_logprobs`、`frequency_penalty`、`presence_penalty`、`logit_bias`、`reasoning_effort`、`prediction`、`modalities`、`audio`。允许中性值 `response_format.type=text`、`logprobs=false`、两项 penalty 为 0、空 `logit_bias` 对象、`modalities=["text"]`。
+  - Messages：顶层 `thinking`（`type=disabled` 除外）、`top_k`、`container`、`output_config`、`output_format`、`tool_choice.disable_parallel_tool_use`。历史消息中的思考块仍按 §6.7 处理。
+- **忽略（不写入 `task.run`）**：上述中性值、`metadata`、`service_tier`、Chat 的 `user`/`stream_options`/`store` 等辅助字段及未知扩展。不得据此假设网关实现了日志留存、用量事件或上游服务分级。
 
 ## 17. 端到端加密（能力 `e2ee`）
 

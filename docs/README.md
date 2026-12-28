@@ -13,6 +13,7 @@
 
 | 目标 | 文档 |
 |---|---|
+| 首次接入、选模型、重试和升级 | [SaaS 快速接入指南](saas-quickstart.md) |
 | 接入官方 SDK | [Go](../sdk/go/README.md) · [Node.js](../sdk/node/README.md) · [Python](../sdk/python/README.md) · [Java](../sdk/java/README.md) |
 | 对比各语言实现差异与成熟度 | [实现与成熟度 implementations.md](implementations.md) |
 | 本机联调模拟网关与聊天页 | [mock/README.md](../mock/README.md) |

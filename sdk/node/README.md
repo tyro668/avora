@@ -1,5 +1,7 @@
 # lmbp-server：LMBP 服务端 Node.js SDK
 
+[首次接入与升级](../../docs/saas-quickstart.md) · 由 SaaS 后端从已认证会话取得用户，不能信任浏览器提供的身份。批准后等待模型上线；按当前用户列表的 `id` 调用。Messages 需要模型支持 `max_tokens`。
+
 让你的 SaaS 后端使用**用户自己电脑上的模型**（经 Avora 桌面端）。业务代码只做两件事：
 
 1. **配对**：展示配对链接 / 二维码，批准用户在桌面端看到的配对码；
@@ -30,16 +32,18 @@ const lmbp = new LMBPServer({
   store: new SqliteStore('lmbp.db'),     // 默认 MemoryStore
 });
 
-const app = express();
+const app = express(); // 应用路由前需接入自己的登录和 CSRF 中间件
 app.use(lmbp.middleware());               // 协议路径 + /v1/*，其余 next()
 app.use(express.json());
-// 1. 配对
+// 1. 配对（审批前先用 lookup 查询待绑定设备，让用户确认指纹 jkt）
 app.get('/app/pair', (req, res) => res.json(lmbp.pairing.create('acme')));   // { link, qrSVG, qrDataURL }
-app.post('/app/pair/approve', (req, res) => res.json(lmbp.pairing.approve('acme', req.user.id, req.body.user_code)));
+app.post('/app/pair/approve', (req, res) => res.json(lmbp.pairing.approve('acme', req.user.id, req.body.user_code, { jkt: req.body.jkt })));
 // 2. 调用模型
 app.post('/app/ask', async (req, res) => {
   const c = lmbp.client('acme', req.user.id);
-  const [m] = await c.models();
+  const models = await c.models();
+  const m = models.find(item => item.id === req.body.model);
+  if (!m) return res.status(409).json({ message: '尚未上线或选择已失效，请刷新模型列表' });
   const msg = await c.messages.create({ model: m.id, max_tokens: 512, messages: [{ role: 'user', content: req.body.prompt }] });
   res.json(msg);
 });
@@ -78,7 +82,7 @@ const openai = new OpenAI({ baseURL: 'https://saas.example.com/v1', apiKey: TENA
 const claude = new Anthropic({ baseURL: 'https://saas.example.com', apiKey: TENANT_API_KEY, defaultHeaders: { 'X-End-User': userId } });
 ```
 
-模型 ID 形如 `dev_xxx/qwen3-8b`，从 `models()` 获取。
+从 `models()` 获取调用 `id`，不解析或拼接。断流时优先向原接口重发原始请求字节、原幂等键与游标；按任务 ID 读取的 events 是 Chat SSE。
 
 ## 测试
 
@@ -91,4 +95,4 @@ scripts/mock-interop.sh node node-sqlite express     # lmbp-conformance + 连接
 
 - 尚无 Redis 存储（Store 接口为同步，Redis 客户端为异步）；存储为单实例。
 - `/v1/messages` 不支持 E2EE。
-- Anthropic 模型列表的 `display_name`、`created_at` 为占位值。
+- Anthropic 模型列表的 `display_name` 缺省回退到 `id`，`created_at` 为占位值。

@@ -111,14 +111,24 @@ func TestE2EImageAndCapabilities(t *testing.T) {
 func TestE2EResumeNoLossNoDup(t *testing.T) {
 	const n = 120
 	r := newRig(t, lmbp.Flow{}, n, 5*time.Millisecond)
+	// A slow SSE reader can receive both cut points from one buffered read,
+	// dropping the same socket twice. Allow some in-flight deltas, but ensure
+	// each next cut point (and the terminal frame) needs a new connection.
+	cuts := []int{30, 70}
+	gates := make([]chan struct{}, len(cuts))
+	for i, cut := range cuts {
+		gates[i] = make(chan struct{})
+		r.exec.slowGates.Store(cut+6, gates[i])
+	}
 	resp := doReq(t, r.req("POST", "/v1/chat/completions", map[string]any{"model": r.model("slow"), "stream": true, "messages": user("go")}, nil))
 	defer resp.Body.Close()
 	taskID := resp.Header.Get("X-Task-Id")
-	got := 0
+	next := 0
 	evs := readSSE(resp.Body, func(e sse) bool {
-		got++
-		if got == 30 || got == 70 {
-			r.dev.Disconnect() // drop the device WebSocket mid-stream, twice
+		if next < len(cuts) && strings.Contains(e.data, slowChunk(cuts[next]-1)) {
+			r.dev.Disconnect()
+			close(gates[next])
+			next++
 		}
 		return false
 	})

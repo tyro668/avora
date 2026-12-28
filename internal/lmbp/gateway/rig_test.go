@@ -29,11 +29,12 @@ import (
 //   - "tool": calls get_weather unless the last message is a tool result;
 //   - "slow": streams slowN numbered chunks with a small delay.
 type fakeExec struct {
-	execs   sync.Map // task_id → *atomic.Int32
-	runs    sync.Map // task_id → lmbp.TaskRun as received
-	emitted atomic.Int64
-	slowN   int
-	delay   time.Duration
+	execs     sync.Map // task_id → *atomic.Int32
+	runs      sync.Map // task_id → lmbp.TaskRun as received
+	emitted   atomic.Int64
+	slowN     int
+	delay     time.Duration
+	slowGates sync.Map // chunk index → chan struct{}; pause before emitting that chunk
 }
 
 func (f *fakeExec) Models() []string {
@@ -129,6 +130,13 @@ func (f *fakeExec) Execute(ctx context.Context, run lmbp.TaskRun, emit func(lmbp
 		return &lmbp.TaskDone{FinishReason: "tool_calls"}, nil
 	case "slow":
 		for i := 0; i < f.slowN; i++ {
+			if gate, ok := f.slowGates.Load(i); ok {
+				select {
+				case <-gate.(chan struct{}):
+				case <-ctx.Done():
+					return nil, &lmbp.ErrorBody{Code: lmbp.ErrCancelled, Message: "cancelled"}
+				}
+			}
 			if e := send(lmbp.TaskDelta{Text: slowChunk(i)}); e != nil {
 				return nil, e
 			}

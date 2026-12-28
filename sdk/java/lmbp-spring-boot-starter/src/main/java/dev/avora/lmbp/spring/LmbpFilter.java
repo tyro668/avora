@@ -41,7 +41,8 @@ public class LmbpFilter extends OncePerRequestFilter {
     String path = req.getRequestURI().substring(req.getContextPath().length());
     if (!lmbp.handles(path)) { chain.doFilter(req, res); return; }
     if (path.equals(LMBPServer.CONNECT_PATH) && "websocket".equalsIgnoreCase(req.getHeader("Upgrade"))) { chain.doFilter(req, res); return; }
-    HttpRequest r = new HttpRequest(req.getMethod(), path, req.getQueryString(), headers(req), body(req)).remoteAddress(req.getRemoteAddr());
+    HttpRequest r = new HttpRequest(req.getMethod(), path, req.getQueryString(), headers(req), body(req, path)).remoteAddress(req.getRemoteAddr());
+    Runnable abort = r::abort;
     // Async mode frees the container thread; a client disconnect surfaces as a failed write
     // (SSE keep-alives every lmbp.keepalive-ms), as AsyncListener.onError, or through the
     // container probe below (non-streaming requests).
@@ -51,11 +52,17 @@ public class LmbpFilter extends OncePerRequestFilter {
     // including early timeouts and errors before the worker's finally runs.
     Object probeLock = new Object();
     boolean[] done = {false};
-    Runnable stop = () -> { synchronized (probeLock) { done[0] = true; } };
+    boolean[] completed = {false};
+    Thread[] probeThread = {null};
+    Runnable stop = () -> {
+      Thread pt;
+      synchronized (probeLock) { done[0] = true; pt = probeThread[0]; }
+      if (pt != null) pt.interrupt();
+    };
     ac.addListener(new AsyncListener() {
-      @Override public void onComplete(AsyncEvent e) { stop.run(); }
-      @Override public void onTimeout(AsyncEvent e) { stop.run(); r.abort(); }
-      @Override public void onError(AsyncEvent e) { stop.run(); r.abort(); }
+      @Override public void onComplete(AsyncEvent e) { synchronized (probeLock) { completed[0] = true; } stop.run(); }
+      @Override public void onTimeout(AsyncEvent e) { synchronized (probeLock) { completed[0] = true; } stop.run(); abort.run(); }
+      @Override public void onError(AsyncEvent e) { synchronized (probeLock) { completed[0] = true; } stop.run(); abort.run(); }
       @Override public void onStartAsync(AsyncEvent e) { stop.run(); }
     });
     ServletOutputStream out = res.getOutputStream();
@@ -63,7 +70,7 @@ public class LmbpFilter extends OncePerRequestFilter {
     // reveal a disconnect; poll the container's probe (Tomcat) instead.
     if ("POST".equals(req.getMethod()) && (path.equals("/v1/chat/completions") || path.equals("/v1/messages"))
         && req.getAttribute(PROBE_ATTR) instanceof BooleanSupplier probe) {
-      Thread.ofVirtual().name("lmbp-probe").start(() -> {
+      Thread pt = Thread.ofVirtual().name("lmbp-probe").start(() -> {
         try {
           for (;;) {
             Thread.sleep(PROBE_INTERVAL_MS);
@@ -71,11 +78,15 @@ public class LmbpFilter extends OncePerRequestFilter {
               if (done[0]) return;
               if (!probe.getAsBoolean()) continue;
             }
-            r.abort();
+            abort.run();
             return;
           }
         } catch (InterruptedException e) { /* stop */ }
       });
+      synchronized (probeLock) {
+        if (done[0]) pt.interrupt();
+        else probeThread[0] = pt;
+      }
     }
     Thread.ofVirtual().name("lmbp-http").start(() -> {
       try {
@@ -97,7 +108,14 @@ public class LmbpFilter extends OncePerRequestFilter {
         });
       } finally {
         stop.run();
-        try { ac.complete(); } catch (IllegalStateException e) { /* already completed after an error */ }
+        boolean shouldComplete;
+        synchronized (probeLock) {
+          shouldComplete = !completed[0];
+          completed[0] = true;
+        }
+        if (shouldComplete) {
+          try { ac.complete(); } catch (IllegalStateException e) { /* already completed after an error */ }
+        }
       }
     });
   }
@@ -113,13 +131,26 @@ public class LmbpFilter extends OncePerRequestFilter {
     return h;
   }
 
-  /** Reads at most MAX_BODY_BYTES; null when the client sent more (the engine answers 413). */
-  static byte[] body(HttpServletRequest req) throws IOException {
+  static int routeBodyLimit(String method, String path) {
+    if ("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method)) return 0;
+    if ("POST".equalsIgnoreCase(method) && ("/v1/chat/completions".equals(path) || "/v1/messages".equals(path)))
+      return LMBPServer.MAX_BODY_BYTES;
+    return 16 << 10;
+  }
+
+  /** Reads at most the per-route body limit; null when the client sent more (the engine answers 413). */
+  static byte[] body(HttpServletRequest req, String path) throws IOException {
+    int limit = routeBodyLimit(req.getMethod(), path);
     long cl = req.getContentLengthLong();
-    if (cl > LMBPServer.MAX_BODY_BYTES) return null;
+    if (cl > limit) return null;
+    if (limit == 0) {
+      try (InputStream in = req.getInputStream()) {
+        return in.read() == -1 ? new byte[0] : null;
+      }
+    }
     try (InputStream in = req.getInputStream()) {
-      byte[] b = in.readNBytes(LMBPServer.MAX_BODY_BYTES + 1);
-      return b.length > LMBPServer.MAX_BODY_BYTES ? null : b;
+      byte[] b = in.readNBytes(limit + 1);
+      return b.length > limit ? null : b;
     }
   }
 }

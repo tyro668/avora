@@ -96,13 +96,14 @@ public final class StandaloneServer implements AutoCloseable {
       }
       if ("websocket".equalsIgnoreCase(headers.getOrDefault("upgrade", ""))) { s.setSoTimeout(0); upgrade(new HttpRequest(rl[0], path, query, headers, new byte[0]), s, in, out); return; }
       byte[] body;
-      try { body = readBody(in, headers); }
+      try { body = readBody(in, headers, routeBodyLimit(rl[0], path)); }
       catch (IOException malformed) { reject(out, 400); return; }
       // A null body is the engine's over-limit sentinel. Preserve the size
       // cap for every route, but let chat authenticate and format its own
       // JSON error. Reply before touching any remaining upload bytes.
       if (body == null && !path.equals("/v1/chat/completions") && !path.equals("/v1/messages")) {
         reject(out, 413);
+        finishRejectedUpload(s, in);
         return;
       }
       if (body != null) s.setSoTimeout(0);
@@ -165,9 +166,17 @@ public final class StandaloneServer implements AutoCloseable {
     out.flush();
   }
 
+  static int routeBodyLimit(String method, String path) {
+    if ("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method)) return 0;
+    if ("/v1/chat/completions".equals(path) || "/v1/messages".equals(path)) return LMBPServer.MAX_BODY_BYTES;
+    return 16 << 10;
+  }
+
   static byte[] readBody(InputStream in, Map<String, String> h) throws IOException {
     return readBody(in, h, LMBPServer.MAX_BODY_BYTES);
   }
+
+  private static final int MAX_CHUNK_LINE_BYTES = 4096;
 
   // Check the remaining budget before reading any chunk; never allocate per declaration.
   static byte[] readBody(InputStream in, Map<String, String> h, int max) throws IOException {
@@ -176,11 +185,14 @@ public final class StandaloneServer implements AutoCloseable {
     if (te != null && (cl != null || !te.equalsIgnoreCase("chunked"))) throw new IOException("ambiguous body");
     ByteArrayOutputStream body = new ByteArrayOutputStream();
     byte[] buf = new byte[8192];
-    int[] budget = {MAX_HEADER_BYTES};
+    int[] trailerBudget = {MAX_HEADER_BYTES};
+    int chunks = 0;
+    int maxChunks = Math.max(1024, max);
     for (;;) {
       String length = cl;
       if (te != null) {
-        String line = readLine(in, budget);
+        if (++chunks > maxChunks) throw new IOException("too many chunks");
+        String line = readLine(in, new int[] {MAX_CHUNK_LINE_BYTES});
         if (line == null) throw new IOException("missing chunk length");
         int semi = line.indexOf(';');
         // Only SP / HTAB immediately before a chunk extension are BWS.
@@ -198,7 +210,7 @@ public final class StandaloneServer implements AutoCloseable {
       }
       if (te != null && size == 0) {
         for (;;) {
-          String trailer = readLine(in, budget);
+          String trailer = readLine(in, trailerBudget);
           if (trailer == null) throw new IOException("missing final CRLF");
           if (trailer.isEmpty()) return body.toByteArray();
         }
@@ -271,10 +283,23 @@ public final class StandaloneServer implements AutoCloseable {
         boolean fin = (b0 & 0x80) != 0;
         int op = b0 & 0x0f;
         if ((b0 & 0x70) != 0 || (b1 & 0x80) == 0) { peer.close(1002, "protocol error"); break; }
-        long n = b1 & 0x7f;
-        if (n == 126) n = (in.read() << 8) | in.read();
-        else if (n == 127) { n = 0; for (int i = 0; i < 8; i++) n = (n << 8) | in.read(); }
-        if (op >= 8 && (!fin || n > 125)) { peer.close(1002, "invalid control frame"); break; }
+        int lenByte = b1 & 0x7f;
+        long n = lenByte;
+        if (lenByte == 126) {
+          int h1 = in.read(), h2 = in.read();
+          if (h1 < 0 || h2 < 0) break;
+          n = ((long) h1 << 8) | h2;
+        } else if (lenByte == 127) {
+          n = 0;
+          boolean eof = false;
+          for (int i = 0; i < 8; i++) {
+            int bi = in.read();
+            if (bi < 0) { eof = true; break; }
+            n = (n << 8) | bi;
+          }
+          if (eof) break;
+        }
+        if (op >= 8 && (!fin || lenByte > 125)) { peer.close(1002, "invalid control frame"); break; }
         if (n < 0 || n > max || (msg != null && msg.size() + n > max)) { peer.close(1009, "message too big"); break; }
         byte[] mask = in.readNBytes(4);
         byte[] p = in.readNBytes((int) n);

@@ -1993,7 +1993,7 @@ fn reattach(g: &mut Guard, req: &Req, res: &mut Res, mode: Mode, tenant: &str, o
             task_finished(g, task_id, req_model)
         }
     };
-    let after = if stream { parse_leading_int(req.header("last-event-id")) } else { 0 };
+    let after = if stream { parse_leading_int(req.header("last-event-id")).max(0) } else { 0 };
     res.set_header("X-Task-Id", task_id);
     serve(g, res, tk, after, stream, &req.abort, anthropic);
 }

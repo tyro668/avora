@@ -11,6 +11,28 @@ from ._http import Request, Response
 
 ASGIApp = Callable[[dict, Callable[[], Awaitable[dict]], Callable[[dict], Awaitable[None]]], Awaitable[None]]
 MAX_BODY = 48 << 20
+MAX_CONTROL_BODY = 16 << 10
+
+
+def _route_body_limit(method: str, path: str) -> int:
+    m = method.upper()
+    if m in ("GET", "HEAD"):
+        return 0
+    if m == "POST" and path in ("/v1/chat/completions", "/v1/messages"):
+        return MAX_BODY
+    return MAX_CONTROL_BODY
+
+
+def _too_large_response(path: str) -> Response:
+    if path == "/v1/messages":
+        body = b'{"type":"error","error":{"type":"invalid_request_error","message":"request body too large","lmbp_code":"PAYLOAD_TOO_LARGE"}}'
+        return Response(413, body, "application/json", {"Cache-Control": "no-store"})
+    if path.startswith("/v1/"):
+        body = b'{"error":{"message":"request body too large","type":"lmbp_error","code":"PAYLOAD_TOO_LARGE"}}'
+        return Response(413, body, "application/json", {"Cache-Control": "no-store"})
+    body = (b'{"type":"https://avora.dev/problems/payload-too-large","title":"PAYLOAD_TOO_LARGE",'
+            b'"status":413,"detail":"request body too large","code":"PAYLOAD_TOO_LARGE"}')
+    return Response(413, body, "application/problem+json", {"Cache-Control": "no-store"})
 
 
 class LMBPASGI:
@@ -59,14 +81,16 @@ class LMBPASGI:
         # Read the body first, then watch for the client going away: a
         # disconnect cancels the handler, which turns a dropped SSE stream into
         # task.cancel (§7) exactly like the other gateways.
+        path = scope.get("path", "/")
+        limit = _route_body_limit(scope.get("method", "GET"), path)
         body = bytearray()
         while True:
             m = await receive()
             if m["type"] == "http.disconnect":
                 return
             chunk = m.get("body", b"")
-            if len(chunk) > MAX_BODY - len(body):
-                return await Response(413, b'{"error":{"code":"PAYLOAD_TOO_LARGE","message":"request too large"}}', "application/json", {"Cache-Control": "no-store"}).send_to(Request(scope, receive, send, b""))
+            if len(chunk) > limit - len(body):
+                return await _too_large_response(path).send_to(Request(scope, receive, send, b""))
             body += chunk
             if not m.get("more_body"):
                 break

@@ -40,6 +40,15 @@ class StandaloneBodyTest {
     assertThrows(IOException.class, () -> read("1\r\nxXX", CHUNKED));
     assertThrows(IOException.class, () -> read("0\r\n", CHUNKED));
   }
+  @Test void manySmallChunksNotRejectedByHeaderBudget() throws Exception {
+    int count = 15000; // > 64 KiB of chunk-size lines alone ("1\r\n" + payload + "\r\n")
+    StringBuilder sb = new StringBuilder(count * 6 + 5);
+    for (int i = 0; i < count; i++) sb.append("1\r\na\r\n");
+    sb.append("0\r\n\r\n");
+    byte[] got = StandaloneServer.readBody(new ByteArrayInputStream(sb.toString().getBytes(StandardCharsets.US_ASCII)), CHUNKED, count);
+    assertNotNull(got);
+    assertEquals(count, got.length);
+  }
 
   @Test void oversizedChatIsRejectedBeforeUploadWithEndpointError() throws Exception {
     EngineTest fixture = new EngineTest();

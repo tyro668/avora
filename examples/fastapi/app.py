@@ -10,12 +10,15 @@ Everything protocol-related (/lmbp/v1/*, /.well-known/*, /v1/*) is served by LMB
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
+from urllib.parse import urlsplit
 
 import anthropic
 import openai
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from lmbp_server import LMBPMiddleware, LMBPServer, PairingError, SQLiteStore, TenantConfig
@@ -34,6 +37,28 @@ lmbp = LMBPServer([TenantConfig(TENANT, API_KEY, PROFILE)], issuer=ISSUER,
                  retention=float(os.environ.get("LMBP_RETENTION_SECONDS") or 0))
 
 app = FastAPI(title="Acme Chat")
+
+
+@app.middleware("http")
+async def guard_demo_routes(request: Request, call_next):
+    if request.url.path.startswith("/app/"):
+        if os.environ.get("ALLOW_INSECURE_DEMO_AUTH") != "1":
+            host = request.client.host if request.client else ""
+            try:
+                is_loop = ipaddress.ip_address(host).is_loopback
+            except ValueError:
+                is_loop = host == "localhost"
+            if not is_loop:
+                return JSONResponse(status_code=403, content={"error": "demo auth accepts loopback requests only"})
+        if request.method == "POST":
+            if request.headers.get("sec-fetch-site", "").lower() == "cross-site":
+                return JSONResponse(status_code=403, content={"error": "cross-site request blocked"})
+            origin = request.headers.get("origin")
+            if origin and urlsplit(origin).netloc.lower() != request.headers.get("host", "").lower():
+                return JSONResponse(status_code=403, content={"error": "cross-origin request blocked"})
+    return await call_next(request)
+
+
 app.add_middleware(LMBPMiddleware, server=lmbp)  # protocol endpoints + /v1/chat/completions, /v1/models, /v1/messages
 
 
@@ -84,7 +109,7 @@ class Ask(BaseModel):
 async def ask(body: Ask, x_demo_user: str | None = Header(None)):
     r = await oa.chat.completions.create(model=body.model, messages=[{"role": "user", "content": body.prompt}],
                                          extra_headers={"X-End-User": user(x_demo_user)})
-    return {"answer": r.choices[0].message.content}
+    return {"answer": r.choices[0].message.content if r.choices else ""}
 
 
 @app.post("/app/ask/claude")

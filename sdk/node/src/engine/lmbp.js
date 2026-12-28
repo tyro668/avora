@@ -122,6 +122,7 @@ function timeRange(c) {
 export function verifyJWT(pub, tok, typ, aud, t = now()) {
   const c = JSON.parse(verifyJWS(pub, tok, typ).toString());
   requireClaims(c, [], ['iss', 'sub', 'aud', 'jti']);
+  if (c.jti.length > 128) throw new Error('jti too long');
   timeRange(c);
   if (c.aud !== aud) throw new Error('wrong audience');
   if (t > c.exp + 30 || t + 30 < c.iat) throw new Error('token expired');
@@ -139,7 +140,7 @@ export function unverifiedClaims(tok) {
 export function verifyProof(pub, proof, deviceID, aud, credential, t = now()) {
   const c = JSON.parse(verifyJWS(pub, proof, TYP.proof).toString());
   requireClaims(c, ['iat'], ['aud', 'jti', 'ath'], ['iss']);
-  if (c.aud !== aud || c.iss !== deviceID || !c.jti || c.ath !== ath(credential)) throw new Error('proof claims invalid');
+  if (c.aud !== aud || c.iss !== deviceID || !c.jti || c.jti.length > 128 || c.ath !== ath(credential)) throw new Error('proof claims invalid');
   if (Math.abs(t - c.iat) > 60) throw new Error('proof iat outside allowed skew');
   return c;
 }
@@ -148,6 +149,7 @@ export function verifyE2EEKey(devicePub, deviceID, stmt, t = now()) {
   const c = JSON.parse(verifyJWS(devicePub, stmt, TYP.e2eeKey).toString());
   requireClaims(c, [], ['iss', 'sub']);
   timeRange(c);
+  if (c.exp - c.iat > 30 * 86400) throw new Error('e2ee key lifetime too long');
   const k = c.jwk;
   if (c.sub !== deviceID || c.iss !== deviceID || !k || k.kty !== 'OKP' || k.crv !== 'X25519') throw new Error('bad e2ee key statement');
   if (t > c.exp || t + 60 < c.iat) throw new Error('e2ee key statement expired');
@@ -203,7 +205,8 @@ export class Outbox {
       if (blocked.has(w.task)) { this.waiters.push(w); continue; }
       const t = this.task(w.task);
       const seq = t.nextSeq + 1;
-      const raw = w.mk(seq);
+      if (w.builtRaw === undefined || w.builtSeq !== seq) { w.builtSeq = seq; w.builtRaw = w.mk(seq); }
+      const raw = w.builtRaw;
       const n = Buffer.byteLength(raw);
       if (!this.fits(w.task, n)) { blocked.add(w.task); this.waiters.push(w); continue; }
       t.nextSeq = seq;

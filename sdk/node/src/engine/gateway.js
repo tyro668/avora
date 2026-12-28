@@ -57,8 +57,9 @@ export class JtiCache {
   has(j, now = Date.now()) { this.evict(now); return this.seen.has(j); }
   /** Records j until untilMs; false if it is already recorded. */
   use(j, untilMs, now = Date.now()) {
+    if (typeof j !== 'string' || !j || j.length > 128) return false;
     this.evict(now);
-    if (this.seen.has(j)) return false;
+    if (this.seen.has(j) || this.seen.size >= 500_000) return false;
     this.seen.set(j, untilMs);
     const h = this.heap;
     h.push([untilMs, j]);
@@ -186,6 +187,7 @@ export class Gateway {
     const uc = L.unverifiedClaims(tok);
     const c = L.verifyJWT(this.pub, tok, L.TYP.access, L.tokenAudience(iss, uc.tenant), L.now());
     if (c.iss !== iss) throw new Error('token issuer mismatch');
+    if (c.exp - c.iat > Math.max(3600, this.cfg.tokenTTL + 60)) throw new Error('token lifetime too long');
     return c;
   }
 
@@ -217,7 +219,11 @@ export class Gateway {
     if (p === '/lmbp/v1/tenant/devices/approvals') return this.approve(req, res, err);
     if (p === '/lmbp/v1/tenant/devices') return this.listDevices(req, res, err);
     let m;
-    if ((m = p.match(/^\/lmbp\/v1\/tenant\/devices\/([^/]+)\/revoke$/))) return this.revoke(req, res, err, decodeURIComponent(m[1]));
+    if ((m = p.match(/^\/lmbp\/v1\/tenant\/devices\/([^/]+)\/revoke$/))) {
+      let devID;
+      try { devID = decodeURIComponent(m[1]); } catch { return err(400, 'BAD_REQUEST', 'malformed device id'); }
+      return this.revoke(req, res, err, devID);
+    }
     if ((m = p.match(/^\/lmbp\/v1\/tenant\/tasks\/([^/]+)\/events$/)) && req.method === 'GET') return this.taskEvents(req, res, err, m[1]);
     if (p === '/v1/models') return this.models(req, res, err);
     if (p === '/v1/chat/completions') return this.chat(req, res, err);
@@ -330,6 +336,12 @@ export class Gateway {
   allowAttempt(tenant, user) {
     const key = tenant + '\0' + user;
     const cut = Date.now() - 60_000;
+    if (this.fails.size > 1024) {
+      for (const [k, ts] of this.fails) {
+        const alive = ts.filter((t) => t > cut);
+        if (alive.length) this.fails.set(k, alive); else this.fails.delete(k);
+      }
+    }
     const keep = (this.fails.get(key) || []).filter((t) => t > cut);
     if (keep.length) this.fails.set(key, keep); else this.fails.delete(key);
     return keep.length < LIMITS.failuresPerMinute;
@@ -500,7 +512,8 @@ export class Gateway {
     const protos = String(req.headers['sec-websocket-protocol'] || '').split(',').map((s) => s.trim());
     if (!protos.includes(L.SUBPROTOCOL)) return reject(400, 'VERSION_UNSUPPORTED', L.VERSION_REQUIRED);
     if (req.headers.origin) return reject(403, 'FORBIDDEN', 'browser origins are not allowed');
-    const tok = String(req.headers.authorization || '').replace(/^Bearer /, '');
+    const auth = String(req.headers.authorization || '');
+    const tok = auth.startsWith('Bearer ') ? auth.slice(7) : '';
     const iss = this.issuer(req);
     let claims;
     try { claims = this.verifyAccess(tok, iss); } catch (e) { return reject(401, 'UNAUTHENTICATED', e.message); }
@@ -566,13 +579,16 @@ export class Gateway {
 
   attachSession(ws, dev, claims, iss, env, hello, caps, conc) {
     const old = this.devs.get(dev.id);
-    const resumed = !!(old && hello.resume && caps.includes('resume') && hello.resume.token && hello.resume.token === old.resumeToken);
+    const rt = typeof hello.resume?.token === 'string' ? hello.resume.token : '';
+    const resumed = !!(old && hello.resume && caps.includes('resume') && rt && old.resumeToken
+      && Buffer.byteLength(rt) === Buffer.byteLength(old.resumeToken)
+      && crypto.timingSafeEqual(Buffer.from(rt), Buffer.from(old.resumeToken)));
     if (old && !resumed) { this.devs.delete(dev.id); old.drop('OUTCOME_UNKNOWN', 'device reconnected without resuming'); }
     const ds = resumed ? old : new DState(this, dev);
     if (!resumed) this.devs.set(dev.id, ds);
     const prev = ds.ws;
     const gen = ++ds.gen;
-    Object.assign(ds, { ws, models: Array.isArray(hello.models) ? hello.models : [], modelCaps: hello.model_capabilities || {}, modelNames: cleanNames(hello.model_names, hello.models), modelDetails: advertisedDetails(hello.model_details, hello.models), caps, maxConc: conc,
+    Object.assign(ds, { ws, models: Array.isArray(hello.models) ? hello.models : [], modelCaps: Object.assign(Object.create(null), hello.model_capabilities || {}), modelNames: cleanNames(hello.model_names, hello.models), modelDetails: advertisedDetails(hello.model_details, hello.models), caps, maxConc: conc,
       tokenExp: claims.exp, issuer: iss, resumeToken: L.randomID('rt_') });
     if (!ds.inb) ds.inb = new L.Inbound(caps.includes('flow') ? this.cfg.flow : null);
     else ds.inb.resetWindows();
@@ -631,11 +647,22 @@ export class Gateway {
           const mu = inp.data;
           const muBad = announceProblem(mu, false);
           if (muBad) { ds.sendErr(inp.id, 'BAD_REQUEST', muBad); break; } // rejected whole: nothing applied
+          if (mu.e2ee_key && ds.caps.includes('e2ee')) {
+            try { L.verifyE2EEKey(dev.pub, dev.id, mu.e2ee_key); } catch {
+              ds.sendErr(inp.id, 'BAD_REQUEST', 'invalid e2ee key statement');
+              break;
+            }
+            if (!this.saveE2EEKey(dev.id, mu.e2ee_key)) {
+              ds.sendErr(inp.id, 'UNAUTHENTICATED', 'device revoked');
+              ws.close();
+              break;
+            }
+            dev.e2eeKey = mu.e2ee_key;
+          }
           {
-            ds.models = mu.models; ds.modelCaps = mu.model_capabilities || {}; ds.modelNames = cleanNames(mu.model_names, mu.models);
+            ds.models = mu.models; ds.modelCaps = Object.assign(Object.create(null), mu.model_capabilities || {}); ds.modelNames = cleanNames(mu.model_names, mu.models);
             ds.modelDetails = advertisedDetails(mu.model_details, mu.models);
             if (mu.max_concurrency !== undefined) { ds.maxConc = Math.min(mu.max_concurrency, this.cfg.maxConc); ds.wakeSlots(); }
-            if (mu.e2ee_key && ds.caps.includes('e2ee')) { try { L.verifyE2EEKey(dev.pub, dev.id, mu.e2ee_key); if (this.saveE2EEKey(dev.id, mu.e2ee_key)) dev.e2eeKey = mu.e2ee_key; } catch { /* ignore */ } }
           }
           break;
         }
@@ -697,7 +724,12 @@ export class Gateway {
     if (verdict === L.ACCEPTED && isTerminal(inp.type)) t.devTerminal = true;
     switch (verdict) {
       case L.DUPLICATE: t.maybeAck(); return true;
-      case L.GAP: t.cancel('protocol_error'); t.failLocal('INTERNAL', 'sequence gap from device'); return true;
+      case L.GAP:
+        t.invalidDelta = true;
+        t.rejectedSeq = Math.max(t.rejectedSeq || 0, Number(inp.seq) || 0);
+        t.cancel('protocol_error');
+        t.failLocal('INTERNAL', 'sequence gap from device');
+        return true;
       case L.OVERFLOW:
         ds.sendErr('', 'FLOW_CONTROL', 'flow-control window exceeded');
         t.failLocal('FLOW_CONTROL', 'device exceeded the flow-control window');
@@ -984,7 +1016,7 @@ export class Gateway {
       if (!rec || rec.tenant !== tenant || rec.owner !== owner) return err(404, 'BAD_REQUEST', 'task no longer available');
       t = Task.finished(this, rec, reqModel);
     }
-    const after = stream ? (parseInt(req.headers['last-event-id'] || '0', 10) || 0) : 0;
+    const after = stream ? Math.max(0, parseInt(req.headers['last-event-id'] || '0', 10) || 0) : 0;
     const abort = new AbortController();
     res.on('close', () => abort.abort());
     res.setHeader('X-Task-Id', taskID);
@@ -1076,7 +1108,7 @@ const MAX_RECLAIMED = 1024;
 class DState {
   constructor(g, dev) {
     Object.assign(this, { g, deviceID: dev.id, tenant: dev.tenant, owner: dev.owner, out: new L.Outbox(), inb: null, ws: null, gen: 0,
-      models: [], modelCaps: {}, modelNames: {}, modelDetails: {}, caps: [], maxConc: 1, tokenExp: 0, issuer: '', resumeToken: '', tasks: new Map(), reclaimed: new Map(), slots: 0, slotWait: [], dropped: false, lastSeen: Date.now() });
+      models: [], modelCaps: Object.create(null), modelNames: Object.create(null), modelDetails: Object.create(null), caps: [], maxConc: 1, tokenExp: 0, issuer: '', resumeToken: '', tasks: new Map(), reclaimed: new Map(), slots: 0, slotWait: [], dropped: false, lastSeen: Date.now() });
   }
   connected() { return !!this.ws && !this.dropped; }
   control(e) {
@@ -1271,9 +1303,16 @@ class Task {
   // which counts every encoded delta body, cleartext or sealed.
   checkDelta(data) {
     if (!this.e2ee) {
-      for (const c of Array.isArray(data.tool_calls) ? data.tool_calls : []) {
-        if (c && c.index !== undefined && (!Number.isInteger(c.index) || c.index < 0 || c.index > L.MAX_TOOL_CALL_INDEX))
-          return `tool call index ${c.index} out of range [0,${L.MAX_TOOL_CALL_INDEX}]`;
+      if (data.text !== undefined && data.text !== null && typeof data.text !== 'string') return 'delta text must be a string';
+      if (data.tool_calls !== undefined && data.tool_calls !== null) {
+        if (!Array.isArray(data.tool_calls)) return 'delta tool_calls must be an array';
+        for (const c of data.tool_calls) {
+          if (!c || typeof c !== 'object' || Array.isArray(c)) return 'delta tool_calls entry must be an object';
+          if (c.index !== undefined && (!Number.isInteger(c.index) || c.index < 0 || c.index > L.MAX_TOOL_CALL_INDEX))
+            return `tool call index ${c.index} out of range [0,${L.MAX_TOOL_CALL_INDEX}]`;
+          if (c.function !== undefined && c.function !== null && (typeof c.function !== 'object' || Array.isArray(c.function)))
+            return 'delta tool_calls function must be an object';
+        }
       }
     }
     this.outBytes = (this.outBytes || 0) + Buffer.byteLength(JSON.stringify(data));
@@ -1304,7 +1343,7 @@ class Task {
       } else if (!this.devTerminal) {
         // D1/D2 drain floor: only higher seqs return credit. This never
         // moves the delivery cursor or acknowledges the rejected frame.
-        ds.reclaim(this.id, this.recvSeq());
+        ds.reclaim(this.id, Math.max(this.recvSeq(), this.rejectedSeq || 0));
       }
       ds.tasks.delete(this.id);
       ds.out.forget(this.id);
@@ -1406,10 +1445,18 @@ function readBody(req, max) {
     return Promise.resolve(b.length > max ? null : b);
   }
   return new Promise((resolve) => {
-    const parts = []; let n = 0, over = false;
-    req.on('data', (c) => { n += c.length; if (n > max) over = true; else parts.push(c); });
-    req.on('end', () => resolve(over ? null : Buffer.concat(parts)));
-    req.on('error', () => resolve(null));
+    const parts = []; let n = 0, done = false;
+    const finish = (v) => { if (!done) { done = true; resolve(v); } };
+    req.on('data', (c) => {
+      if (done) return;
+      n += c.length;
+      if (n > max) { parts.length = 0; finish(null); return; }
+      parts.push(c);
+    });
+    req.on('end', () => finish(Buffer.concat(parts)));
+    req.on('aborted', () => finish(null));
+    req.on('error', () => finish(null));
+    req.on('close', () => { if (!req.complete) finish(null); });
   });
 }
 async function readJSON(req, max) {
@@ -1556,9 +1603,10 @@ function advertisedDetails(details, models) {
 
 // cleanNames keeps optional display names (model_names) only for advertised models.
 function cleanNames(names, models) {
-  const out = {};
+  const out = Object.create(null);
   if (!names || typeof names !== 'object' || Array.isArray(names) || !Array.isArray(models)) return out;
   for (const m of models) {
+    if (!Object.hasOwn(names, m)) continue;
     const n = typeof names[m] === 'string' ? names[m].trim() : '';
     if (n) out[m] = n; // length already bounded by the schema (1-128 code points)
   }

@@ -82,7 +82,7 @@ export function validateChatParams(m) {
     if (m.n !== 1) throw perr('n', `only n=1 is supported, got ${m.n}`);
   }
   p.stop = stopList(m, 'stop', true);
-  if (!Object.hasOwn(m, 'lmbp_e2ee')) validateOpenAIMessages(m);
+  if (!present(m, 'lmbp_e2ee')) validateOpenAIMessages(m);
   const names = validateOpenAITools(m);
   validateOpenAIToolChoice(m, names);
   return p;

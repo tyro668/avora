@@ -95,10 +95,10 @@ export class LMBPServer {
     await app.register(async (scope: any) => {
       // Encapsulated: these parser changes stay inside this child context.
       scope.removeAllContentTypeParsers?.();
-      scope.addContentTypeParser('*', { parseAs: 'buffer' }, raw);
+      scope.addContentTypeParser('*', { parseAs: 'buffer', bodyLimit: 48 << 20 }, raw);
       if (!scope.removeAllContentTypeParsers) {
         scope.removeContentTypeParser?.(['application/json', 'text/plain']);
-        scope.addContentTypeParser(['application/json', 'text/plain'], { parseAs: 'buffer' }, raw);
+        scope.addContentTypeParser(['application/json', 'text/plain'], { parseAs: 'buffer', bodyLimit: 48 << 20 }, raw);
       }
       const route = (req: any, reply: any) => {
         reply.hijack();
@@ -106,7 +106,10 @@ export class LMBPServer {
         r.body = req.body ?? Buffer.alloc(0);
         this.handler(r, reply.raw);
       };
-      for (const p of PATHS) scope.route({ method: ['GET', 'POST', 'HEAD', 'OPTIONS'], url: p, handler: route });
+      for (const p of PATHS) {
+        const bodyLimit = (p === '/v1/chat/completions' || p === '/v1/messages') ? (48 << 20) : (16 << 10);
+        scope.route({ method: ['GET', 'POST', 'HEAD', 'OPTIONS'], url: p, bodyLimit, handler: route });
+      }
     });
     app.addHook('onReady', async () => { this.attach(app.server); });
   }, { [Symbol.for('skip-override')]: true });
@@ -114,7 +117,11 @@ export class LMBPServer {
   /** Route WebSocket upgrades for /lmbp/v1/connect on an existing server (express/fastify/http). */
   attach(server: http.Server): this {
     server.on('upgrade', (req, sock, head) => {
-      if (!req.url?.startsWith('/lmbp/v1/connect')) return;
+      try {
+        if (new URL(req.url || '', 'http://x').pathname !== '/lmbp/v1/connect') return;
+      } catch {
+        return;
+      }
       this.engine.upgrade(req, sock, head).catch(() => sock.destroy());
     });
     return this;

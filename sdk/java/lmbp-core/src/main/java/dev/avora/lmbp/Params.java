@@ -90,7 +90,7 @@ final class Params {
       if (((Number) m.get("n")).doubleValue() != 1) throw perr("n", "only n=1 is supported, got " + fmt(m.get("n")));
     }
     p.stop = stopList(m, "stop", true);
-    if (!m.containsKey("lmbp_e2ee")) validateOpenAIMessages(m);
+    if (!present(m, "lmbp_e2ee")) validateOpenAIMessages(m);
     Set<String> names = validateOpenAITools(m);
     validateOpenAIToolChoice(m, names);
     return p;

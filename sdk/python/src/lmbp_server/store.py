@@ -271,8 +271,8 @@ class SQLiteStore:
     def create_task(self, t, idem=None):
         """One transaction: the idempotency record and the task row."""
         with self._lock:
+            self.db.execute("BEGIN IMMEDIATE")
             try:
-                self.db.execute("BEGIN IMMEDIATE")
                 if idem is not None:
                     cur = self.db.execute("INSERT OR IGNORE INTO lmbp_idempotency (tenant, owner, idem_key, doc) VALUES (?, ?, ?, ?)",
                                           (idem["tenant"], idem["owner"], idem["key"], _enc(idem["rec"])))

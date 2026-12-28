@@ -168,10 +168,13 @@ def open_jwe(priv: bytes, jwe: str) -> tuple[dict, bytes]:
     if len(p) != 5 or p[1] != "":
         raise ValueError("malformed JWE")
     h = json.loads(L.unb64(p[0]))
-    if h.get("alg") != "ECDH-ES" or h.get("enc") != "A256GCM" or "zip" in h or "crit" in h:
+    if not isinstance(h, dict):
+        raise ValueError("malformed JWE header")
+    if (h.get("alg") != "ECDH-ES" or h.get("enc") != "A256GCM" or h.get("cty") != CTY_REQUEST
+            or any(isinstance(k, str) and k.lower() in ("zip", "crit") for k in h)):
         raise ValueError("unsupported JWE algorithm")
-    epk = h.get("epk") or {}
-    if epk.get("kty") != "OKP" or epk.get("crv") != "X25519":
+    epk = h.get("epk")
+    if not isinstance(epk, dict) or epk.get("kty") != "OKP" or epk.get("crv") != "X25519" or not isinstance(epk.get("x"), str):
         raise ValueError("bad epk")
     iv, ct, tag = L.unb64(p[2]), L.unb64(p[3]), L.unb64(p[4])
     if len(iv) != 12 or len(tag) != 16:

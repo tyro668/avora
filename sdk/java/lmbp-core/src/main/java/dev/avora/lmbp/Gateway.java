@@ -84,6 +84,7 @@ final class Gateway {
    * min-heap ordered by expiry (O(log n) per call), never by scanning the whole set.
    */
   static final class JtiCache {
+    static final int MAX_ENTRIES = 500_000;
     private final Map<String, Long> seen = new HashMap<>();
     private final java.util.PriorityQueue<Object[]> heap = new java.util.PriorityQueue<>((a, b) -> Long.compare((Long) a[0], (Long) b[0]));
     private void evict(long now) {
@@ -95,8 +96,9 @@ final class Gateway {
     }
     synchronized boolean has(String j) { evict(System.currentTimeMillis()); return seen.containsKey(j); }
     synchronized boolean use(String j, long untilMs) {
+      if (j == null || j.isEmpty() || j.length() > 128) return false;
       evict(System.currentTimeMillis());
-      if (seen.containsKey(j)) return false;
+      if (seen.containsKey(j) || seen.size() >= MAX_ENTRIES) return false;
       seen.put(j, untilMs);
       heap.add(new Object[] {untilMs, j});
       return true;
@@ -258,6 +260,8 @@ final class Gateway {
     Map<String, Object> uc = Lmbp.unverifiedClaims(tok);
     Map<String, Object> c = Lmbp.verifyJWT(key.pub(), tok, Lmbp.TYP_ACCESS, Lmbp.tokenAudience(iss, String.valueOf(uc.get("tenant"))), Lmbp.now());
     if (!iss.equals(c.get("iss"))) throw new IllegalArgumentException("token issuer mismatch");
+    if (Json.longOf(c.get("exp")) - Json.longOf(c.get("iat")) > Math.max(3600L, cfg.tokenTTL + 60))
+      throw new IllegalArgumentException("token lifetime too long");
     return c;
   }
 
@@ -417,6 +421,12 @@ final class Gateway {
   boolean allowAttempt(String tenant, String user) {
     String key = tenant + "\0" + user;
     long cut = System.currentTimeMillis() - 60_000;
+    if (fails.size() > 1024) {
+      fails.entrySet().removeIf(e -> {
+        e.getValue().removeIf(t -> t <= cut);
+        return e.getValue().isEmpty();
+      });
+    }
     List<Long> keep = new ArrayList<>();
     for (long t : fails.getOrDefault(key, List.of())) if (t > cut) keep.add(t);
     if (keep.isEmpty()) fails.remove(key); else fails.put(key, keep);
@@ -616,7 +626,8 @@ final class Gateway {
     try {
       String reject = null, code = "";
       int status = 0;
-      String tok = req.header("authorization").replaceFirst("^Bearer ", "");
+      String auth = req.header("authorization");
+      String tok = auth.startsWith("Bearer ") ? auth.substring(7) : "";
       String iss = issuer(req);
       Map<String, Object> claims = null;
       Store.Device dev = null;
@@ -724,7 +735,9 @@ final class Gateway {
   private void attachSession0(WebSocketSession ws, Store.Device dev, Map<String, Object> claims, String iss, String envID, Map<String, Object> hello, List<String> caps, int conc) {
     DState old = devs.get(dev.id);
     Map<String, Object> resume = Json.asObj(hello.get("resume"));
-    boolean resumed = old != null && resume != null && caps.contains("resume") && Json.truthy(resume.get("token")) && resume.get("token").equals(old.resumeToken);
+    boolean resumed = old != null && resume != null && caps.contains("resume")
+        && resume.get("token") instanceof String rt && !rt.isEmpty() && !old.resumeToken.isEmpty()
+        && MessageDigest.isEqual(Lmbp.utf8(rt), Lmbp.utf8(old.resumeToken));
     if (old != null && !resumed) { devs.remove(dev.id); old.drop("OUTCOME_UNKNOWN", "device reconnected without resuming"); }
     DState ds = resumed ? old : new DState(this, dev);
     if (!resumed) devs.put(dev.id, ds);
@@ -805,6 +818,18 @@ final class Gateway {
           String muBad = Params.announceProblem(Json.get(inp, "data"), false);
           if (muBad != null) { ds.sendErr(idOf(inp), "BAD_REQUEST", muBad); break; } // rejected whole: nothing applied
           Map<String, Object> mu = Json.asObj(Json.get(inp, "data"));
+          if (Json.truthy(mu.get("e2ee_key")) && ds.caps.contains("e2ee")) {
+            try { Lmbp.verifyE2EEKey(dev.pub, dev.id, mu.get("e2ee_key")); } catch (RuntimeException e) {
+              ds.sendErr(idOf(inp), "BAD_REQUEST", "invalid e2ee key statement");
+              break;
+            }
+            if (!store.setDeviceE2EEKey(dev.id, (String) mu.get("e2ee_key"))) {
+              ds.sendErr(idOf(inp), "UNAUTHENTICATED", "device revoked");
+              ws.close();
+              break;
+            }
+            dev.e2eeKey = (String) mu.get("e2ee_key");
+          }
           List<Object> ml = Json.asList(mu.get("models"));
           {
             ds.models = ml;
@@ -814,9 +839,6 @@ final class Gateway {
             ds.modelDetails = advertisedDetails(mu.get("model_details"), ml);
             Object mx = mu.get("max_concurrency");
             if (mx != null) { ds.maxConc = Math.min(((Number) mx).intValue(), cfg.maxConc); ds.wakeSlots(); }
-            if (Json.truthy(mu.get("e2ee_key")) && ds.caps.contains("e2ee")) {
-              try { Lmbp.verifyE2EEKey(dev.pub, dev.id, mu.get("e2ee_key")); if (store.setDeviceE2EEKey(dev.id, (String) mu.get("e2ee_key"))) dev.e2eeKey = (String) mu.get("e2ee_key"); } catch (RuntimeException e) { /* ignore */ }
-            }
           }
         }
         case "ping" -> ds.control(envelope("pong", idOf(inp), null, null));
@@ -877,7 +899,12 @@ final class Gateway {
     if (verdict == Lmbp.ACCEPTED && inp.get("type") instanceof String ty && isTerminal(ty)) t.devTerminal = true;
     switch (verdict) {
       case Lmbp.DUPLICATE: t.maybeAck(); return true;
-      case Lmbp.GAP: t.cancel("protocol_error"); t.failLocal("INTERNAL", "sequence gap from device", false); return true;
+      case Lmbp.GAP:
+        t.invalidDelta = true;
+        if (seq > t.rejectedSeq) t.rejectedSeq = seq;
+        t.cancel("protocol_error");
+        t.failLocal("INTERNAL", "sequence gap from device", false);
+        return true;
       case Lmbp.OVERFLOW:
         ds.sendErr("", "FLOW_CONTROL", "flow-control window exceeded");
         t.failLocal("FLOW_CONTROL", "device exceeded the flow-control window", false);
@@ -960,6 +987,7 @@ final class Gateway {
     if (tenantAuth(req, err) == null) return;
     if (req.body == null) { err.send(413, "PAYLOAD_TOO_LARGE", "request body too large"); return; }
     Map<String, Object> r = Json.asObj(Json.tryParse(new String(req.body, StandardCharsets.UTF_8)));
+    req.clearBody();
     if (r == null) { err.send(400, "BAD_REQUEST", "invalid JSON body"); return; }
     try { Params.validateAnthropicParams(r); } catch (Params.ParamError e) { json(res, 400, Params.paramErrorBody(e, true)); return; }
     Map<String, Object> out;
@@ -981,6 +1009,8 @@ final class Gateway {
     String idemKey = req.header("idempotency-key");
     if (!idemKey.isEmpty() && !Lmbp.validHeader(idemKey, 255)) { err.send(400, "BAD_REQUEST", "Idempotency-Key must be 1-255 printable ASCII characters"); return; }
     String bodyHash = HexFormat.of().formatHex(Lmbp.sha256(body));
+    req.clearBody();
+    body = null;
     String tenant = a.t().id(), user = a.user();
     String reqModel = (String) r.get("model");
     boolean stream = Boolean.TRUE.equals(r.get("stream"));
@@ -1172,7 +1202,7 @@ final class Gateway {
       if (rec == null || !rec.tenant.equals(tenant) || !rec.owner.equals(owner)) { err.send(404, "BAD_REQUEST", "task no longer available"); return; }
       t = Task.finished(this, rec, reqModel);
     }
-    long after = stream ? parseLeadingInt(req.header("last-event-id")) : 0;
+    long after = stream ? Math.max(0L, parseLeadingInt(req.header("last-event-id"))) : 0;
     res.setHeader("X-Task-Id", taskID);
     serve(res, t, after, stream, req.abort, anthropic);
   }
@@ -1537,7 +1567,7 @@ final class Gateway {
     final Map<Integer, Long> subs = new LinkedHashMap<>();
     int nextSub;
     boolean invalidDelta;
-    long acked, persisted, seen, ackAt = System.currentTimeMillis();
+    long acked, persisted, seen, rejectedSeq, ackAt = System.currentTimeMillis();
     boolean devTerminal, storeFailed;
     ScheduledFuture<?> grace, timeout, watch;
 
@@ -1702,12 +1732,22 @@ final class Gateway {
      * or sealed.
      */
     String checkDelta(Map<String, Object> data) {
-      if (!e2ee && data.get("tool_calls") instanceof List<?> calls) {
-        for (Object c : calls) {
-          if (!(c instanceof Map<?, ?> m) || !m.containsKey("index")) continue;
-          Object ix = m.get("index");
-          if (!Json.isInteger(ix) || Json.longOf(ix) < 0 || Json.longOf(ix) > Lmbp.MAX_TOOL_CALL_INDEX)
-            return "tool call index " + Json.stringify(ix) + " out of range [0," + Lmbp.MAX_TOOL_CALL_INDEX + "]";
+      if (!e2ee) {
+        Object tx = data.get("text");
+        if (tx != null && !(tx instanceof String)) return "delta text must be a string";
+        Object tcs = data.get("tool_calls");
+        if (tcs != null) {
+          if (!(tcs instanceof List<?> calls)) return "delta tool_calls must be an array";
+          for (Object c : calls) {
+            if (!(c instanceof Map<?, ?> m)) return "delta tool_calls entry must be an object";
+            if (m.containsKey("index")) {
+              Object ix = m.get("index");
+              if (!Json.isInteger(ix) || Json.longOf(ix) < 0 || Json.longOf(ix) > Lmbp.MAX_TOOL_CALL_INDEX)
+                return "tool call index " + Json.stringify(ix) + " out of range [0," + Lmbp.MAX_TOOL_CALL_INDEX + "]";
+            }
+            Object fn = m.get("function");
+            if (fn != null && !(fn instanceof Map<?, ?>)) return "delta tool_calls function must be an object";
+          }
         }
       }
       outBytes += Json.stringify(data).getBytes(StandardCharsets.UTF_8).length;
@@ -1736,7 +1776,7 @@ final class Gateway {
         } else if (!devTerminal) {
           // The rejected seq is a floor, not an ACK. Late frames only
           // release credit (D1/D2), not durable or subscriber progress.
-          ds.reclaim(id, recvSeq());
+          ds.reclaim(id, Math.max(recvSeq(), rejectedSeq));
         }
         ds.tasks.remove(id);
         ds.out.forget(id);

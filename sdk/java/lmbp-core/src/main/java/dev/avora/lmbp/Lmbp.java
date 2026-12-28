@@ -221,6 +221,7 @@ final class Lmbp {
   public static Map<String, Object> verifyJWT(byte[] pub, Object tok, String typ, String aud, long t) {
     Map<String, Object> c = verifyJWS(pub, tok, typ);
     requireClaims(c, NONE, new String[] {"iss", "sub", "aud", "jti"}, NONE);
+    if (((String) c.get("jti")).length() > 128) throw new IllegalArgumentException("jti too long");
     timeRange(c);
     if (!aud.equals(c.get("aud"))) throw new IllegalArgumentException("wrong audience");
     if (t > Json.longOf(c.get("exp")) + 30 || t + 30 < Json.longOf(c.get("iat"))) throw new IllegalArgumentException("token expired");
@@ -243,7 +244,7 @@ final class Lmbp {
   public static Map<String, Object> verifyProof(byte[] pub, Object proof, String deviceID, String aud, String credential, long t) {
     Map<String, Object> c = verifyJWS(pub, proof, TYP_PROOF);
     requireClaims(c, new String[] {"iat"}, new String[] {"aud", "jti", "ath"}, new String[] {"iss"});
-    if (!aud.equals(c.get("aud")) || !deviceID.equals(c.get("iss")) || !Json.truthy(c.get("jti")) || !ath(credential == null ? "" : credential).equals(c.get("ath")))
+    if (!aud.equals(c.get("aud")) || !deviceID.equals(c.get("iss")) || !Json.truthy(c.get("jti")) || ((String) c.get("jti")).length() > 128 || !ath(credential == null ? "" : credential).equals(c.get("ath")))
       throw new IllegalArgumentException("proof claims invalid");
     if (Math.abs(t - Json.longOf(c.get("iat"))) > 60) throw new IllegalArgumentException("proof iat outside allowed skew");
     return c;
@@ -255,6 +256,7 @@ final class Lmbp {
     Map<String, Object> c = verifyJWS(devicePub, stmt, TYP_E2EE_KEY);
     requireClaims(c, NONE, new String[] {"iss", "sub"}, NONE);
     timeRange(c);
+    if (Json.longOf(c.get("exp")) - Json.longOf(c.get("iat")) > 30L * 86400L) throw new IllegalArgumentException("e2ee key lifetime too long");
     Map<String, Object> k = Json.asObj(c.get("jwk"));
     if (!deviceID.equals(c.get("sub")) || !deviceID.equals(c.get("iss")) || k == null || !"OKP".equals(k.get("kty")) || !"X25519".equals(k.get("crv")))
       throw new IllegalArgumentException("bad e2ee key statement");
@@ -319,7 +321,7 @@ final class Lmbp {
 
     static final class OTask { long nextSeq; final List<long[]> sizes = new ArrayList<>(); final List<String> raws = new ArrayList<>(); long used; long written; }
 
-    static final class Waiter { String task; LongFunction<String> mk; long seq; boolean done; String err; }
+    static final class Waiter { String task; LongFunction<String> mk; long builtSeq; String builtRaw; long seq; boolean done; String err; }
 
     void setFlow(Flow f) { flow = f; wake(); }
 
@@ -337,7 +339,8 @@ final class Lmbp {
         if (blocked.contains(w.task)) continue;
         OTask t = task(w.task);
         long seq = t.nextSeq + 1;
-        String raw = w.mk.apply(seq);
+        if (w.builtRaw == null || w.builtSeq != seq) { w.builtSeq = seq; w.builtRaw = w.mk.apply(seq); }
+        String raw = w.builtRaw;
         long n = Json.utf8Len(raw);
         if (!canSend(flow, t.used, connUsed, n)) { blocked.add(w.task); continue; }
         it.remove();

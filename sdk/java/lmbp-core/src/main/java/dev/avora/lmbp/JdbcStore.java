@@ -33,14 +33,15 @@ public final class JdbcStore implements Store {
   /** Creates the {@code lmbp_*} tables if missing. {@code textType} is the large-text column type ({@code TEXT} for SQLite/PostgreSQL/MySQL). */
   public JdbcStore(DataSource ds, String textType) {
     this.ds = ds;
-    String tx = textType == null || textType.isBlank() ? "TEXT" : textType;
+    String tx = textType == null || textType.isBlank() ? "TEXT" : textType.trim();
+    if (!tx.matches("^[A-Za-z0-9_() ]+$")) throw new IllegalArgumentException("invalid SQL column type: " + tx);
     String[] ddl = {
         "CREATE TABLE IF NOT EXISTS lmbp_secrets (name VARCHAR(128) PRIMARY KEY, val " + tx + " NOT NULL)",
         "CREATE TABLE IF NOT EXISTS lmbp_device_auths (code_hash VARCHAR(64) PRIMARY KEY, user_code VARCHAR(32) NOT NULL, tenant VARCHAR(64) NOT NULL, doc " + tx + " NOT NULL)",
-        "CREATE TABLE IF NOT EXISTS lmbp_devices (id VARCHAR(64) PRIMARY KEY, tenant VARCHAR(64) NOT NULL, owner VARCHAR(128) NOT NULL, created BIGINT NOT NULL, doc " + tx + " NOT NULL)",
-        "CREATE TABLE IF NOT EXISTS lmbp_idempotency (tenant VARCHAR(64) NOT NULL, owner VARCHAR(128) NOT NULL, ikey VARCHAR(255) NOT NULL, task_id VARCHAR(64) NOT NULL, body_hash VARCHAR(64) NOT NULL, PRIMARY KEY (tenant, owner, ikey))",
-        "CREATE TABLE IF NOT EXISTS lmbp_tasks (id VARCHAR(64) PRIMARY KEY, tenant VARCHAR(64) NOT NULL, owner VARCHAR(128) NOT NULL, device VARCHAR(64) NOT NULL, model VARCHAR(512) NOT NULL, state VARCHAR(16) NOT NULL)",
-        "CREATE TABLE IF NOT EXISTS lmbp_task_events (task_id VARCHAR(64) NOT NULL, seq BIGINT NOT NULL, type VARCHAR(32) NOT NULL, data " + tx + " NOT NULL, PRIMARY KEY (task_id, seq))"};
+        "CREATE TABLE IF NOT EXISTS lmbp_devices (id VARCHAR(128) PRIMARY KEY, tenant VARCHAR(64) NOT NULL, owner VARCHAR(128) NOT NULL, created BIGINT NOT NULL, doc " + tx + " NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS lmbp_idempotency (tenant VARCHAR(64) NOT NULL, owner VARCHAR(128) NOT NULL, ikey VARCHAR(255) NOT NULL, task_id VARCHAR(128) NOT NULL, body_hash VARCHAR(64) NOT NULL, PRIMARY KEY (tenant, owner, ikey))",
+        "CREATE TABLE IF NOT EXISTS lmbp_tasks (id VARCHAR(128) PRIMARY KEY, tenant VARCHAR(64) NOT NULL, owner VARCHAR(128) NOT NULL, device VARCHAR(128) NOT NULL, model VARCHAR(512) NOT NULL, state VARCHAR(16) NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS lmbp_task_events (task_id VARCHAR(128) NOT NULL, seq BIGINT NOT NULL, type VARCHAR(32) NOT NULL, data " + tx + " NOT NULL, PRIMARY KEY (task_id, seq))"};
     tx(c -> { try (Statement s = c.createStatement()) { for (String d : ddl) s.executeUpdate(d); } return null; });
     // added later: whether a task was end-to-end encrypted (replays stay sealed)
     try { tx(c -> { try (Statement s = c.createStatement()) { s.executeUpdate("ALTER TABLE lmbp_tasks ADD COLUMN e2ee INTEGER DEFAULT 0 NOT NULL"); } return null; }); }
@@ -50,12 +51,25 @@ public final class JdbcStore implements Store {
     catch (RuntimeException e) { /* column exists */ }
     try { tx(c -> { try (Statement s = c.createStatement()) { s.executeUpdate("ALTER TABLE lmbp_device_auths ADD COLUMN expires BIGINT DEFAULT 0 NOT NULL"); } return null; }); }
     catch (RuntimeException e) { /* column exists */ }
+    String[] idx = {
+        "CREATE INDEX IF NOT EXISTS idx_lmbp_device_auths_code ON lmbp_device_auths (tenant, user_code)",
+        "CREATE INDEX IF NOT EXISTS idx_lmbp_devices_owner ON lmbp_devices (tenant, owner)",
+        "CREATE INDEX IF NOT EXISTS idx_lmbp_tasks_finished ON lmbp_tasks (state, finished)",
+        "CREATE INDEX IF NOT EXISTS idx_lmbp_idempotency_task ON lmbp_idempotency (task_id)"};
+    tx(c -> { try (Statement s = c.createStatement()) { for (String d : idx) s.executeUpdate(d); } return null; });
   }
 
   public JdbcStore(DataSource ds) { this(ds, "TEXT"); }
 
   /** Convenience: a {@link DriverManager} connection per call, e.g. {@code jdbc:sqlite:lmbp.db}. */
-  public static JdbcStore open(String jdbcUrl) { return new JdbcStore(new UrlDataSource(jdbcUrl)); }
+  public static JdbcStore open(String jdbcUrl) {
+    UrlDataSource uds = new UrlDataSource(jdbcUrl);
+    if (jdbcUrl != null && jdbcUrl.startsWith("jdbc:sqlite:")) {
+      try (Connection c = uds.getConnection(); Statement s = c.createStatement()) { s.execute("PRAGMA journal_mode=WAL"); }
+      catch (SQLException ignore) { /* memory or read-only */ }
+    }
+    return new JdbcStore(uds);
+  }
 
   interface Body<T> { T run(Connection c) throws SQLException; }
 
@@ -63,14 +77,21 @@ public final class JdbcStore implements Store {
     try (Connection c = ds.getConnection()) {
       boolean auto = c.getAutoCommit();
       c.setAutoCommit(false);
+      Throwable primary = null;
       try {
         T r = b.run(c);
         c.commit();
         return r;
       } catch (SQLException | RuntimeException e) {
-        c.rollback();
+        primary = e;
+        try { c.rollback(); } catch (SQLException rb) { e.addSuppressed(rb); }
         throw e;
-      } finally { c.setAutoCommit(auto); }
+      } finally {
+        try { c.setAutoCommit(auto); } catch (SQLException ac) {
+          if (primary != null) primary.addSuppressed(ac);
+          else throw ac;
+        }
+      }
     } catch (SQLException e) {
       throw new IllegalStateException("lmbp jdbc store: " + e.getMessage(), e);
     }
@@ -280,8 +301,14 @@ public final class JdbcStore implements Store {
   static final class UrlDataSource implements DataSource {
     private final String url;
     UrlDataSource(String url) { this.url = url; }
-    @Override public Connection getConnection() throws SQLException { return DriverManager.getConnection(url); }
-    @Override public Connection getConnection(String u, String p) throws SQLException { return DriverManager.getConnection(url, u, p); }
+    private Connection init(Connection c) {
+      if (url != null && url.startsWith("jdbc:sqlite:")) {
+        try (Statement s = c.createStatement()) { s.execute("PRAGMA busy_timeout=5000"); } catch (SQLException ignore) {}
+      }
+      return c;
+    }
+    @Override public Connection getConnection() throws SQLException { return init(DriverManager.getConnection(url)); }
+    @Override public Connection getConnection(String u, String p) throws SQLException { return init(DriverManager.getConnection(url, u, p)); }
     @Override public PrintWriter getLogWriter() { return null; }
     @Override public void setLogWriter(PrintWriter out) { }
     @Override public void setLoginTimeout(int seconds) { }

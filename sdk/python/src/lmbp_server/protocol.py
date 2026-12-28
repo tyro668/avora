@@ -55,7 +55,7 @@ def valid_header(s, max_len: int) -> bool:
     return isinstance(s, str) and 1 <= len(s) <= max_len and all(0x20 <= ord(c) <= 0x7E for c in s)
 CAPABILITIES = ["session.token", "models.update", "resume", "flow", "tools", "multimodal", "e2ee"]
 SCOPES = ["lmbp.chat", "lmbp.tools", "lmbp.vision", "lmbp.audio"]
-TENANT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+TENANT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 # Normative limits (spec §10). Frame sizes are UTF-8 bytes of the encoded frame.
 MAX_FRAME_BYTES = 256 << 10
 MAX_MESSAGES = 200
@@ -68,7 +68,7 @@ TYP_ACCESS, TYP_ASSERTION, TYP_PROOF = "at+jwt", "JWT", "lmbp-proof+jwt"
 TYP_TASK, TYP_METADATA, TYP_E2EE_KEY = "lmbp-task+jws", "lmbp-metadata+jwt", "lmbp-e2ee-key+jwt"
 PROOF_TOKEN, PROOF_HELLO, PROOF_SESSION_TOKEN = "lmbp:token", "lmbp:hello", "lmbp:session.token"
 
-_B64URL_RE = re.compile(r"^[A-Za-z0-9_-]*$")
+_B64URL_RE = re.compile(r"^[A-Za-z0-9_-]*\Z")
 
 
 def dumps(v) -> str:
@@ -219,6 +219,8 @@ def verify_jwt(pub: bytes, tok: str, typ: str, aud: str, t: int | None = None) -
     t = now() if t is None else t
     c = json.loads(verify_jws(pub, tok, typ))
     require_claims(c, strs=("iss", "sub", "aud", "jti"))
+    if len(c["jti"]) > 128:
+        raise ValueError("jti too long")
     _time_range(c)
     if c["aud"] != aud:
         raise ValueError("wrong audience")
@@ -241,7 +243,7 @@ def verify_proof(pub: bytes, proof, device_id: str, aud: str, credential: str, t
     t = now() if t is None else t
     c = json.loads(verify_jws(pub, proof, TYP_PROOF))
     require_claims(c, ints=("iat",), strs=("aud", "jti", "ath"), opt=("iss",))
-    if (c["aud"] != aud or c["iss"] != device_id or not c.get("jti")
+    if (c["aud"] != aud or c["iss"] != device_id or not c.get("jti") or len(c["jti"]) > 128
             or c.get("ath") != ath(credential)):
         raise ValueError("proof claims invalid")
     if not is_int(c.get("iat")) or abs(t - c["iat"]) > 60:
@@ -254,6 +256,8 @@ def verify_e2ee_key(device_pub: bytes, device_id: str, stmt: str, t: int | None 
     c = json.loads(verify_jws(device_pub, stmt, TYP_E2EE_KEY))
     require_claims(c, strs=("iss", "sub"))
     _time_range(c)
+    if c["exp"] - c["iat"] > 30 * 86400:
+        raise ValueError("e2ee key lifetime too long")
     k = c.get("jwk")
     if c.get("sub") != device_id or c.get("iss") != device_id or not isinstance(k, dict) or k.get("kty") != "OKP" or k.get("crv") != "X25519":
         raise ValueError("bad e2ee key statement")
@@ -266,7 +270,7 @@ def verify_e2ee_key(device_pub: bytes, device_id: str, stmt: str, t: int | None 
 
 def is_loopback_host(h: str) -> bool:
     h = h.strip("[]").lower()
-    return h in ("localhost", "::1") or re.match(r"^127\.\d+\.\d+\.\d+$", h) is not None
+    return h in ("localhost", "::1") or re.fullmatch(r"127\.\d+\.\d+\.\d+", h) is not None
 
 
 def origin(raw: str) -> str:
@@ -365,7 +369,10 @@ class Outbox:
                 continue
             t = self._task(w["task"])
             seq = t["next"] + 1
-            raw = w["mk"](seq)
+            if "built_raw" not in w or w.get("built_seq") != seq:
+                w["built_seq"] = seq
+                w["built_raw"] = w["mk"](seq)
+            raw = w["built_raw"]
             n = len(raw.encode())
             if not self._fits(w["task"], n):
                 blocked.add(w["task"])

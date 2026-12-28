@@ -15,7 +15,9 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
@@ -83,8 +85,37 @@ func main() {
 	oai := openai.NewClient(oopt.WithBaseURL("http://in-process/v1/"), oopt.WithAPIKey(apiKey), oopt.WithHTTPClient(hc))
 	claude := anthropic.NewClient(aopt.WithBaseURL("http://in-process/"), aopt.WithAPIKey(apiKey), aopt.WithHTTPClient(hc))
 
-	// Your own login decides who the end user is. Demo: a header.
+	// Your own login decides who the end user is. Demo: a header (loopback only).
 	user := func(r *http.Request) string { return env2(r.Header.Get("X-Demo-User"), "demo-user") }
+	guardDemo := func(next http.Handler) http.Handler {
+		allowInsecure := os.Getenv("ALLOW_INSECURE_DEMO_AUTH") == "1"
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !allowInsecure {
+				host, _, err := net.SplitHostPort(r.RemoteAddr)
+				if err != nil {
+					host = r.RemoteAddr
+				}
+				ip := net.ParseIP(strings.Trim(host, "[]"))
+				if ip == nil || !ip.IsLoopback() {
+					reply(w, nil, &lmbpserver.APIError{Status: http.StatusForbidden, Message: "demo auth accepts loopback requests only"})
+					return
+				}
+			}
+			if r.Method == http.MethodPost {
+				if sfs := strings.ToLower(r.Header.Get("Sec-Fetch-Site")); sfs == "cross-site" {
+					reply(w, nil, &lmbpserver.APIError{Status: http.StatusForbidden, Message: "cross-site request blocked"})
+					return
+				}
+				if origin := r.Header.Get("Origin"); origin != "" {
+					if u, err := url.Parse(origin); err != nil || !strings.EqualFold(u.Host, r.Host) {
+						reply(w, nil, &lmbpserver.APIError{Status: http.StatusForbidden, Message: "cross-origin request blocked"})
+						return
+					}
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 
 	app := http.NewServeMux()
 	// ---- 1. pairing ----
@@ -96,7 +127,10 @@ func main() {
 		var in struct {
 			UserCode string `json:"user_code"`
 		}
-		_ = json.NewDecoder(r.Body).Decode(&in)
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil {
+			reply(w, nil, errors.New("invalid JSON body"))
+			return
+		}
 		res, err := srv.Pairing.Approve(r.Context(), tenant, user(r), in.UserCode, "")
 		reply(w, res, err)
 	})
@@ -110,19 +144,37 @@ func main() {
 	})
 	// ---- 2. LLM calls ----
 	type ask struct{ Model, Prompt string }
-	read := func(r *http.Request) (a ask) { _ = json.NewDecoder(r.Body).Decode(&a); return }
+	read := func(w http.ResponseWriter, r *http.Request) (ask, error) {
+		var a ask
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&a); err != nil {
+			return a, errors.New("invalid JSON body")
+		}
+		return a, nil
+	}
 	app.HandleFunc("POST /app/ask", func(w http.ResponseWriter, r *http.Request) {
-		a := read(r)
+		a, err := read(w, r)
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
 		c, err := oai.Chat.Completions.New(r.Context(), openai.ChatCompletionNewParams{Model: a.Model,
 			Messages: []openai.ChatCompletionMessageParamUnion{openai.UserMessage(a.Prompt)}}, oopt.WithHeader("X-End-User", user(r)))
 		if err != nil {
 			reply(w, nil, err)
 			return
 		}
-		reply(w, map[string]string{"answer": c.Choices[0].Message.Content}, nil)
+		answer := ""
+		if len(c.Choices) > 0 {
+			answer = c.Choices[0].Message.Content
+		}
+		reply(w, map[string]string{"answer": answer}, nil)
 	})
 	app.HandleFunc("POST /app/ask/claude", func(w http.ResponseWriter, r *http.Request) {
-		a := read(r)
+		a, err := read(w, r)
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
 		m, err := claude.Messages.New(r.Context(), anthropic.MessageNewParams{Model: anthropic.Model(a.Model), MaxTokens: 512,
 			Messages: []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock(a.Prompt))}}, aopt.WithHeader("X-End-User", user(r)))
 		if err != nil {
@@ -137,7 +189,11 @@ func main() {
 	})
 	// ...or the SDK's own typed client:
 	app.HandleFunc("POST /app/ask/inprocess", func(w http.ResponseWriter, r *http.Request) {
-		a := read(r)
+		a, err := read(w, r)
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
 		c, err := srv.Client(tenant, user(r))
 		if err != nil {
 			reply(w, nil, err)
@@ -149,11 +205,17 @@ func main() {
 			reply(w, nil, err)
 			return
 		}
-		reply(w, map[string]string{"answer": m.Content[0].Text}, nil)
+		var sb strings.Builder
+		for _, b := range m.Content {
+			if b.Type == "text" {
+				sb.WriteString(b.Text)
+			}
+		}
+		reply(w, map[string]string{"answer": sb.String()}, nil)
 	})
 
 	addr := env("HOST", "127.0.0.1") + ":" + env("PORT", "3000")
-	hs := &http.Server{Addr: addr, Handler: srv.Middleware(app)}
+	hs := &http.Server{Addr: addr, Handler: srv.Middleware(guardDemo(app)), ReadHeaderTimeout: 10 * time.Second}
 	go func() { <-ctx.Done(); _ = hs.Close() }()
 	log.Printf("net/http example on http://%s (tenant %s)", addr, tenant)
 	if err := hs.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {

@@ -13,7 +13,8 @@ public final class WebSocketSession {
 
   final Gateway g;
   final WebSocketPeer peer;
-  private final LinkedBlockingQueue<Object> queue = new LinkedBlockingQueue<>();
+  private static final int MAX_OUTBOUND_QUEUE = 4096;
+  private final LinkedBlockingQueue<Object> queue = new LinkedBlockingQueue<>(MAX_OUTBOUND_QUEUE);
   private static final Object PING = new Object(), END = new Object();
   private record Close(int code, String reason) {}
   volatile boolean open = true;
@@ -62,7 +63,7 @@ public final class WebSocketSession {
   /** The connection is gone (closed by either side or lost). Idempotent. */
   public void onClose() {
     open = false;
-    queue.add(END);
+    if (!queue.offer(END)) { queue.clear(); queue.offer(END); }
     g.locked(() -> {
       if (closeFired) return;
       closeFired = true;
@@ -75,21 +76,21 @@ public final class WebSocketSession {
 
   void send(String text) {
     if (!open) throw new IllegalStateException("closed");
-    queue.add(text);
+    if (!queue.offer(text)) { terminate(); throw new IllegalStateException("outbound queue full"); }
   }
 
-  void ping() { if (open) queue.add(PING); }
+  void ping() { if (open) queue.offer(PING); }
 
   void close() { close(1000, ""); }
 
   void close(int code, String reason) {
     if (!open) return;
     open = false;
-    queue.add(new Close(code, reason));
+    if (!queue.offer(new Close(code, reason))) terminate();
   }
 
   void terminate() {
     open = false;
-    queue.add(END);
+    if (!queue.offer(END)) { queue.clear(); queue.offer(END); }
   }
 }

@@ -123,7 +123,7 @@ def validate_chat_params(m: dict) -> dict:
         if m["n"] != 1:
             raise _perr("n", f"only n=1 is supported, got {_g(m['n'])}")
     p["stop"] = _stop_list(m, "stop", True)
-    if "lmbp_e2ee" not in m:
+    if not _present(m, "lmbp_e2ee"):
         _openai_messages(m)
     names = _openai_tools(m)
     _openai_tool_choice(m, names)

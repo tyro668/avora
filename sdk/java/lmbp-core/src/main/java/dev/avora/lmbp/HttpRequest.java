@@ -19,7 +19,7 @@ import java.util.Map;
 public final class HttpRequest {
   final String method, path, query;
   final Map<String, String> headers = new LinkedHashMap<>();
-  final byte[] body;
+  byte[] body;
   final Gateway.Abort abort = new Gateway.Abort();
   volatile Gateway gateway;
   /** TCP peer address (set by the transport adapter; forwarding headers are not trusted). */
@@ -53,6 +53,8 @@ public final class HttpRequest {
   }
 
   public boolean isAborted() { return abort.aborted; }
+
+  void clearBody() { body = null; }
 
   String header(String k) { String v = headers.get(k); return v == null ? "" : v; }
 

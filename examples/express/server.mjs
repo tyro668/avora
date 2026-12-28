@@ -35,7 +35,31 @@ const lmbp = new LMBPServer({
 
 const app = express();
 app.use(lmbp.middleware());            // protocol endpoints + /v1/chat/completions, /v1/models, /v1/messages
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
+
+// Demo-only guard: restrict /app/* demo auth to loopback and block cross-site POSTs.
+const isLoopbackAddr = (addr = '') => addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1' || addr.startsWith('127.');
+app.use('/app', (req, res, next) => {
+  if (process.env.ALLOW_INSECURE_DEMO_AUTH !== '1' && !isLoopbackAddr(req.socket?.remoteAddress)) {
+    return res.status(403).json({ error: 'demo auth accepts loopback requests only' });
+  }
+  if (req.method === 'POST') {
+    if (String(req.get('sec-fetch-site') || '').toLowerCase() === 'cross-site') {
+      return res.status(403).json({ error: 'cross-site request blocked' });
+    }
+    const origin = req.get('origin');
+    if (origin) {
+      try {
+        if (new URL(origin).host.toLowerCase() !== String(req.get('host') || '').toLowerCase()) {
+          return res.status(403).json({ error: 'cross-origin request blocked' });
+        }
+      } catch {
+        return res.status(403).json({ error: 'invalid origin header' });
+      }
+    }
+  }
+  return next();
+});
 
 // Your own login decides who the end user is. Demo: a header.
 const user = (req) => req.get('x-demo-user') || 'demo-user';
@@ -43,7 +67,7 @@ const user = (req) => req.get('x-demo-user') || 'demo-user';
 // ---- 1. pairing ----
 app.get('/app/pair', (req, res) => res.json(lmbp.pairing.create(tenant)));
 app.post('/app/pair/approve', (req, res) => {
-  try { res.json(lmbp.pairing.approve(tenant, user(req), req.body.user_code)); } catch (e) {
+  try { res.json(lmbp.pairing.approve(tenant, user(req), req.body?.user_code)); } catch (e) {
     if (e instanceof PairingError) return res.status(e.code === 'NOT_FOUND' ? 404 : 400).json({ error: e.message });
     throw e;
   }
@@ -57,9 +81,9 @@ const claude = new Anthropic({ baseURL: `http://127.0.0.1:${port}`, apiKey });
 
 app.post('/app/ask', async (req, res, next) => {
   try {
-    const r = await openai.chat.completions.create({ model: req.body.model, messages: [{ role: 'user', content: req.body.prompt }] },
+    const r = await openai.chat.completions.create({ model: req.body?.model, messages: [{ role: 'user', content: req.body?.prompt }] },
       { headers: { 'X-End-User': user(req) } });
-    res.json({ answer: r.choices[0].message.content });
+    res.json({ answer: r.choices?.[0]?.message?.content ?? '' });
   } catch (e) { next(e); }
 });
 app.post('/app/ask/claude', async (req, res, next) => {

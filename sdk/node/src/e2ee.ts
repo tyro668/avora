@@ -67,7 +67,7 @@ export function e2eeReader(sealed: Pick<E2EESealed, 'open'>, after = 0): E2EERea
 export interface E2EEDevice { deviceId: string; publicKey: Buffer; e2eeKey: string }
 
 const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64url');
-const unb64 = (s: string) => Buffer.from(String(s), 'base64url');
+const unb64 = (s: string): Buffer => L.unb64(s);
 export const x25519Thumbprint = (pub: Uint8Array) => b64(crypto.createHash('sha256').update(`{"crv":"X25519","kty":"OKP","x":"${b64(pub)}"}`).digest());
 const xPub = (raw: Uint8Array) => crypto.createPublicKey({ format: 'jwk', key: { kty: 'OKP', crv: 'X25519', x: b64(raw) } });
 const xPriv = (raw: Uint8Array) => crypto.createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b656e04220420', 'hex'), raw]), format: 'der', type: 'pkcs8' });
@@ -143,8 +143,10 @@ export function openJwe(privRaw: Uint8Array, jwe: string): { header: any; plaint
   const p = jwe.split('.');
   if (p.length !== 5 || p[1] !== '') throw new Error('malformed JWE');
   const h = JSON.parse(unb64(p[0]).toString('utf8'));
-  if (h.alg !== 'ECDH-ES' || h.enc !== 'A256GCM' || 'zip' in h || 'crit' in h) throw new Error('unsupported JWE algorithm');
-  if (h.epk?.kty !== 'OKP' || h.epk?.crv !== 'X25519') throw new Error('bad epk');
+  if (!h || typeof h !== 'object' || Array.isArray(h)) throw new Error('malformed JWE header');
+  const forbidden = Object.keys(h).some((k) => { const lk = k.toLowerCase(); return lk === 'zip' || lk === 'crit'; });
+  if (h.alg !== 'ECDH-ES' || h.enc !== 'A256GCM' || h.cty !== CTY_REQUEST || forbidden) throw new Error('unsupported JWE algorithm');
+  if (!h.epk || typeof h.epk !== 'object' || Array.isArray(h.epk) || h.epk.kty !== 'OKP' || h.epk.crv !== 'X25519' || typeof h.epk.x !== 'string') throw new Error('bad epk');
   const [iv, ct, tag] = [unb64(p[2]), unb64(p[3]), unb64(p[4])];
   if (iv.length !== 12 || tag.length !== 16) throw new Error('bad JWE encoding');
   const z = crypto.diffieHellman({ privateKey: xPriv(privRaw), publicKey: xPub(unb64(h.epk.x)) });

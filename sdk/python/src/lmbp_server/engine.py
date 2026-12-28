@@ -273,8 +273,13 @@ class DState:
     def control(self, e):
         if self.q is None:
             return False
-        self.q.put_nowait(L.dumps(e))
-        return True
+        try:
+            self.q.put_nowait(L.dumps(e))
+            return True
+        except asyncio.QueueFull:
+            if self.ws is not None:
+                asyncio.ensure_future(self.ws.close())
+            return False
 
     def send_err(self, id, code, msg):
         self.control(envelope("error", id=id, data=error_body(code, msg)))
@@ -549,11 +554,23 @@ class Task:
         tool-call index range (§16.1) and the task's output budget (§10),
         which counts every encoded delta body, cleartext or sealed."""
         if not self.e2ee:
-            for c in data.get("tool_calls") or []:
-                if isinstance(c, dict) and "index" in c:
-                    i = c["index"]
-                    if not L.is_int(i) or i < 0 or i > L.MAX_TOOL_CALL_INDEX:
-                        return f"tool call index {i} out of range [0,{L.MAX_TOOL_CALL_INDEX}]"
+            tx = data.get("text")
+            if tx is not None and not isinstance(tx, str):
+                return "delta text must be a string"
+            tcs = data.get("tool_calls")
+            if tcs is not None:
+                if not isinstance(tcs, list):
+                    return "delta tool_calls must be an array"
+                for c in tcs:
+                    if not isinstance(c, dict):
+                        return "delta tool_calls entry must be an object"
+                    if "index" in c:
+                        i = c["index"]
+                        if not L.is_int(i) or i < 0 or i > L.MAX_TOOL_CALL_INDEX:
+                            return f"tool call index {i} out of range [0,{L.MAX_TOOL_CALL_INDEX}]"
+                    fn = c.get("function")
+                    if fn is not None and not isinstance(fn, dict):
+                        return "delta tool_calls function must be an object"
         self.out_bytes = getattr(self, "out_bytes", 0) + len(json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode())
         if self.out_bytes > L.MAX_TASK_OUTPUT_BYTES:
             return "task output exceeds the per-task limit"
@@ -587,7 +604,7 @@ class Task:
             elif not getattr(self, "dev_terminal", False):
                 # D1/D2: a rejected seq is a floor, not an ACK. Only later
                 # frames release credit; never advance the delivery cursor.
-                ds.reclaim(self.id, self.recv_seq())
+                ds.reclaim(self.id, max(self.recv_seq(), getattr(self, "rejected_seq", 0)))
             ds.tasks.pop(self.id, None)
             ds.out.forget(self.id)
             if ds.inb is not None:
@@ -695,8 +712,10 @@ class JtiCache:
 
     def use(self, j, until):
         """Records j until `until` (epoch seconds); False if already recorded."""
+        if not isinstance(j, str) or not j or len(j) > 128:
+            return False
         self._evict(time.time())
-        if j in self.seen:
+        if j in self.seen or len(self.seen) >= 500_000:
             return False
         self.seen[j] = until
         heapq.heappush(self.heap, (until, j))
@@ -816,7 +835,7 @@ class Gateway:
 
     def register_tenant(self, id, api_key, profile=None):
         profile = profile or {}
-        if not L.TENANT_ID_RE.match(id):
+        if not L.TENANT_ID_RE.fullmatch(id):
             raise ValueError("invalid tenant id " + id)
         if not api_key or len(api_key) < 32:
             raise ValueError("tenant API key must be at least 32 characters")
@@ -890,6 +909,8 @@ class Gateway:
         c = L.verify_jwt(self.pub, tok, L.TYP_ACCESS, L.token_audience(iss, uc.get("tenant", "")))
         if c.get("iss") != iss:
             raise ValueError("token issuer mismatch")
+        if c["exp"] - c["iat"] > max(3600, self.cfg["token_ttl"] + 60):
+            raise ValueError("token lifetime too long")
         return c
 
     def online(self, id):
@@ -951,7 +972,7 @@ class Gateway:
         t = None
         tid = req.query.get("tenant", "")
         if tid:
-            t = self.tenants.get(tid) if L.TENANT_ID_RE.match(tid) else None
+            t = self.tenants.get(tid) if L.TENANT_ID_RE.fullmatch(tid) else None
             if t is None:
                 return problem(404, "BAD_REQUEST", "unknown tenant")
         return json_resp(200, self.build_metadata(self.issuer(req), t), {"Cache-Control": "public, max-age=300"})
@@ -972,7 +993,7 @@ class Gateway:
             return oauth_error(400, "invalid_request")
         if len(pub) != 32:
             return oauth_error(400, "invalid_request")
-        if not L.TENANT_ID_RE.match(ps["tenant"]) or ps["tenant"] not in self.tenants:
+        if not L.TENANT_ID_RE.fullmatch(ps["tenant"]) or ps["tenant"] not in self.tenants:
             return oauth_error(400, "invalid_client")
         dc = L.random_id("dc_")
         d = {"code_hash": L.sha_hex(dc), "user_code": user_code(), "tenant": ps["tenant"], "pub": pub, "name": ps.get("device_name", ""),
@@ -1010,6 +1031,13 @@ class Gateway:
     # decision and the record), so they are atomic: a code is decided once.
     def allow_attempt(self, tenant, user):
         cut = time.time() - 60
+        if len(self.fails) > 1024:
+            for k in list(self.fails):
+                alive = [t for t in self.fails[k] if t > cut]
+                if alive:
+                    self.fails[k] = alive
+                else:
+                    del self.fails[k]
         keep = [t for t in self.fails.get((tenant, user), []) if t > cut]
         if keep:
             self.fails[(tenant, user)] = keep
@@ -1215,7 +1243,8 @@ class Gateway:
             return problem(400, "VERSION_UNSUPPORTED", L.VERSION_REQUIRED)
         if "Origin" in req.headers:
             return problem(403, "FORBIDDEN", "browser origins are not allowed")
-        tok = req.headers.get("Authorization", "").removeprefix("Bearer ")
+        auth = req.headers.get("Authorization", "")
+        tok = auth[7:] if auth.startswith("Bearer ") else ""
         iss = self.issuer(req)
         try:
             claims = self.verify_access(tok, iss)
@@ -1301,7 +1330,9 @@ class Gateway:
     async def run_session(self, ws, dev, claims, iss, env, hello, caps, conc):
         old = self.devs.get(dev["id"])
         res = hello.get("resume") if isinstance(hello.get("resume"), dict) else None
-        resumed = bool(old and res and "resume" in caps and res.get("token") and res.get("token") == old.resume_token)
+        res_tok = res.get("token") if res else None
+        resumed = bool(old and res and "resume" in caps and isinstance(res_tok, str) and res_tok
+                       and old.resume_token and hmac.compare_digest(res_tok, old.resume_token))
         if old is not None and not resumed:
             self.devs.pop(dev["id"], None)
             old.drop("OUTCOME_UNKNOWN", "device reconnected without resuming")
@@ -1311,7 +1342,7 @@ class Gateway:
         prev_ws, prev_q = ds.ws, ds.q
         ds.gen += 1
         gen = ds.gen
-        q: asyncio.Queue = asyncio.Queue()
+        q: asyncio.Queue = asyncio.Queue(maxsize=4096)
         ds.ws, ds.q = ws, q
         ds.models = hello.get("models") if isinstance(hello.get("models"), list) else []
         ds.model_caps = hello.get("model_capabilities") if isinstance(hello.get("model_capabilities"), dict) else {}
@@ -1333,7 +1364,15 @@ class Gateway:
                     continue
                 resume_tasks.append({"task_id": id, "recv_seq": ds.inb.recv(id)})
         if prev_q is not None:
-            prev_q.put_nowait(None)
+            while prev_q.full():
+                try:
+                    prev_q.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+            try:
+                prev_q.put_nowait(None)
+            except asyncio.QueueFull:
+                pass
         if prev_ws is not None and prev_ws is not ws:
             asyncio.ensure_future(prev_ws.close())
         for t in lost:
@@ -1364,7 +1403,15 @@ class Gateway:
                 except (ConnectionError, RuntimeError):
                     return
         wtask = asyncio.ensure_future(writer())
-        ds.out.attach(q.put_nowait)
+
+        def enqueue_out(raw):
+            try:
+                q.put_nowait(raw)
+            except asyncio.QueueFull:
+                asyncio.ensure_future(ws.close())
+                raise ConnectionError("outbound queue full")
+
+        ds.out.attach(enqueue_out)
         if resumed:
             for rt in resume_tasks:
                 ds.out.retransmit(rt["task_id"], device_recv.get(rt["task_id"], 0))
@@ -1422,7 +1469,11 @@ class Gateway:
                     if mu_bad:
                         ds.send_err(inp.get("id"), "BAD_REQUEST", mu_bad)  # rejected whole: nothing applied
                     else:
-                        self.models_update(ds, dev, inp.get("data"))
+                        err_info = self.models_update(ds, dev, inp.get("data"))
+                        if err_info:
+                            ds.send_err(inp.get("id"), err_info[0], err_info[1])
+                            if err_info[0] == "UNAUTHENTICATED":
+                                break
                 elif typ == "ping":
                     ds.control(envelope("pong", id=inp.get("id")))
                 elif typ == "pong":
@@ -1434,7 +1485,15 @@ class Gateway:
             if ds.gen == gen:
                 ds.out.attach(None)
                 ds.ws, ds.q = None, None
-                q.put_nowait(None)
+                while q.full():
+                    try:
+                        q.get_nowait()
+                    except asyncio.QueueEmpty:
+                        break
+                try:
+                    q.put_nowait(None)
+                except asyncio.QueueFull:
+                    pass
                 try:
                     await asyncio.wait_for(wtask, 5)  # flush queued frames (e.g. the error) before closing
                 except (asyncio.TimeoutError, asyncio.CancelledError):
@@ -1456,7 +1515,15 @@ class Gateway:
 
     def models_update(self, ds, dev, mu):
         if not (isinstance(mu, dict) and isinstance(mu.get("models"), list) and len(mu["models"]) <= 500):
-            return
+            return None
+        if mu.get("e2ee_key") and "e2ee" in ds.caps:
+            try:
+                L.verify_e2ee_key(dev["pub"], dev["id"], mu["e2ee_key"])
+            except (ValueError, TypeError, KeyError):
+                return ("BAD_REQUEST", "invalid e2ee key statement")
+            if not self.save_e2ee_key(dev["id"], mu["e2ee_key"]):
+                return ("UNAUTHENTICATED", "device revoked")
+            dev["e2ee_key"] = mu["e2ee_key"]
         ds.models = mu["models"]
         ds.model_caps = mu.get("model_capabilities") or {}
         ds.model_names = clean_names(mu.get("model_names"), ds.models)
@@ -1464,13 +1531,7 @@ class Gateway:
         if mu.get("max_concurrency") is not None:
             ds.max_conc = min(mu["max_concurrency"], self.cfg["max_conc"])
             ds.wake_slots()
-        if mu.get("e2ee_key") and "e2ee" in ds.caps:
-            try:
-                L.verify_e2ee_key(dev["pub"], dev["id"], mu["e2ee_key"])
-                if self.save_e2ee_key(dev["id"], mu["e2ee_key"]):
-                    dev["e2ee_key"] = mu["e2ee_key"]
-            except (ValueError, TypeError, KeyError):
-                pass
+        return None
 
     def on_device_data(self, ds, inp, size):
         tid = inp.get("task_id")
@@ -1512,6 +1573,8 @@ class Gateway:
             t.maybe_ack()  # the device may have missed our ack
             return True
         if v == L.GAP:
+            t.invalid_delta = True
+            t.rejected_seq = max(getattr(t, "rejected_seq", 0), seq)
             t.cancel("protocol_error")
             t.fail_local("INTERNAL", "sequence gap from device")
             return True
@@ -1844,7 +1907,7 @@ class Gateway:
                 return self.err_for(req)(404, "BAD_REQUEST", "task no longer available")
             t = Task.finished(self, rec, req_model)
         try:
-            after = int(req.headers.get("Last-Event-ID", "0") or 0) if stream else 0
+            after = max(0, int(req.headers.get("Last-Event-ID", "0") or 0)) if stream else 0
         except ValueError:
             after = 0
         return await self.serve(req, t, after, stream, {"X-Task-Id": task_id})

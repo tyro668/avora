@@ -99,6 +99,10 @@ type ctask struct {
 const replaySkew = 2
 
 func New(cfg Config, id Identity) (*Client, error) {
+	return newAt(cfg, id, time.Now())
+}
+
+func newAt(cfg Config, id Identity, started time.Time) (*Client, error) {
 	k, g, err := id.keys()
 	if err != nil {
 		return nil, err
@@ -122,7 +126,7 @@ func New(cfg Config, id Identity) (*Client, error) {
 	if cfg.Capabilities == nil {
 		cfg.Capabilities = lmbp.Capabilities
 	}
-	c := &Client{quit: make(chan struct{}), cfg: cfg, id: id, key: k, gw: g, tasks: map[string]*ctask{}, seen: map[string]time.Time{}, started: time.Now().Unix() - replaySkew, out: lmbp.NewOutbox(), in: lmbp.NewInbound(cfg.Flow), maxConc: cfg.MaxConcurrency, wantConc: cfg.MaxConcurrency}
+	c := &Client{quit: make(chan struct{}), cfg: cfg, id: id, key: k, gw: g, tasks: map[string]*ctask{}, seen: map[string]time.Time{}, started: started.Unix() - replaySkew, out: lmbp.NewOutbox(), in: lmbp.NewInbound(cfg.Flow), maxConc: cfg.MaxConcurrency, wantConc: cfg.MaxConcurrency}
 	if id.E2EEKey != "" {
 		if x, err := lmbp.UnB64(id.E2EEKey); err == nil {
 			if pub, err := lmbp.X25519Public(x); err == nil {

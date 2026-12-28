@@ -79,8 +79,9 @@ func TestTaskRunReplayAfterRestartRefused(t *testing.T) {
 	if e := waitTerminal(t, f1, "task_1"); e.Type != lmbp.TypeTaskDone || exec.n.Load() != 1 {
 		t.Fatalf("first delivery: %+v executions %d", e, exec.n.Load())
 	}
-	time.Sleep(3 * time.Second) // the device restarts later
-	c2, err := New(Config{Executor: exec}, id)
+	// The replay floor is Unix time. A monotonic sleep cannot guarantee a
+	// wall-clock advance if the host clock is stepped backwards.
+	c2, err := newAt(Config{Executor: exec}, id, now.Add(3*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +99,8 @@ func TestTaskRunReplayAfterRestartRefused(t *testing.T) {
 func TestSealedRequestReplayAfterRestartRefused(t *testing.T) {
 	id, _, x := restartIdentity()
 	xpub, _ := lmbp.X25519Public(x)
-	req, _ := json.Marshal(lmbp.E2EERequest{RID: "rid-1", Iat: time.Now().Unix(), Model: "m", Messages: []lmbp.Message{{Role: "user", Content: lmbp.Text("hi")}},
+	now := time.Now()
+	req, _ := json.Marshal(lmbp.E2EERequest{RID: "rid-1", Iat: now.Unix(), Model: "m", Messages: []lmbp.Message{{Role: "user", Content: lmbp.Text("hi")}},
 		ResponseKey: lmbp.B64(make([]byte, 32))})
 	jwe, err := lmbp.SealJWE(xpub, lmbp.X25519Thumbprint(xpub), req)
 	if err != nil {
@@ -113,8 +115,8 @@ func TestSealedRequestReplayAfterRestartRefused(t *testing.T) {
 	if _, _, fail := c1.openE2EE(run, blobs); fail != nil {
 		t.Fatalf("first open: %+v", fail)
 	}
-	time.Sleep(3 * time.Second)
-	c2, err := New(Config{Executor: &countExec{}}, id)
+	// Keep the same three-second restart interval without depending on NTP.
+	c2, err := newAt(Config{Executor: &countExec{}}, id, now.Add(3*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}

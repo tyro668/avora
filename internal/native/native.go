@@ -657,21 +657,21 @@ func Call(raw string) string { return call(raw) }
 
 func call(raw string) string {
 	var request struct {
-		Action       string                  `json:"action"`
-		Adapter      connector.AdapterConfig `json:"adapter"`
-		ID           string                  `json:"id"`
-		Path         string                  `json:"path"`
-		RemoteURL    string                  `json:"remote_url"`
-		Link         string                  `json:"link"` // lmbp://pair deep link
-		Filter       audit.Filter            `json:"filter"`
-		GroupBy      []string                `json:"group_by"`
-		LocalTime    bool                    `json:"local_time"`
-		Days         int                     `json:"days"`
-		ConnectionID string                  `json:"connection_id"` // binding id (status connections[].id)
-		PairID       string                  `json:"pair_id"`
-		Allow        []string                `json:"allow"` // pair_approve: models this SaaS may use
-		MaxConc      int                     `json:"max_concurrency"`
-		Policy       *json.RawMessage        `json:"policy"`    // connection_policy_set: partial {allow?, max_concurrency?}
+		Action         string                  `json:"action"`
+		Adapter        connector.AdapterConfig `json:"adapter"`
+		ID             string                  `json:"id"`
+		Path           string                  `json:"path"`
+		RemoteURL      string                  `json:"remote_url"`
+		Link           string                  `json:"link"` // lmbp://pair deep link
+		Filter         audit.Filter            `json:"filter"`
+		GroupBy        []string                `json:"group_by"`
+		LocalTime      bool                    `json:"local_time"`
+		Days           int                     `json:"days"`
+		ConnectionID   string                  `json:"connection_id"` // binding id (status connections[].id)
+		PairID         string                  `json:"pair_id"`
+		Allow          []string                `json:"allow"` // pair_approve: models this SaaS may use
+		MaxConc        int                     `json:"max_concurrency"`
+		Policy         *json.RawMessage        `json:"policy"`          // connection_policy_set: partial {allow?, max_concurrency?}
 		AfterSeq       uint64                  `json:"after_seq"`       // live_tasks: wait for changes after this seq
 		WaitMS         int                     `json:"wait_ms"`         // live_tasks: optional long-poll timeout in ms (0..1000)
 		Offsets        map[string]int          `json:"offsets"`         // live_tasks: per-task text byte offsets already received
@@ -777,12 +777,16 @@ func call(raw string) string {
 		}
 	}
 	// connection_id narrows audit queries to one binding (device id + gateway)
-	if request.ConnectionID != "" && (request.Action == "audit_list" || request.Action == "usage_stats") {
+	if request.ConnectionID != "" && (request.Action == "audit_list" || request.Action == "usage_stats" || request.Action == "audit_purge") {
 		i, err := bindingLocked(request.ConnectionID)
 		if err != nil {
 			return result(nil, err)
 		}
 		b := runtime.local.Bindings[i]
+		f := request.Filter
+		if (f.ConnectionID != "" && f.ConnectionID != b.DeviceID) || (f.Gateway != "" && f.Gateway != b.Issuer) || (f.Tenant != "" && f.Tenant != b.Tenant) {
+			return result(nil, errors.New("filter conflicts with selected connection"))
+		}
 		request.Filter.ConnectionID, request.Filter.Gateway, request.Filter.Tenant = b.DeviceID, b.Issuer, b.Tenant
 	}
 	switch request.Action {
@@ -801,12 +805,13 @@ func call(raw string) string {
 		b, err := runtime.core.UsageStats(ctx, request.Filter, request.GroupBy, request.LocalTime)
 		return result(map[string]any{"buckets": b, "group_by": request.GroupBy}, err)
 	case "audit_purge":
-		if request.Days < 0 {
-			return result(nil, errors.New("days must be >= 0"))
+		confirm, err := validatePurge(raw, request.Days)
+		if err != nil {
+			return result(nil, err)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		n, err := runtime.audit.Purge(ctx, time.Now().Add(-time.Duration(request.Days)*24*time.Hour))
+		n, err := runtime.audit.PurgeFiltered(ctx, time.Now().Add(-time.Duration(request.Days)*24*time.Hour), request.Filter, confirm)
 		return result(map[string]any{"removed": n}, err)
 	case "list_adapters":
 		return result(map[string]any{"adapters": runtime.core.ListAdapters()}, nil)

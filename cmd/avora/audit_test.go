@@ -64,3 +64,35 @@ func TestAuditDirectoryAndUsageLabels(t *testing.T) {
 		}
 	}
 }
+func TestAuditPurgeUsesSelectedFilters(t *testing.T) {
+	dir := t.TempDir()
+	l, err := audit.Open(filepath.Join(dir, "audit.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tenant := range []string{"a", "b"} {
+		if err := l.Record(context.Background(), audit.Record{Tenant: tenant, Model: "m", At: time.Now().Add(-240 * time.Hour), Status: "ok"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l.Close()
+	var buf bytes.Buffer
+	prev := stdout
+	stdout = &buf
+	defer func() { stdout = prev }()
+	run := func(opts ...string) error {
+		buf.Reset()
+		return auditCmd("audit", append([]string{"--data-dir", dir, "--json", "--purge-older-than", "168h"}, opts...))
+	}
+	if run() == nil || run("--saas", "a", "--limit", "1") == nil {
+		t.Fatal("missing scope or unsupported limit")
+	}
+	for _, item := range []struct {
+		opts []string
+		n    string
+	}{{[]string{"--saas", "missing"}, "0"}, {[]string{"--saas", "a", "--since", "200h"}, "0"}, {[]string{"--saas", "a", "--model", "m"}, "1"}, {[]string{"--confirm-all"}, "1"}} {
+		if err := run(item.opts...); err != nil || strings.TrimSpace(buf.String()) != `{"removed":`+item.n+`}` {
+			t.Fatal(item.opts, err, buf.String())
+		}
+	}
+}

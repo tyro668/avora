@@ -9,6 +9,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -80,7 +83,29 @@ type Log struct{ db *sql.DB }
 func Open(path string) (*Log, error) {
 	dsn := path
 	if path != ":memory:" {
-		dsn = "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"
+		// Pass a filename, never caller-supplied URI syntax, to SQLite. In
+		// particular, #, ?, % and spaces must survive one URI decode.
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return nil, err
+		}
+		if path == "" || strings.IndexByte(abs, 0) >= 0 {
+			return nil, errors.New("invalid audit path")
+		}
+		// Establish private permissions before SQLite creates the WAL/SHM.
+		f, err := os.OpenFile(abs, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+		if err == nil {
+			if err = f.Close(); err != nil {
+				return nil, err
+			}
+		} else if !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
+		file := filepath.ToSlash(abs)
+		if !strings.HasPrefix(file, "/") {
+			file = "/" + file
+		} // Windows drive
+		dsn = (&url.URL{Scheme: "file", Path: file, RawQuery: "_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"}).String()
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -311,7 +336,24 @@ func (l *Log) Stats(ctx context.Context, f Filter, groupBy []string, local bool)
 
 // Purge deletes rows older than cutoff and returns how many were removed.
 func (l *Log) Purge(ctx context.Context, cutoff time.Time) (int64, error) {
-	res, err := l.db.ExecContext(ctx, `DELETE FROM requests WHERE at<?`, cutoff.UnixMilli())
+	return l.PurgeFiltered(ctx, cutoff, Filter{}, true)
+}
+
+// PurgeFiltered intersects the age boundary with the same predicates as
+// List. A time range alone is not a tenant/record scope. List limits have
+// no unambiguous delete semantics and must not be silently ignored.
+func (l *Log) PurgeFiltered(ctx context.Context, cutoff time.Time, f Filter, confirmAll bool) (int64, error) {
+	if cutoff.IsZero() || cutoff.After(time.Now()) || f.Limit != 0 {
+		return 0, errors.New("invalid purge cutoff or limit")
+	}
+	if !confirmAll && f.Tenant == "" && f.Gateway == "" && f.ConnectionID == "" && f.SaaSName == "" && f.Status == "" && f.Model == "" {
+		return 0, errors.New("unfiltered purge requires explicit confirmation (confirm_all / --confirm-all)")
+	}
+	if f.Until.IsZero() || f.Until.After(cutoff) {
+		f.Until = cutoff
+	}
+	w, args := f.where()
+	res, err := l.db.ExecContext(ctx, `DELETE FROM requests`+w, args...)
 	if err != nil {
 		return 0, err
 	}

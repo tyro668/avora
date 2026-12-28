@@ -245,13 +245,16 @@ func auditCmd(name string, args []string) error {
 	local := f.Bool("local-time", false, "usage: bucket days/hours in local time instead of UTC")
 	limit := f.Int("limit", 50, "audit: max rows")
 	asJSON := f.Bool("json", false, "print JSON")
-	purge := f.Duration("purge-older-than", 0, "audit: delete rows older than this and exit")
+	purge := f.Duration("purge-older-than", 0, "audit: delete matching older rows (minimum 1s); --since only if explicitly set")
+	confirmAll := f.Bool("confirm-all", false, "audit: allow purge without --saas or --model")
 	_ = f.Parse(args)
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected argument %q", f.Arg(0))
 	}
 	var dirSet, dbSet bool
+	set := make(map[string]bool)
 	f.Visit(func(fl *flag.Flag) {
+		set[fl.Name] = true
 		if fl.Name == "data-dir" {
 			dirSet = true
 		}
@@ -259,6 +262,16 @@ func auditCmd(name string, args []string) error {
 			dbSet = true
 		}
 	})
+	if set["purge-older-than"] {
+		if name != "audit" || *purge < time.Second || set["limit"] || set["local-time"] || set["group"] || (set["since"] && *since <= 0) {
+			return errors.New("audit purge requires a positive age >= 1s and does not support --limit, --local-time or --group")
+		}
+		if (set["saas"] && *saas == "") || (set["model"] && *model == "") || (*saas == "" && *model == "" && !*confirmAll) {
+			return errors.New("specify --saas or --model, or explicitly pass --confirm-all")
+		}
+	} else if set["confirm-all"] {
+		return errors.New("--confirm-all requires --purge-older-than")
+	}
 	if dirSet && dbSet {
 		return errors.New("use either --data-dir or --audit-db")
 	}
@@ -284,19 +297,32 @@ func auditCmd(name string, args []string) error {
 	}
 	defer l.Close()
 	ctx := context.Background()
-	flt := audit.Filter{Tenant: *saas, Model: *model, Since: time.Now().Add(-*since), Limit: *limit}
-	if name == "audit" && *purge > 0 {
-		n, err := l.Purge(ctx, time.Now().Add(-*purge))
-		fmt.Printf("removed %d rows\n", n)
+	now := time.Now()
+	flt := audit.Filter{Tenant: *saas, Model: *model}
+	enc := json.NewEncoder(stdout)
+	if set["purge-older-than"] {
+		if set["since"] {
+			flt.Since = now.Add(-*since)
+		}
+		n, err := l.PurgeFiltered(ctx, now.Add(-*purge), flt, *confirmAll)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return enc.Encode(map[string]int64{"removed": n})
+		}
+		_, err = fmt.Fprintf(stdout, "removed %d rows\n", n)
 		return err
 	}
-	enc := json.NewEncoder(stdout)
+	flt.Since, flt.Limit = now.Add(-*since), *limit
 	enc.SetIndent("", "  ")
 	if name == "audit" {
 		rows, err := l.List(ctx, flt)
-		if err != nil || *asJSON {
-			_ = enc.Encode(rows)
+		if err != nil {
 			return err
+		}
+		if *asJSON {
+			return enc.Encode(rows)
 		}
 		w := tabwriter.NewWriter(stdout, 0, 2, 2, ' ', 0)
 		fmt.Fprintln(w, "TIME\tSAAS\tMODEL\tSTATUS\tERROR\tPROMPT\tCOMPL\tLATENCY")
@@ -307,9 +333,11 @@ func auditCmd(name string, args []string) error {
 	}
 	dims := split(*group)
 	b, err := l.Stats(ctx, flt, dims, *local)
-	if err != nil || *asJSON {
-		_ = enc.Encode(b)
+	if err != nil {
 		return err
+	}
+	if *asJSON {
+		return enc.Encode(b)
 	}
 	return printUsage(dims, b)
 }

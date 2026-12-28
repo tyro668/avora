@@ -119,3 +119,9 @@ Dart 侧解析实现位于 `desktop/lib/status_contract.dart`（测试：`deskto
 - **非阻塞轮询**：`status` 与 `list_adapters` 在后台 Isolate 轮询，不阻塞 UI 线程；`test_adapter`、模型探测与 `pair_approve` 网络请求均在内核全局锁外执行。
 - **方案名唯一性**：去除首尾空白后大小写不敏感判重，冲突返回 `scheme name already exists`；留空时默认取首个模型名（重名自动加 `_2`、`_3`）。名称仅用于展示（设备通过 `model_names` 通告给网关），`allow` 与推理请求始终使用 `adapter/model` ID。
 - **审计标记**：即使任务在执行前已解密，端到端加密任务的审计记录仍标记 `e2ee: true`。
+
+### 审计清理与旧库处理
+
+* `audit_purge` 必须给出正整数 `days`（1–36500）。与 `audit_list` 共用 `filter` 条件，拒绝 `limit`、未知字段、空选择器、重复字段和冲突的连接条件。截止时间和显式时间范围取交集。无对象条件（即便只提供时间范围）必须显式传 `confirm_all:true`；不提供通过 0 天一键清空的接口。90 天自动保留策略不变。
+* CLI 示例：`avora audit --saas acme --purge-older-than 720h --json` 返回 `{"removed":N}`。按年龄跨全部对象清理须 `--confirm-all`。`--since` 仅在清理命令明确指定时生效，不能与 `--limit` 一起清理；清理年龄至少 1 秒。先用相同筛选查看数据，备份后再操作。
+* 升级前如果目录含 `#`、`?` 或 `%`，旧 SQLite URI 可能指向截断或解码后的其他文件。先停服、只读核实实际库位置，保留原库、WAL、SHM 的一致性备份并核对来源。升级后始终按字面路径打开 `audit.db`；不自动导入、改名或删除归属不明的旧文件。只将经确认只属于本目录的备份恢复到空目录；混用的库须先人工按来源分离。

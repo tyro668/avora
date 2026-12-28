@@ -1,6 +1,9 @@
 package lmbpserver_test
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"reflect"
 	"strings"
@@ -69,5 +72,52 @@ func TestPublicRequestTypesCoverSchema(t *testing.T) {
 				t.Errorf("%s: spec property %q has no Go field", c.schema, p)
 			}
 		}
+	}
+}
+
+func TestClientPreservesRejectedControls(t *testing.T) {
+	r := newRig(t, lmbpserver.NewMemoryStore())
+	r.pair(t, "u1")
+	c, err := r.srv.Client("acme", "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	const base = `{"model":"m1","max_tokens":20,"messages":[{"role":"user","content":"hi"}],`
+	for _, tc := range []struct {
+		control  string
+		messages bool
+		reject   bool
+	}{
+		{`"seed":0`, false, true}, {`"parallel_tool_calls":false`, false, true},
+		{`"response_format":{"type":"json_object"}`, false, true},
+		{`"response_format":{"type":"text"},"presence_penalty":0`, false, false},
+		{`"thinking":{"type":"enabled"}`, true, true}, {`"thinking":{"type":"disabled"}`, true, false},
+	} {
+		t.Run(tc.control, func(t *testing.T) {
+			b := []byte(base + tc.control + `}`)
+			var err error
+			if tc.messages {
+				var req lmbpserver.MessagesRequest
+				if err := json.Unmarshal(b, &req); err != nil {
+					t.Fatal(err)
+				}
+				_, err = c.Messages(ctx, req)
+			} else {
+				var req lmbpserver.ChatRequest
+				if err := json.Unmarshal(b, &req); err != nil {
+					t.Fatal(err)
+				}
+				_, err = c.ChatCompletion(ctx, req)
+			}
+			if tc.reject {
+				var apiErr *lmbpserver.APIError
+				if !errors.As(err, &apiErr) || apiErr.Status != 400 || apiErr.Code != "BAD_REQUEST" {
+					t.Fatalf("want BAD_REQUEST, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

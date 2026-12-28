@@ -234,6 +234,23 @@ type ChatRequest struct {
 	// N must be 1 when set (only one choice is supported).
 	N      *int `json:"n,omitempty"`
 	Stream bool `json:"stream"`
+	// Compatibility fields (§16.5), not extra generation features. Leave nil.
+	// Preserve explicit values (including false and 0) when decoding a request
+	// into this struct: the gateway must reject unsupported controls, not lose
+	// them to omitempty. Only neutral defaults are accepted for this group.
+	ResponseFormat   json.RawMessage `json:"response_format,omitempty"`
+	Logprobs         *bool           `json:"logprobs,omitempty"`
+	PresencePenalty  *float64        `json:"presence_penalty,omitempty"`
+	FrequencyPenalty *float64        `json:"frequency_penalty,omitempty"`
+	LogitBias        json.RawMessage `json:"logit_bias,omitempty"`
+	Modalities       json.RawMessage `json:"modalities,omitempty"`
+	// Omit or send null. Non-null values result in HTTP 400.
+	Seed              json.RawMessage `json:"seed,omitempty"`
+	ParallelToolCalls json.RawMessage `json:"parallel_tool_calls,omitempty"`
+	TopLogprobs       json.RawMessage `json:"top_logprobs,omitempty"`
+	ReasoningEffort   json.RawMessage `json:"reasoning_effort,omitempty"`
+	Prediction        json.RawMessage `json:"prediction,omitempty"`
+	Audio             json.RawMessage `json:"audio,omitempty"`
 	// E2EE is a sealed request (E2EESealed.JWE); Messages/Tools must be empty.
 	E2EE string `json:"lmbp_e2ee,omitempty"`
 }
@@ -343,7 +360,14 @@ type MessagesRequest struct {
 	Temperature   *float64           `json:"temperature,omitempty"`
 	TopP          *float64           `json:"top_p,omitempty"`
 	StopSequences []string           `json:"stop_sequences,omitempty"`
-	Stream        bool               `json:"stream"`
+	// Compatibility fields (§16.5). Omit or send null; only thinking also
+	// accepts {"type":"disabled"}. Other values result in HTTP 400.
+	Thinking     json.RawMessage `json:"thinking,omitempty"`
+	TopK         json.RawMessage `json:"top_k,omitempty"`
+	Container    json.RawMessage `json:"container,omitempty"`
+	OutputFormat json.RawMessage `json:"output_format,omitempty"`
+	OutputConfig json.RawMessage `json:"output_config,omitempty"`
+	Stream       bool            `json:"stream"`
 }
 
 type AnthropicMessage struct {

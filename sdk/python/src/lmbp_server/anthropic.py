@@ -196,7 +196,7 @@ def _usage(u: dict | None) -> dict:
     return {"input_tokens": u.get("prompt_tokens") or 0, "output_tokens": u.get("completion_tokens") or 0}
 
 
-async def serve(req: Any, t: Any, after: int, stream: bool, headers: dict, json_resp: Callable, err_status: Callable):
+async def serve(req: Any, t: Any, after: int, stream: bool, headers: dict, json_resp: Callable, failure_status: Callable):
     """Render a task as an Anthropic response (see Go serveAnthropic)."""
     from ._http import web
     msg_id = "msg_" + t.id.removeprefix("task_")
@@ -225,8 +225,8 @@ async def serve(req: Any, t: Any, after: int, stream: bool, headers: dict, json_
         await t.stream(0, None, collect)
         if st["fail"] is not None:
             f = st["fail"]
-            s = err_status(f.get("code"))
-            return json_resp(s, error_body(s, f.get("code"), f.get("message")))
+            s = failure_status(f)
+            return json_resp(s, error_body(s, f.get("code"), f.get("message")), headers)
         content: list[dict] = []
         if "".join(text):
             content.append({"type": "text", "text": "".join(text)})
@@ -360,7 +360,7 @@ async def serve(req: Any, t: Any, after: int, stream: bool, headers: dict, json_
                                    "usage": _usage(u) if u else {"output_tokens": 0}})
             send("message_stop", {"type": "message_stop"})
         else:
-            send("error", {"type": "error", "error": {"type": error_type(err_status(d.get("code"))), "message": d.get("message"), "lmbp_code": d.get("code")}})
+            send("error", {"type": "error", "error": {"type": error_type(failure_status(d)), "message": d.get("message"), "lmbp_code": d.get("code")}})
         await flush()
     try:
         await t.stream(0, keepalive, emit)

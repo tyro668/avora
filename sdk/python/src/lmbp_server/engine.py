@@ -49,6 +49,14 @@ def err_status(code):
     return STATUS_OF.get(code, 502)
 
 
+def failure_status(data):
+    # Gateway-only event metadata, persisted across restarts. Other INTERNAL
+    # errors (including device errors) keep their normal upstream mapping.
+    if data.get("code") == "INTERNAL" and data.get("_gateway_startup_failed") is True:
+        return 500
+    return err_status(data.get("code"))
+
+
 TERMINAL_STATES = frozenset({"SUCCEEDED", "FAILED", "CANCELLED"})
 
 
@@ -256,7 +264,7 @@ class DState:
         self.tasks: dict[str, Task] = {}
         self.slots = 0
         self.slot_wait: list[asyncio.Future] = []
-        self.reclaimed: dict[str, int] = {}  # locally ended task id -> highest seq ACKed (bounded, oldest first)
+        self.reclaimed: dict[str, int] = {}  # locally ended task id -> drain floor (bounded, oldest first)
         self.dropped = False
 
     def connected(self):
@@ -432,6 +440,8 @@ class Task:
             return self.maybe_ack()
         self.seen = max(getattr(self, "seen", 0), inp["seq"])
         data = inp.get("data") if isinstance(inp.get("data"), dict) else {}
+        if inp["type"] == "task.error" and "_gateway_startup_failed" in data:
+            data = {k: v for k, v in data.items() if k != "_gateway_startup_failed"}
         if inp["type"] == "task.delta" and not self.e2ee and data.get("e2ee"):
             data = {k: v for k, v in data.items() if k != "e2ee"}
         if inp["type"] == "task.delta":
@@ -511,11 +521,14 @@ class Task:
         self.commit_local(code, msg, retryable)
         return True
 
-    def commit_local(self, code, msg, retryable=False):
+    def commit_local(self, code, msg, retryable=False, *, startup_failed=False):
         """The caller holds the decision. The seq follows every device seq seen."""
         _hook(self, "local-terminal-decided")
         seq = max(self.events[-1]["seq"] if self.events else 0, getattr(self, "seen", 0)) + 1
-        self.record({"seq": seq, "type": "task.error", "data": error_body(code, msg, retryable)})
+        data = error_body(code, msg, retryable)
+        if startup_failed:
+            data["_gateway_startup_failed"] = True
+        self.record({"seq": seq, "type": "task.error", "data": data})
         self.finish("CANCELLED" if code == "CANCELLED" else "FAILED", False, write_state=False)
 
     def fail_offline(self, code, msg):
@@ -572,8 +585,9 @@ class Task:
                 if not getattr(self, "dev_terminal", False):
                     ds.reclaim(self.id, late)
             elif not getattr(self, "dev_terminal", False):
-                # Already cancelled. Do not advance the ACK beyond a rejected sequence.
-                ds.reclaim(self.id, -1)
+                # D1/D2: a rejected seq is a floor, not an ACK. Only later
+                # frames release credit; never advance the delivery cursor.
+                ds.reclaim(self.id, self.recv_seq())
             ds.tasks.pop(self.id, None)
             ds.out.forget(self.id)
             if ds.inb is not None:
@@ -1482,11 +1496,11 @@ class Gateway:
                 # device was still running: ACK its late frames so its
                 # reliable buffer and flow credit come back. The decided
                 # outcome is not touched.
-                if acked >= 0 and seq > acked:
-                    ds.reclaimed[tid] = seq
-                if is_terminal(inp.get("type")):
-                    ds.reclaimed.pop(tid, None)
-                if acked >= 0 and seq > acked:
+                if seq > acked:
+                    if is_terminal(inp.get("type")):
+                        ds.reclaimed.pop(tid, None)
+                    else:
+                        ds.reclaimed[tid] = seq
                     ds.control(envelope("task.ack", task_id=tid, data={"seq": seq}))
                 return True
             ds.control(envelope("task.cancel", task_id=tid, data={"reason": "unknown_task"}))
@@ -1777,8 +1791,13 @@ class Gateway:
             run["exp"], run["nonce"] = iat + 60, L.random_id("n_")
             jws = L.sign_jws(self.key, L.TYP_TASK, self.kid, run)
         except Exception:
-            task.fail_local("INTERNAL", "task startup failed")
-            return err(500, "INTERNAL", "task startup failed")
+            headers = {"X-Task-Id": task_id}
+            if not task.decide():
+                return await self.serve(req, task, 0, bool(r.get("stream")), headers)
+            task.commit_local("INTERNAL", "task startup failed", startup_failed=True)
+            resp = err(500, "INTERNAL", "task startup failed")
+            resp.headers.update(headers)
+            return resp
         task.dispatcher = asyncio.ensure_future(self.dispatch(task, jws, blobs))
         return await self.serve(req, task, 0, bool(r.get("stream")), {"X-Task-Id": task_id})
 
@@ -1844,7 +1863,7 @@ class Gateway:
     async def serve(self, req, t, after, stream, headers):
         """Render a task's events as an OpenAI response (SSE or aggregated JSON)."""
         if getattr(req, "anthropic", False):
-            return await A.serve(req, t, after, stream, headers, json_resp, err_status)
+            return await A.serve(req, t, after, stream, headers, json_resp, failure_status)
         def chunk(delta, finish, usage=None, extra=None):
             m = {"id": "chatcmpl-" + t.id, "object": "chat.completion.chunk", "created": t.created, "model": t.req_model,
                  "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
@@ -1929,7 +1948,7 @@ class Gateway:
         await t.stream(after, None, collect)
         if state["fail"] is not None:
             f = state["fail"]
-            resp = api_error(err_status(f.get("code")), f.get("code"), f.get("message"))
+            resp = api_error(failure_status(f), f.get("code"), f.get("message"))
             resp.headers.update(headers)  # X-Task-Id on task failures too (as Go/Node)
             return resp
         done = state["done"]

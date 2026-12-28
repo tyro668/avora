@@ -85,3 +85,38 @@ async def test_local_cancel_late_frames_acked(serve_app):
         finally:
             await ws.close()
             task.cancel()
+
+
+async def test_only_later_frames_release_credit(serve_app):
+    store = MemoryStore()
+    lmbp = LMBPServer(issuer=issuer(), tenants=[TenantConfig(T, KEY, {"display_name": "Acme"})], store=store, log=lambda *a: None)
+    controls = []
+    runs = []
+
+    def manual(run, ws, listeners):
+        runs.append(run)
+        listeners.append(lambda e: controls.append(e) if e.get("task_id") == run["task_id"] else None)
+        data = {"tool_calls": [{"index": 128, "function": {"arguments": "{}"}}]}
+        asyncio.create_task(send(ws, run, 1, "task.delta", data))
+
+    async def send(ws, run, seq, typ, data):
+        await ws.send(json.dumps({"v": L.VERSION, "type": typ, "task_id": run["task_id"], "seq": seq, "data": data}))
+
+    async with serve_app(lmbp.asgi()) as base:
+        ws, task, _ = await pair_and_connect(lmbp, base, T, "u1", manual=manual)
+        try:
+            async with httpx.AsyncClient(base_url=base, headers={"Authorization": "Bearer " + KEY, "X-End-User": "u1"}) as h:
+                r = await h.post("/v1/chat/completions", json={"model": "m1", "messages": [{"role": "user", "content": "x"}]})
+            assert r.status_code == 502 and r.json()["error"]["code"] == "INTERNAL"
+            run, = runs
+            await send(ws, run, 1, "task.delta", {"text": "duplicate"})
+            await send(ws, run, 2, "task.delta", {"text": "late"})
+            await send(ws, run, 3, "task.error", {"code": "CANCELLED", "message": "cancelled", "retryable": False})
+            await send(ws, run, 4, "task.delta", {"text": "after"})
+            await until(lambda: any(e["data"].get("reason") == "unknown_task" for e in controls), "not forgotten")
+            assert [e["data"]["seq"] for e in controls if e["type"] == "task.ack"] == [2, 3]
+            ev, = store.get_task(run["task_id"])["events"]
+            assert ev["type"] == "task.error" and ev["data"]["code"] == "INTERNAL"
+        finally:
+            await ws.close()
+            task.cancel()

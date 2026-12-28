@@ -146,3 +146,43 @@ def test_finish_task_contract(tmp_path):
     with pytest.raises(Exception):
         sq.finish_task("t2", {"seq": 1, "type": "task.done", "data": {}}, "SUCCEEDED")
     assert sq.get_task("t2")["events"] == [] and sq.get_task("t2")["state"] == "RUNNING"
+
+
+async def test_running_failure_replays_status_and_id(serve_app, tmp_path):
+    path = str(tmp_path / "startup.db")
+    store = SQLiteStore(path)
+    for op in ("INSERT", "UPDATE"):
+        store.db.execute(f"CREATE TRIGGER fail_{op} BEFORE {op} ON lmbp_tasks WHEN json_extract(NEW.doc,'$.state')='RUNNING' "
+                         "BEGIN SELECT RAISE(ABORT,'injected status write failure'); END")
+    endpoints = ["/v1/chat/completions", "/v1/messages"]
+    first = {}
+    calls = []
+
+    async def request(base, endpoint, key):
+        hs = {"Authorization": "Bearer " + KEY, "X-End-User": "u1", "Idempotency-Key": key}
+        async with httpx.AsyncClient(base_url=base, headers=hs, timeout=10) as h:
+            r = await h.post(endpoint, json={**BODY, "max_tokens": 16})
+        assert "_gateway_" not in r.text
+        return r.status_code, r.headers.get("x-task-id"), r.json()
+
+    lmbp = new(store)
+    async with serve_app(lmbp.asgi()) as base:
+        ws, task, _ = await pair_and_connect(lmbp, base, T, "u1", on_run=calls.append)
+        try:
+            for ep in endpoints:
+                first[ep] = code, tid, body = await request(base, ep, ep)
+                assert code == 500 and tid and "INTERNAL" in body["error"].values(), first[ep]
+                assert await request(base, ep, ep) == first[ep]
+            assert not calls
+            store.db.executescript("DROP TRIGGER fail_INSERT; DROP TRIGGER fail_UPDATE;")
+            assert (await idem_chat(base, "fresh"))[0] == 200
+        finally:
+            await ws.close()
+            task.cancel()
+    store.close()
+    reopened = SQLiteStore(path)
+    async with serve_app(new(reopened).asgi()) as base:
+        for ep in endpoints:
+            assert await request(base, ep, ep) == first[ep]
+            assert single_terminal(reopened, first[ep][1]) == "task.error"
+    reopened.close()

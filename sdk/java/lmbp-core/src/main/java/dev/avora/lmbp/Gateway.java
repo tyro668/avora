@@ -57,6 +57,12 @@ final class Gateway {
   static final Pattern EVENTS_RE = Pattern.compile("^/lmbp/v1/tenant/tasks/([^/]+)/events$");
 
   static int errStatus(String code) { Integer s = STATUS_OF.get(code); return s == null ? 502 : s; }
+  // Stored locally, never accepted from the device or exposed as a wire field.
+  static final String STARTUP_FAILED = "_gateway_startup_failed";
+  static int failureStatus(Object data) {
+    String code = String.valueOf(Json.get(data, "code"));
+    return "INTERNAL".equals(code) && Boolean.TRUE.equals(Json.get(data, STARTUP_FAILED)) ? 500 : errStatus(code);
+  }
   /** Late-frame reclaim records per device session (same bound as the Node and Go gateways). */
   static final int MAX_RECLAIMED = 1024;
 
@@ -857,9 +863,11 @@ final class Gateway {
         // Ended here (cancel, timeout, slow consumer, ...) while the device was still running:
         // ACK its late frames so its reliable buffer and flow credit come back. The decided
         // outcome is not touched.
-        if (acked >= 0 && seq > acked) ds.reclaimed.put(tid, seq);
-        if (inp.get("type") instanceof String ty && isTerminal(ty)) ds.reclaimed.remove(tid);
-        if (acked >= 0 && seq > acked) ds.control(envelope("task.ack", null, tid, Json.obj("seq", seq)));
+        if (seq > acked) {
+          if (inp.get("type") instanceof String ty && isTerminal(ty)) ds.reclaimed.remove(tid);
+          else ds.reclaimed.put(tid, seq);
+          ds.control(envelope("task.ack", null, tid, Json.obj("seq", seq)));
+        }
         return true;
       }
       ds.control(envelope("task.cancel", null, tid, Json.obj("reason", "unknown_task")));
@@ -1114,7 +1122,11 @@ final class Gateway {
       signed.put("nonce", Lmbp.randomID("n_"));
       jws = Lmbp.signJWS(key.priv(), Lmbp.TYP_TASK, kid, signed);
     } catch (RuntimeException failure) {
-      task.failLocal("INTERNAL", "task startup failed", false);
+      res.setHeader("X-Task-Id", taskID);
+      if (!task.decide()) { serve(res, task, 0, stream, abort, anthropic); return; }
+      var failureData = errorBody("INTERNAL", "task startup failed", false);
+      failureData.put(STARTUP_FAILED, true);
+      task.commitFailure("INTERNAL", failureData);
       err.send(500, "INTERNAL", "task startup failed");
       return;
     }
@@ -1238,7 +1250,7 @@ final class Gateway {
       return true;
     });
     if (!ok) return;
-    if (fail[0] != null) { String code = String.valueOf(Json.get(fail[0], "code")); apiError(res, errStatus(code), code, Json.str(fail[0], "message")); return; }
+    if (fail[0] != null) { String code = String.valueOf(Json.get(fail[0], "code")); apiError(res, failureStatus(fail[0]), code, Json.str(fail[0], "message")); return; }
     Object fr = Json.get(done[0], "finish_reason");
     Object finish = Json.truthy(fr) ? fr : "stop";
     Map<String, Object> msg = Json.obj("role", "assistant", "content", text.toString());
@@ -1450,7 +1462,7 @@ final class Gateway {
     final Map<String, Task> tasks = new LinkedHashMap<>();
     int slots;
     final List<SlotWaiter> slotWait = new ArrayList<>();
-    /** Locally ended task id -> highest seq ACKed, so late frames are ACKed (bounded, oldest first). */
+    /** Locally ended task id -> drain floor, so late frames are ACKed (bounded, oldest first). */
     final LinkedHashMap<String, Long> reclaimed = new LinkedHashMap<>();
     boolean dropped;
 
@@ -1589,6 +1601,10 @@ final class Gateway {
       Map<String, Object> data = Json.asObj(inp.get("data"));
       if (data == null) data = Json.obj();
       String type = (String) inp.get("type");
+      if (type.equals("task.error") && data.containsKey(STARTUP_FAILED)) {
+        data = new LinkedHashMap<>(data);
+        data.remove(STARTUP_FAILED);
+      }
       if (type.equals("task.delta") && !e2ee && Json.truthy(data.get("e2ee"))) { data = new LinkedHashMap<>(data); data.remove("e2ee"); }
       if (type.equals("task.delta")) {
         String why = checkDelta(data);
@@ -1658,9 +1674,13 @@ final class Gateway {
 
     /** The caller holds the decision. The seq follows every device seq seen. */
     void commitLocal(String code, String msg, boolean retryable) {
+      commitFailure(code, errorBody(code, msg, retryable));
+    }
+
+    void commitFailure(String code, Map<String, Object> failure) {
       long lastSeq = events.isEmpty() ? 0 : events.get(events.size() - 1).seq();
       long seq = Math.max(lastSeq, seen) + 1;
-      record(new Store.Event(seq, "task.error", errorBody(code, msg, retryable)));
+      record(new Store.Event(seq, "task.error", failure));
       finish(code.equals("CANCELLED") ? "CANCELLED" : "FAILED", false);
     }
 
@@ -1714,8 +1734,9 @@ final class Gateway {
           }
           if (!devTerminal) ds.reclaim(id, late);
         } else if (!devTerminal) {
-          // Already cancelled. Ignore in-flight frames without ACKing beyond a rejected sequence.
-          ds.reclaim(id, -1);
+          // The rejected seq is a floor, not an ACK. Late frames only
+          // release credit (D1/D2), not durable or subscriber progress.
+          ds.reclaim(id, recvSeq());
         }
         ds.tasks.remove(id);
         ds.out.forget(id);

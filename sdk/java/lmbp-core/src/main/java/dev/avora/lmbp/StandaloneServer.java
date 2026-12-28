@@ -97,8 +97,14 @@ public final class StandaloneServer implements AutoCloseable {
       byte[] body;
       try { body = readBody(in, headers); }
       catch (IOException malformed) { reject(out, 400); return; }
-      if (body == null) { reject(out, 413); return; }
-      s.setSoTimeout(0);
+      // A null body is the engine's over-limit sentinel. Preserve the size
+      // cap for every route, but let chat authenticate and format its own
+      // JSON error. Never watch/drain the remainder of an oversized upload.
+      if (body == null && !path.equals("/v1/chat/completions") && !path.equals("/v1/messages")) {
+        reject(out, 413);
+        return;
+      }
+      if (body != null) s.setSoTimeout(0);
       HttpRequest req = new HttpRequest(rl[0], path, query, headers, body).remoteAddress(s.getInetAddress().getHostAddress());
       boolean[] started = {false};
       HttpSink sink = new HttpSink() {
@@ -112,6 +118,7 @@ public final class StandaloneServer implements AutoCloseable {
         }
         @Override public void write(byte[] b) throws IOException { out.write(b); out.flush(); }
       };
+      if (body == null) { lmbp.handle(req, sink); return; }
       Thread watcher = Thread.ofVirtual().start(() -> {
         try { while (in.read() >= 0) { /* one request per connection */ } } catch (IOException e) { /* closed */ }
         req.abort();

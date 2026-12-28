@@ -147,4 +147,47 @@ class ConsistencyTest {
     assertTrue(dev.cancels(tid).contains("client_disconnected"), "no task.cancel(client_disconnected): " + dev.cancels(tid));
     assertTrue(System.currentTimeMillis() - t0 < 3000, "cancel took " + (System.currentTimeMillis() - t0) + "ms");
   }
+
+  @Test void runningFailureKeepsStatusAndTaskAfterRestart(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+    String url = "jdbc:sqlite:" + dir.resolve("running.db");
+    start(JdbcStore.open(url), 60_000);
+    var body = EngineTest.req(dev.deviceId + "/tiny");
+    body.put("max_tokens", 16);
+    try (var db = java.sql.DriverManager.getConnection(url); var st = db.createStatement()) {
+      st.execute("CREATE TRIGGER running_outage BEFORE UPDATE OF state ON lmbp_tasks WHEN NEW.state='RUNNING' "
+          + "BEGIN SELECT RAISE(ABORT,'injected status write failure'); END");
+    }
+    var first = new java.util.LinkedHashMap<String, HttpResponse<String>>();
+    for (String ep : List.of("/v1/chat/completions", "/v1/messages")) {
+      var a = call("POST", ep, body, "Idempotency-Key", ep);
+      assertEquals(500, a.statusCode(), a.body());
+      assertTrue(a.body().contains("INTERNAL") && !a.body().contains("_gateway_"));
+      assertTrue(a.headers().firstValue("X-Task-Id").isPresent());
+      first.put(ep, a);
+      sameFailure(a, call("POST", ep, body, "Idempotency-Key", ep));
+    }
+    assertEquals(0, runs());
+    try (var db = java.sql.DriverManager.getConnection(url); var st = db.createStatement()) {
+      st.execute("DROP TRIGGER running_outage");
+    }
+    assertEquals(200, call("POST", "/v1/chat/completions", body, "Idempotency-Key", "fresh").statusCode());
+    assertEquals(1, runs());
+    stop();
+    var store = JdbcStore.open(url);
+    start(store, 60_000);
+    for (var ep : first.keySet()) {
+      var again = call("POST", ep, body, "Idempotency-Key", ep);
+      sameFailure(first.get(ep), again);
+      var rec = store.getTask(again.headers().firstValue("X-Task-Id").orElseThrow());
+      assertEquals("FAILED", rec.state);
+      assertEquals(List.of("task.error"), rec.events.stream().map(Store.Event::type).toList());
+    }
+    assertEquals(0, runs());
+  }
+
+  static void sameFailure(HttpResponse<String> first, HttpResponse<String> again) {
+    assertEquals(500, again.statusCode());
+    assertEquals(first.headers().firstValue("X-Task-Id"), again.headers().firstValue("X-Task-Id"));
+    assertEquals(Json.parse(first.body()), Json.parse(again.body()));
+  }
 }

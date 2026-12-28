@@ -276,6 +276,15 @@ class HardenTest {
     assertEquals(List.of("protocol_error"), dev.cancels(dev.lastRun));
     assertEquals(502, r.status(), r.body());
     assertEquals("INTERNAL", code(r));
+    String tid = dev.lastRun;
+    send(tid, 1, "task.delta", Json.obj("text", "duplicate"));
+    send(tid, 2, "task.delta", Json.obj("text", "late"));
+    send(tid, 3, "task.error", Json.obj("code", "CANCELLED", "message", "cancelled", "retryable", false));
+    send(tid, 4, "task.delta", Json.obj("text", "forgotten"));
+    FakeDevice.waitFor(() -> dev.cancels(tid).contains("unknown_task"), 3000);
+    assertEquals(List.of(2L, 3L), dev.received.stream()
+        .filter(e -> tid.equals(e.get("task_id")) && "task.ack".equals(e.get("type")))
+        .map(e -> Json.get(e.get("data"), "seq")).toList());
   }
 
   // P1-2: the per-task output budget (64 MiB) applies to cleartext and sealed deltas.

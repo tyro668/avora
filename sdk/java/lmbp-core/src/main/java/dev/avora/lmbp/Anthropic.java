@@ -192,7 +192,7 @@ final class Anthropic {
       });
       if (!ok) return;
       if (fail[0] != null) {
-        int st = statusOf(Json.get(fail[0], "code"));
+        int st = Gateway.failureStatus(fail[0]);
         Gateway.json(res, st, errorBody(st, s(Json.get(fail[0], "code")), Json.str(fail[0], "message")));
         return;
       }

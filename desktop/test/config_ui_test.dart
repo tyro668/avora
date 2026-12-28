@@ -172,7 +172,7 @@ void main() {
       await tester.tap(find.text('添加方案').first);
       await tester.pumpAndSettle();
 
-      await tester.tap(find.widgetWithText(Select<String>, 'OpenAI Codex（订阅）'));
+      await tester.tap(find.widgetWithText(Select<String>, 'ChatGPT 订阅'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('OpenAI 兼容协议'), findsWidgets);
@@ -229,7 +229,7 @@ void main() {
         await tester.tap(find.text('添加方案').first);
         await tester.pumpAndSettle();
         await tester.tap(
-          find.widgetWithText(Select<String>, 'OpenAI Codex（订阅）'),
+          find.widgetWithText(Select<String>, 'ChatGPT 订阅'),
         );
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));
@@ -350,7 +350,7 @@ void main() {
       await pumpWorkspace(tester);
       await tester.tap(find.text('添加方案').first);
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(Select<String>, 'OpenAI Codex（订阅）'));
+      await tester.tap(find.widgetWithText(Select<String>, 'ChatGPT 订阅'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.text('Ollama 协议（本地模型）').last);
@@ -460,6 +460,9 @@ void main() {
       expect(state.name.text, isEmpty);
       expect(state.model.text, isEmpty);
       expect(state.codexConnected, isTrue);
+      expect(find.text('ChatGPT 订阅已连接'), findsOneWidget);
+      expect(state.body()['type'], 'codex_app_server');
+      expect(state.body()['codex_bin'], 'codex');
 
       await chooseModel(tester, 'gpt-6.1-sol');
       expect(state.name.text, 'gpt-6.1-sol');
@@ -625,7 +628,7 @@ void main() {
     await tester.pumpAndSettle();
     // a new scheme starts as Codex (no option there); pick a compatible protocol
     expect(find.byKey(const ValueKey('skip-model-probe')), findsNothing);
-    await tester.tap(find.widgetWithText(Select<String>, 'OpenAI Codex（订阅）'));
+    await tester.tap(find.widgetWithText(Select<String>, 'ChatGPT 订阅'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     await tester.tap(find.text('OpenAI 兼容协议').last);

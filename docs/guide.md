@@ -33,7 +33,7 @@
 
 | 服务 | 必填项 | 使用说明 |
 |---|---|---|
-| OpenAI Codex（订阅） | CLI 路径（默认 `codex`）、模型 | 可在界面点「连接订阅」或「检查登录」。模型支持图片时，可在已配对应用中上传截图或图片 |
+| ChatGPT 订阅 | Codex CLI 路径（默认 `codex`）、模型 | 安装 Codex CLI 后，点击「连接订阅」并在浏览器中登录 ChatGPT。模型支持图片时，可在已配对应用中上传截图或图片 |
 | Grok Build（CLI） | CLI 路径（默认 `grok`）、模型 | 先在终端运行 `grok login`，再点「获取模型」。支持客户端工具调用（需 CLI 支持 `--json-schema`） |
 | Antigravity CLI | CLI 路径（默认 `agy`）、模型 | 先在终端运行 `agy` 完成登录，再点「获取模型」。支持客户端工具调用（需 CLI 支持 `--json-schema`） |
 | OpenAI 兼容协议 | API 地址、API 密钥、模型 | 适用于 OpenAI、DeepSeek、通义千问等兼容接口 |

@@ -885,7 +885,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
 
   Future<void> logoutCodex() async {
     if (!await confirm(
-          '断开 Codex 订阅',
+          '断开 ${backend.label}',
           '将退出本机 Codex CLI 的登录状态，其他使用此登录的应用也会受到影响。',
           '断开连接',
           destructive: true,
@@ -1976,10 +1976,10 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                                     Expanded(
                                       child: Text(
                                         codexConnected
-                                            ? '本地 Codex 已连接'
+                                            ? '${backend.label}已连接'
                                             : checkingCodex
-                                            ? '正在检查本机 Codex 登录态…'
-                                            : '本地 Codex 尚未连接',
+                                            ? '正在检查 ${backend.label}的登录状态…'
+                                            : '${backend.label}尚未连接',
                                         style: AppText.sm.copyWith(
                                           color: codexConnected
                                               ? t.successFg

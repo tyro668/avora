@@ -13,7 +13,7 @@ type Adapter struct{ config backend.Config }
 
 func Definition() backend.Definition {
 	return backend.Definition{
-		Type: "codex_app_server", Name: "Codex", Label: "OpenAI Codex（订阅）", Short: "codex", Executable: "codex", LoginCommand: "codex login", Cloud: true,
+		Type: "codex_app_server", Name: "Codex", Label: "ChatGPT 订阅", Short: "codex", Executable: "codex", LoginCommand: "codex login", Cloud: true,
 		DefaultCapabilities: []string{lmbp.ModelCapTools}, TextToolHistory: true, VisionFromCatalog: true, InlineImagesOnly: true,
 		Efforts: []string{"off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}, EffortAliases: map[string]string{"off": "none"}, EffortPassthrough: true, DefaultConcurrency: 1, MaxConcurrency: 1,
 		Validate: func(a *backend.Config, required bool) error {

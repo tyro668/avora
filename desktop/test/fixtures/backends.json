@@ -2,7 +2,7 @@
   {
     "type": "codex_app_server",
     "name": "Codex",
-    "label": "OpenAI Codex（订阅）",
+    "label": "ChatGPT 订阅",
     "short": "codex",
     "aliases": [],
     "executable": "codex",

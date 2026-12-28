@@ -522,10 +522,11 @@ void main() {
       ..status = emptyStatus();
     await pumpApp(t);
     await tap(t, find.byKey(const ValueKey('empty-add-scheme')));
+    expect(find.text('ChatGPT 订阅尚未连接'), findsOneWidget);
     await shot(t, '15_add_scheme_new');
     await tapMenu(t, find.byType(Select<String>).first);
     expect(find.text('Anthropic 兼容协议'), findsWidgets);
-    expect(find.text('OpenAI Codex（订阅）'), findsWidgets);
+    expect(find.text('ChatGPT 订阅'), findsWidgets);
     final triggerRect = t.getRect(find.byType(Select<String>).first);
     final popupRect = t.getRect(
       find.byWidgetPredicate((w) => w is SelectPopup),

@@ -45,10 +45,12 @@ class ProfileWorkspace extends StatefulWidget {
     this.onUsageTap,
     this.onTasksTap,
     this.usage = const {},
+    this.usageError = false,
   });
 
   /// Total tokens of the last 7 days per scheme id (usage_stats by adapter).
   final Map<String, int> usage;
+  final bool usageError;
 
   final NativeApi api;
   final List<Map<String, dynamic>> adapters;
@@ -2230,41 +2232,40 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
     );
   }
 
-  Widget _detailRow(
-    String label,
-    Widget value, {
-    bool divider = true,
-  }) => Container(
-    constraints: const BoxConstraints(minHeight: 40),
-    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-    decoration: divider
-        ? BoxDecoration(border: Border(bottom: BorderSide(color: t.border)))
-        : null,
-    child: Row(
-      children: [
-        SizedBox(
-          width: 148,
-          child: Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AppText.xs.copyWith(color: t.fg3),
+  Widget _detailRow(String label, Widget value, {bool divider = true}) =>
+      Container(
+        constraints: const BoxConstraints(minHeight: 40),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        decoration: divider
+            ? BoxDecoration(
+                border: Border(bottom: BorderSide(color: t.border)),
+              )
+            : null,
+        child: Row(
+          children: [
+            SizedBox(
+              width: 148,
+              child: Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.xs.copyWith(color: t.fg3),
+                ),
+              ),
             ),
-          ),
+            Expanded(
+              child: DefaultTextStyle.merge(
+                style: AppText.sm.copyWith(color: t.fg),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                child: Align(alignment: Alignment.centerLeft, child: value),
+              ),
+            ),
+          ],
         ),
-        Expanded(
-          child: DefaultTextStyle.merge(
-            style: AppText.sm.copyWith(color: t.fg),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            child: Align(alignment: Alignment.centerLeft, child: value),
-          ),
-        ),
-      ],
-    ),
-  );
+      );
 
   Widget _detailMetricCard({
     required IconData icon,
@@ -2509,7 +2510,9 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                 _detailMetricCard(
                   icon: LucideIcons.chartColumn,
                   label: '近 7 天用量',
-                  value: usage == null || usage == 0
+                  value: widget.usageError
+                      ? const Text('查询失败')
+                      : usage == null || usage == 0
                       ? Text(
                           '暂无记录',
                           style: AppText.sm.copyWith(

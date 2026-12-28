@@ -95,6 +95,9 @@ class _HomePageState extends State<HomePage> {
   bool adding = false;
   // Local token usage (last 7 days, by SaaS and model).
   List<Map<String, dynamic>> usage = [];
+  DateTime? usageUpdated;
+  bool usageError = false;
+  int _usageGeneration = 0;
   final Set<VoidCallback> _overlayRelays = {};
 
   NativeApi get api => NativeApi.instance;
@@ -328,10 +331,19 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> loadUsage() async {
+    final generation = ++_usageGeneration;
     try {
       final u = await usageStatsAsync(['adapter'], 7);
-      if (mounted) setState(() => usage = u);
-    } catch (_) {}
+      if (!mounted || generation != _usageGeneration) return;
+      setState(() {
+        usage = u;
+        usageError = false;
+        usageUpdated = DateTime.now();
+      });
+    } catch (_) {
+      if (!mounted || generation != _usageGeneration) return;
+      setState(() => usageError = true);
+    }
   }
 
   String _schemeName(String id) {
@@ -536,19 +548,49 @@ class _HomePageState extends State<HomePage> {
         '${b['adapter'] ?? ''}': ((b['total_tokens'] ?? 0) as num).toInt(),
   };
 
-  Widget usageCard() => UsagePanel(
-    rows: [
-      for (final b in usage)
-        if (_hasScheme('${b['adapter'] ?? ''}'))
-          UsageRow(
-            _schemeName('${b['adapter'] ?? ''}'),
-            ((b['prompt_tokens'] ?? 0) as num).toInt(),
-            ((b['completion_tokens'] ?? 0) as num).toInt(),
-            ((b['total_tokens'] ?? 0) as num).toInt(),
-            type: _schemeType('${b['adapter'] ?? ''}'),
-          ),
-    ],
-  );
+  Widget usageCard() {
+    final last = usageUpdated;
+    final panel = UsagePanel(rows: [for (final b in usage) _usageRowFor(b)]);
+    if (!usageError) return panel;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                last == null
+                    ? '用量查询失败，请重试'
+                    : '刷新失败 · 以下为上次数据（${last.toLocal().toString().split('.').first}）',
+              ),
+            ),
+            const SizedBox(width: 12),
+            AppButton(label: '重试', onPressed: loadUsage),
+          ],
+        ),
+        if (last != null && usage.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          panel,
+        ],
+      ],
+    );
+  }
+
+  UsageRow _usageRowFor(Map<String, dynamic> b) {
+    final id = '${b['adapter'] ?? ''}';
+    final active = _hasScheme(id);
+    final label = active
+        ? _schemeName(id)
+        : (id.isEmpty ? '历史用量（未归类）' : '已删除 · $id');
+    return UsageRow(
+      label,
+      ((b['prompt_tokens'] ?? 0) as num).toInt(),
+      ((b['completion_tokens'] ?? 0) as num).toInt(),
+      ((b['total_tokens'] ?? 0) as num).toInt(),
+      type: active ? _schemeType(id) : null,
+    );
+  }
 
   Future<void> edit([Map<String, dynamic>? existing]) async {
     final changed = await showOverlay<bool>(
@@ -887,7 +929,10 @@ class _HomePageState extends State<HomePage> {
                               ),
                             ),
                           ),
-                          Text(' 后过期', style: AppText.xs.copyWith(color: t.fg2)),
+                          Text(
+                            ' 后过期',
+                            style: AppText.xs.copyWith(color: t.fg2),
+                          ),
                         ],
                       ),
                     ),
@@ -1088,6 +1133,7 @@ class _HomePageState extends State<HomePage> {
                 adapters: adapters,
                 status: status,
                 usage: usageByScheme,
+                usageError: usageError,
                 onConnectionTap: openConnection,
                 onUsageTap: openUsage,
                 onTasksTap: openLiveTasks,
@@ -1850,7 +1896,9 @@ class _StatRow extends StatelessWidget {
       constraints: const BoxConstraints(minHeight: 36),
       padding: const EdgeInsets.symmetric(vertical: 6),
       decoration: divider
-          ? BoxDecoration(border: Border(bottom: BorderSide(color: t.border)))
+          ? BoxDecoration(
+              border: Border(bottom: BorderSide(color: t.border)),
+            )
           : null,
       child: Row(
         children: [
@@ -3020,10 +3068,7 @@ class UsagePanel extends StatelessWidget {
     final outSum = rows.fold<int>(0, (s, r) => s + r.output);
     final total = rows.fold<int>(0, (s, r) => s + r.total);
     const tabular = [FontFeature.tabularFigures()];
-    final head = AppText.xs.copyWith(
-      color: t.fg2,
-      fontWeight: AppText.medium,
-    );
+    final head = AppText.xs.copyWith(color: t.fg2, fontWeight: AppText.medium);
     final cell = AppText.sm.copyWith(color: t.fg, fontFeatures: tabular);
     final mutedNum = AppText.sm.copyWith(color: t.fg2, fontFeatures: tabular);
     final boldNum = cell.copyWith(fontWeight: AppText.semibold);
@@ -3224,7 +3269,9 @@ class UsagePanel extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       decoration: bottomBorder
-          ? BoxDecoration(border: Border(bottom: BorderSide(color: t.border)))
+          ? BoxDecoration(
+              border: Border(bottom: BorderSide(color: t.border)),
+            )
           : null,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,

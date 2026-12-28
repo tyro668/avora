@@ -3,7 +3,7 @@ import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
 import 'package:ffi/ffi.dart';
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show kDebugMode, visibleForTesting;
 
 typedef _NativeCall = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _DartCall = Pointer<Utf8> Function(Pointer<Utf8>);
@@ -15,8 +15,11 @@ class NativeApi {
   static final NativeApi instance = NativeApi._();
 
   static String libraryPath() {
-    final override = Platform.environment['AVORA_NATIVE_LIB'];
-    if (override != null && override.isNotEmpty) return override;
+    // Profile and release always load the packaged library.
+    if (kDebugMode) {
+      final override = Platform.environment['AVORA_NATIVE_LIB'];
+      if (override != null && override.isNotEmpty) return override;
+    }
     final executableDir = File(Platform.resolvedExecutable).parent.path;
     if (Platform.isWindows) return '$executableDir\\avora.dll';
     return '$executableDir/../Frameworks/libavora.dylib';

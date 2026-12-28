@@ -278,6 +278,54 @@ void main() {
     }
   }
 
+  for (final mode in ['mixed', 'history', 'empty', 'error', 'stale']) {
+    testWidgets('usage history, failure and retry: $mode', (t) async {
+      kernel.adapters = [designAdapters().first];
+      var reads = 0;
+      var retry = false;
+      NativeApi.debugTransport = (p) {
+        if (p['action'] != 'usage_stats') return kernel.call(p);
+        reads++;
+        if (!retry && (mode == 'error' || mode == 'stale' && reads > 1)) {
+          throw StateError('simulated query failure');
+        }
+        return {
+          'buckets': [
+            if (mode == 'mixed' || mode == 'stale' || retry)
+              {'adapter': 'codex', 'total_tokens': retry ? 20 : 10},
+            if (mode == 'mixed' || mode == 'history')
+              {'adapter': 'retired', 'total_tokens': 40},
+          ],
+        };
+      };
+      await pumpApp(t);
+      await tap(t, find.text('用量统计'));
+      int total() => t
+          .widget<UsagePanel>(find.byType(UsagePanel))
+          .rows
+          .fold<int>(0, (s, r) => s + r.total);
+      if (mode == 'empty') {
+        expect(find.text('暂无用量记录'), findsOneWidget);
+      } else if (mode == 'error' || mode == 'stale') {
+        expect(find.text('暂无用量记录'), findsNothing);
+        if (mode == 'stale') {
+          expect(find.textContaining('上次数据'), findsOneWidget);
+          expect(total(), 10);
+        } else {
+          expect(find.textContaining('用量查询失败'), findsOneWidget);
+        }
+        retry = true;
+        await tap(t, find.text('重试'));
+        expect(find.text('重试'), findsNothing);
+        expect(total(), 20);
+      } else {
+        expect(find.text('已删除 · retired'), findsOneWidget);
+        expect(total(), mode == 'mixed' ? 50 : 40);
+      }
+      await unmount(t);
+    }, variant: desktop);
+  }
+
   testWidgets('01 main empty', (t) async {
     kernel
       ..adapters = []
@@ -464,7 +512,9 @@ void main() {
     expect(find.text('Anthropic 兼容协议'), findsWidgets);
     expect(find.text('OpenAI Codex（订阅）'), findsWidgets);
     final triggerRect = t.getRect(find.byType(Select<String>).first);
-    final popupRect = t.getRect(find.byWidgetPredicate((w) => w is SelectPopup));
+    final popupRect = t.getRect(
+      find.byWidgetPredicate((w) => w is SelectPopup),
+    );
     expect(popupRect.width, closeTo(triggerRect.width, 2));
     expect(popupRect.left, closeTo(triggerRect.left, 2));
     await shot(t, '15b_add_scheme_service');

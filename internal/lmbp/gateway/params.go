@@ -136,6 +136,37 @@ func stopList(m map[string]any, k string, allowString bool) ([]string, *ParamErr
 // /v1/messages is translated into).
 func ValidateChatParams(m map[string]any) (chatParams, *ParamError) {
 	var p chatParams
+	// §16.5: tolerate neutral defaults and unknown extensions, but do not
+	// claim to implement output controls that are absent from task.run.
+	for _, k := range []string{"response_format", "seed", "parallel_tool_calls", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias", "reasoning_effort", "prediction", "modalities", "audio"} {
+		if !present(m, k) {
+			continue
+		}
+		v := m[k]
+		switch k {
+		case "response_format":
+			if obj, ok := v.(map[string]any); ok && obj["type"] == "text" {
+				continue
+			}
+		case "logprobs":
+			if v == false {
+				continue
+			}
+		case "frequency_penalty", "presence_penalty":
+			if v == float64(0) {
+				continue
+			}
+		case "logit_bias":
+			if obj, ok := v.(map[string]any); ok && len(obj) == 0 {
+				continue
+			}
+		case "modalities":
+			if a, ok := v.([]any); ok && len(a) == 1 && a[0] == "text" {
+				continue
+			}
+		}
+		return p, perr(k, "not supported by this endpoint")
+	}
 	var e *ParamError
 	if s, ok := m["model"].(string); !ok || s == "" {
 		return p, perr("model", "field required (non-empty string)")
@@ -156,6 +187,9 @@ func ValidateChatParams(m map[string]any) (chatParams, *ParamError) {
 	mct, e := positiveInt(m, "max_completion_tokens")
 	if e != nil {
 		return p, e
+	}
+	if mt != 0 && mct != 0 && mt != mct {
+		return p, perr("max_completion_tokens", "conflicts with max_tokens")
 	}
 	p.MaxTokens = mt
 	if mt == 0 {
@@ -317,6 +351,18 @@ func validateOpenAIToolChoice(m map[string]any, names map[string]bool) *ParamErr
 // ValidateAnthropicParams checks a Messages body with Anthropic's names and
 // ranges (temperature 0-1, max_tokens required, stop_sequences array).
 func ValidateAnthropicParams(m map[string]any) *ParamError {
+	for _, k := range []string{"thinking", "top_k", "container", "output_config", "output_format"} {
+		if !present(m, k) {
+			continue
+		}
+		if obj, ok := m[k].(map[string]any); k == "thinking" && ok && obj["type"] == "disabled" {
+			continue
+		}
+		return perr(k, "not supported by this endpoint")
+	}
+	if tc, ok := m["tool_choice"].(map[string]any); ok && present(tc, "disable_parallel_tool_use") {
+		return perr("tool_choice", "disable_parallel_tool_use is not supported")
+	}
 	if s, ok := m["model"].(string); !ok || s == "" {
 		return perr("model", "field required (non-empty string)")
 	}

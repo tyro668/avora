@@ -13,6 +13,7 @@ import asyncio
 import base64
 import binascii
 import datetime
+import hashlib
 import heapq
 import hmac
 import json
@@ -1629,24 +1630,27 @@ class Gateway:
 
     def resolve(self, tenant, user, model):
         ds = self.own_devices(tenant, user)
-        want, bare, dev_id = model, True, ""
-        i = model.find("/")
-        if i > 0 and model.startswith("dev_"):
-            dev_id, want, bare = model[:i], model[i + 1:], False
-        known = up = False
+        # Match the caller's opaque bindings before considering a bare name (§6.6).
+        prefix, sep, suffix = model.partition("/")
+        pinned = sep and prefix and (prefix.startswith("dev_") or any(d["id"] == prefix for d in ds))
+        want = suffix if pinned else model
+        active = up = False
+        match = None
         for d in ds:
-            if d["status"] != "active" or (not bare and d["id"] != dev_id):
+            if d["status"] != "active" or (pinned and d["id"] != prefix):
                 continue
-            known = known or not bare
+            active = True
             s = self.online(d["id"])
-            if s is not None:
-                if want in s.models:
-                    return s, want, "", 0
-                up = True
-        # §6.6: a named device that is online but lacks the model is 404; only an offline one is 503.
-        if known:
-            return (None, "", "MODEL_NOT_FOUND", 404) if up else (None, "", "DEVICE_OFFLINE", 503)
-        if ds and bare and not any(self.online(d["id"]) for d in ds):
+            if s is None:
+                continue
+            up = True
+            if want in s.models:
+                if match is not None:
+                    return None, "", "BAD_REQUEST", 400
+                match = s
+        if match is not None:
+            return match, want, "", 0
+        if active and not up:
             return None, "", "DEVICE_OFFLINE", 503
         return None, "", "MODEL_NOT_FOUND", 404
 
@@ -1677,9 +1681,11 @@ class Gateway:
             out = A.to_openai(r)
         except ValueError as e:
             return err(400, "BAD_REQUEST", str(e))
-        return await self.chat(req, A.canonical_json(out).encode())
+        digest = hashlib.sha256(b"POST /v1/messages\n")
+        digest.update(body)
+        return await self.chat(req, A.canonical_json(out).encode(), messages_hash=digest.hexdigest())
 
-    async def chat(self, req, pre_body=None):
+    async def chat(self, req, pre_body=None, messages_hash=None):
         err = self.err_for(req)
         if req.method != "POST":
             return err(405, "BAD_REQUEST", "POST required")
@@ -1705,7 +1711,7 @@ class Gateway:
         idem_key = req.headers.get("Idempotency-Key", "")
         if idem_key and not L.valid_header(idem_key, 255):
             return err(400, "BAD_REQUEST", "Idempotency-Key must be 1-255 printable ASCII characters")
-        body_hash = L.sha256(body).hex()
+        body_hash = messages_hash or hashlib.sha256(body).hexdigest()
         rec = self.store.get_idempotency(t["id"], user, idem_key) if idem_key else None
         if rec is not None and (rec.get("tenant") != t["id"] or rec.get("owner") != user):
             return err(500, "INTERNAL", "idempotency store returned a foreign record")
@@ -1729,7 +1735,7 @@ class Gateway:
                     return err(400, "BAD_REQUEST", "tool messages need tool_call_id")
         ds, model, code, status = self.resolve(t["id"], user, r["model"])
         if ds is None:
-            return err(status, code, {"DEVICE_OFFLINE": "your device is offline", "MODEL_NOT_FOUND": "model not found on your devices"}[code])
+            return err(status, code, {"BAD_REQUEST": "ambiguous model; use the exact id from /v1/models", "DEVICE_OFFLINE": "your device is offline", "MODEL_NOT_FOUND": "model not found on your devices"}[code])
         run = {"task_id": "", "iat": 0, "device_id": ds.device_id, "model": model}
         blobs = []
         mcaps = ds.model_caps.get(model) or []
@@ -1771,13 +1777,10 @@ class Gateway:
             if params[k] is not None:
                 run[k] = params[k]
         # Per-model parameter support (spec §16.4; see Go gateway.chat): a model
-        # that declares it ("params") gets every other parameter rejected; on
-        # /v1/messages the mandatory max_tokens is dropped instead.
+        # that declares it ("params") gets other parameters rejected on both APIs.
         anthropic = bool(getattr(req, "anthropic", False))
         mc = ds.model_caps.get(model, [])
         if "params" in mc:
-            if run.get("max_tokens") and anthropic and "max_tokens" not in mc:
-                del run["max_tokens"]
             for flag in ("temperature", "top_p", "stop", "max_tokens"):
                 if flag in run and flag not in mc:
                     name = "stop_sequences" if anthropic and flag == "stop" else flag
@@ -1906,10 +1909,8 @@ class Gateway:
             if rec is None or rec["tenant"] != tenant or rec["owner"] != owner:
                 return self.err_for(req)(404, "BAD_REQUEST", "task no longer available")
             t = Task.finished(self, rec, req_model)
-        try:
-            after = max(0, int(req.headers.get("Last-Event-ID", "0") or 0)) if stream else 0
-        except ValueError:
-            after = 0
+        raw = req.headers.get("Last-Event-ID", "")
+        after = int(raw) if stream and re.fullmatch(r"[0-9]{1,16}", raw) and int(raw) < 2**53 else 0
         return await self.serve(req, t, after, stream, {"X-Task-Id": task_id})
 
     async def task_events(self, req):

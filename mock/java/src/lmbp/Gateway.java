@@ -234,7 +234,7 @@ final class Gateway {
     m = EVENTS_RE.matcher(p);
     if (m.matches() && req.method.equals("GET")) { taskEvents(req, res, err, m.group(1)); return; }
     if (p.equals("/v1/models")) { models(req, res, err); return; }
-    if (p.equals("/v1/chat/completions")) { chat(req, res, err, null, false); return; }
+    if (p.equals("/v1/chat/completions")) { chat(req, res, err, null, null); return; }
     if (p.equals("/v1/messages")) { messages(req, res); return; }
     err.send(404, "BAD_REQUEST", "not found");
   }
@@ -833,23 +833,26 @@ final class Gateway {
 
   Resolved resolve(String tenant, String user, String model) {
     List<Store.Device> list = store.listDevices(tenant, user);
-    String want = model, devID = "";
-    boolean bare = true;
+    // Pinned routes take precedence, even for revoked device IDs (§6.6).
     int i = model.indexOf('/');
-    if (i > 0 && model.startsWith("dev_")) { devID = model.substring(0, i); want = model.substring(i + 1); bare = false; }
-    boolean known = false, up = false;
+    String prefix = i > 0 ? model.substring(0, i) : "";
+    boolean pinned = i > 0 && (prefix.startsWith("dev_") || list.stream().anyMatch(d -> prefix.equals(d.id)));
+    String want = pinned ? model.substring(i + 1) : model;
+    boolean active = false, up = false;
+    DState match = null;
     for (Store.Device d : list) {
-      if (!d.status.equals("active") || (!bare && !d.id.equals(devID))) continue;
-      known = known || !bare;
+      if (!d.status.equals("active") || (pinned && !d.id.equals(prefix))) continue;
+      active = true;
       DState s = online(d.id);
-      if (s != null && s.models.contains(want)) return new Resolved(s, want, null, 0);
-      if (s != null) up = true;
+      if (s == null) continue;
+      up = true;
+      if (s.models.contains(want)) {
+        if (match != null) return new Resolved(null, null, "BAD_REQUEST", 400);
+        match = s;
+      }
     }
-    // §6.6: a named device that is online but lacks the model is 404; only an offline one is 503.
-    if (known) return up ? new Resolved(null, null, "MODEL_NOT_FOUND", 404) : new Resolved(null, null, "DEVICE_OFFLINE", 503);
-    boolean anyOnline = false;
-    for (Store.Device d : list) if (online(d.id) != null) anyOnline = true;
-    if (!list.isEmpty() && bare && !anyOnline) return new Resolved(null, null, "DEVICE_OFFLINE", 503);
+    if (match != null) return new Resolved(match, want, null, 0);
+    if (active && !up) return new Resolved(null, null, "DEVICE_OFFLINE", 503);
     return new Resolved(null, null, "MODEL_NOT_FOUND", 404);
   }
 
@@ -859,15 +862,26 @@ final class Gateway {
     if (!req.method.equals("POST")) { err.send(405, "BAD_REQUEST", "POST required"); return; }
     if (tenantAuth(req, err) == null) return;
     if (req.body == null) { err.send(413, "PAYLOAD_TOO_LARGE", "request body too large"); return; }
+    String messagesHash = req.header("idempotency-key").isEmpty() ? "" : messagesHash(req.body);
     Map<String, Object> r = Json.asObj(Json.tryParse(new String(req.body, StandardCharsets.UTF_8)));
     if (r == null) { err.send(400, "BAD_REQUEST", "invalid JSON body"); return; }
     try { Params.validateAnthropicParams(r); } catch (Params.ParamError e) { json(res, 400, Params.paramErrorBody(e, true)); return; }
     Map<String, Object> out;
     try { out = Anthropic.toOpenAI(r); } catch (IllegalArgumentException e) { err.send(400, "BAD_REQUEST", e.getMessage()); return; }
-    chat(req, res, err, Json.bytes(out), true);
+    chat(req, res, err, Json.bytes(out), messagesHash);
   }
 
-  void chat(Http.Req req, Http.Res res, Err err, byte[] preBody, boolean anthropic) {
+  // Compute before translation (and before the request bytes are released).
+  private static String messagesHash(byte[] original) {
+    try {
+      java.security.MessageDigest h = java.security.MessageDigest.getInstance("SHA-256");
+      h.update("POST /v1/messages\n".getBytes(StandardCharsets.US_ASCII));
+      return HexFormat.of().formatHex(h.digest(original));
+    } catch (java.security.NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
+  }
+
+  void chat(Http.Req req, Http.Res res, Err err, byte[] preBody, String messagesHash) {
+    boolean anthropic = preBody != null;
     if (!req.method.equals("POST")) { err.send(405, "BAD_REQUEST", "POST required"); return; }
     Auth a = tenantAuth(req, err);
     if (a == null) return;
@@ -880,7 +894,7 @@ final class Gateway {
     try { params = Params.validateChatParams(r); } catch (Params.ParamError e) { json(res, 400, Params.paramErrorBody(e, anthropic)); return; }
     String idemKey = req.header("idempotency-key");
     if (!idemKey.isEmpty() && !Lmbp.validHeader(idemKey, 255)) { err.send(400, "BAD_REQUEST", "Idempotency-Key must be 1-255 printable ASCII characters"); return; }
-    String bodyHash = HexFormat.of().formatHex(Lmbp.sha256(body));
+    String bodyHash = anthropic ? messagesHash : HexFormat.of().formatHex(Lmbp.sha256(body));
     String tenant = a.t().id(), user = a.user();
     String reqModel = (String) r.get("model");
     boolean stream = Boolean.TRUE.equals(r.get("stream"));
@@ -908,7 +922,7 @@ final class Gateway {
       }
     }
     Resolved rs = resolve(tenant, user, reqModel);
-    if (rs.ds() == null) { err.send(rs.status(), rs.code(), rs.code().equals("DEVICE_OFFLINE") ? "your device is offline" : "model not found on your devices"); return; }
+    if (rs.ds() == null) { err.send(rs.status(), rs.code(), rs.code().equals("BAD_REQUEST") ? "ambiguous model; use the exact id from /v1/models" : rs.code().equals("DEVICE_OFFLINE") ? "your device is offline" : "model not found on your devices"); return; }
     DState ds = rs.ds();
     String model = rs.model();
     Map<String, Object> run = Json.obj("task_id", "", "iat", 0L, "device_id", ds.deviceID, "model", model);
@@ -946,10 +960,8 @@ final class Gateway {
     if (params.topP != null) run.put("top_p", params.topP);
     if (params.stop != null) run.put("stop", params.stop);
     // Per-model parameter support (spec §16.4): a model that declares "params"
-    // gets every other parameter rejected; on /v1/messages the mandatory
-    // max_tokens is dropped instead.
+    // gets other parameters rejected on both APIs.
     if (mc.contains("params")) {
-      if (run.containsKey("max_tokens") && anthropic && !mc.contains("max_tokens")) run.remove("max_tokens");
       for (String flag : new String[] {"temperature", "top_p", "stop", "max_tokens"}) {
         if (run.containsKey(flag) && !mc.contains(flag)) {
           String name = anthropic && flag.equals("stop") ? "stop_sequences" : flag;
@@ -1053,16 +1065,15 @@ final class Gateway {
       if (rec == null || !rec.tenant.equals(tenant) || !rec.owner.equals(owner)) { err.send(404, "BAD_REQUEST", "task no longer available"); return; }
       t = Task.finished(this, rec, reqModel);
     }
-    long after = stream ? Math.max(0L, parseLeadingInt(req.header("last-event-id"))) : 0;
+    long after = stream ? resumeCursor(req.header("last-event-id")) : 0;
     res.setHeader("X-Task-Id", taskID);
     serve(res, t, after, stream, req.abort, anthropic);
   }
 
-  /** parseInt(s, 10) || 0. */
-  static long parseLeadingInt(String s) {
-    Matcher m = Pattern.compile("^\\s*([+-]?\\d{1,15})").matcher(s);
-    if (!m.find()) return 0;
-    return Long.parseLong(m.group(1));
+  static long resumeCursor(String value) {
+    if (value == null || !value.matches("[0-9]{1,16}")) return 0;
+    long n = Long.parseLong(value);
+    return n < (1L << 53) ? n : 0;
   }
 
   void taskEvents(Http.Req req, Http.Res res, Err err, String id) {

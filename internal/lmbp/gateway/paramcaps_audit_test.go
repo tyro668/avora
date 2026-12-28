@@ -4,8 +4,8 @@ package gateway
 // plus one flag per honoured parameter) gets unsupported parameters rejected
 // at the gateway with CAPABILITY_UNSUPPORTED, like tools/images/audio.
 // Undeclared models (no "params") keep the legacy behaviour (forwarded; the
-// device enforces). On /v1/messages max_tokens is mandatory in the API, so a
-// model without max_tokens support gets it dropped (documented), not 400.
+// device enforces). On /v1/messages max_tokens is mandatory in the API, a model
+// without max_tokens support must reject the request before dispatch.
 
 import (
 	"encoding/json"
@@ -64,23 +64,13 @@ func TestParamCapabilities(t *testing.T) {
 			t.Errorf("%s %v: %d %s, want 400 CAPABILITY_UNSUPPORTED naming %s", c.model, c.extra, code, body, c.param)
 		}
 	}
-	// /v1/messages: max_tokens is mandatory there; dropped for a model that cannot honour it.
+	// /v1/messages: max_tokens is mandatory; never silently delete it.
 	r.exec.runs.Range(func(k, _ any) bool { r.exec.runs.Delete(k); return true })
 	code, body := postJSON(t, r.srv.URL+"/v1/messages", map[string]any{"model": "textonly", "max_tokens": 64, "messages": user("hi there")})
-	if code != 200 {
+	if code != 400 || !strings.Contains(body, lmbp.ErrUnsupported) || !strings.Contains(body, "max_tokens") {
 		t.Fatalf("/v1/messages on textonly: %d %s", code, body)
 	}
-	n := 0
-	r.exec.runs.Range(func(_, v any) bool {
-		n++
-		if run := v.(lmbp.TaskRun); run.MaxTokens != 0 {
-			t.Errorf("max_tokens %d was forwarded to a model that declares no max_tokens support", run.MaxTokens)
-		}
-		return true
-	})
-	if n != 1 {
-		t.Errorf("%d runs recorded, want 1", n)
-	}
+	r.exec.runs.Range(func(_, _ any) bool { t.Error("unsupported request dispatched"); return false })
 	code, body = postJSON(t, r.srv.URL+"/v1/messages", map[string]any{"model": "textonly", "max_tokens": 64, "top_p": 0.5, "messages": user("hi")})
 	if code != 400 || !strings.Contains(body, "top_p") {
 		t.Errorf("/v1/messages top_p on textonly: %d %s", code, body)

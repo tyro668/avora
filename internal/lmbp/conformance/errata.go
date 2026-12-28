@@ -147,13 +147,13 @@ func (r *runner) runErrata(ctx context.Context, dev *extDev, full func(string) s
 		return nil
 	}
 	e1 := ign("/v1/chat/completions", map[string]any{"model": full(mPlain), "messages": []any{map[string]any{"role": "user", "content": "x"}},
-		"response_format": map[string]any{"type": "json_object"}, "seed": 7, "logprobs": true, "presence_penalty": 0.5, "user": "u1"}, "response_format", "seed", "logprobs", "presence_penalty", "user")
+		"response_format": map[string]any{"type": "text"}, "seed": nil, "logprobs": false, "presence_penalty": 0, "user": "u1"}, "response_format", "seed", "logprobs", "presence_penalty", "user")
 	var e2 error
 	if r.declares(lmbp.ProfileAnthropic) {
 		e2 = ign("/v1/messages", map[string]any{"model": full(mPlain), "max_tokens": 5, "messages": []any{map[string]any{"role": "user", "content": "x"}},
-			"thinking": map[string]any{"type": "enabled", "budget_tokens": 1024}, "metadata": map[string]any{"user_id": "u1"}, "service_tier": "auto"}, "thinking", "metadata", "service_tier")
+			"thinking": map[string]any{"type": "disabled"}, "metadata": map[string]any{"user_id": "u1"}, "service_tier": "auto"}, "thinking", "metadata", "service_tier")
 	}
-	r.check("E5", "ignored fields (response_format, seed, logprobs, presence_penalty, user; thinking, metadata, service_tier) are accepted and not forwarded",
+	r.check("E5", "neutral defaults and metadata are accepted and not forwarded",
 		want(e1 == nil && e2 == nil, "%v; %v", e1, e2))
 
 	// E6: §14.4 retention. Only when the gateway under test runs with a short

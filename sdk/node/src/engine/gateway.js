@@ -790,20 +790,25 @@ export class Gateway {
 
   resolve(tenant, user, model) {
     const ds = this.ownDevices(tenant, user);
-    let want = model, bare = true, devID = '';
+    // Pinned routes take precedence. Unknown dev_ IDs must not fall back (§6.6).
     const i = model.indexOf('/');
-    if (i > 0 && model.startsWith('dev_')) { devID = model.slice(0, i); want = model.slice(i + 1); bare = false; }
-    let known = false, up = false;
+    const prefix = i > 0 ? model.slice(0, i) : '';
+    const pinned = prefix && (prefix.startsWith('dev_') || ds.some(d => d.id === prefix));
+    const want = pinned ? model.slice(i + 1) : model;
+    let active = false, up = false, match;
     for (const d of ds) {
-      if (d.status !== 'active' || (!bare && d.id !== devID)) continue;
-      known = known || !bare;
+      if (d.status !== 'active' || (pinned && d.id !== prefix)) continue;
+      active = true;
       const s = this.online(d.id);
-      if (s && s.models.includes(want)) return { ds: s, model: want };
-      if (s) up = true;
+      if (!s) continue;
+      up = true;
+      if (s.models.includes(want)) {
+        if (match) return { code: 'BAD_REQUEST', status: 400 };
+        match = s;
+      }
     }
-    // §6.6: a named device that is online but lacks the model is 404; only an offline one is 503.
-    if (known) return up ? { code: 'MODEL_NOT_FOUND', status: 404 } : { code: 'DEVICE_OFFLINE', status: 503 };
-    if (ds.length && bare && !ds.some((d) => this.online(d.id))) return { code: 'DEVICE_OFFLINE', status: 503 };
+    if (match) return { ds: match, model: want };
+    if (active && !up) return { code: 'DEVICE_OFFLINE', status: 503 };
     return { code: 'MODEL_NOT_FOUND', status: 404 };
   }
 
@@ -823,10 +828,11 @@ export class Gateway {
     }
     let out;
     try { out = A.toOpenAI(r); } catch (e) { return err(400, 'BAD_REQUEST', e.message); }
-    return this.chat(req, res, err, Buffer.from(A.canonicalJSON(out)), true);
+    return this.chat(req, res, err, Buffer.from(A.canonicalJSON(out)), true,
+      crypto.createHash('sha256').update('POST /v1/messages\n').update(body).digest('hex'));
   }
 
-  async chat(req, res, err, preBody, anthropic = false) {
+  async chat(req, res, err, preBody, anthropic = false, messagesHash = null) {
     if (req.method !== 'POST') return err(405, 'BAD_REQUEST', 'POST required');
     const a = this.tenantAuth(req, err);
     if (!a) return;
@@ -844,7 +850,7 @@ export class Gateway {
     }
     const idemKey = req.headers['idempotency-key'] || '';
     if (idemKey && !L.validHeader(idemKey, 255)) return err(400, 'BAD_REQUEST', 'Idempotency-Key must be 1-255 printable ASCII characters');
-    const bodyHash = L.sha256(body).toString('hex');
+    const bodyHash = messagesHash ?? L.sha256(body).toString('hex');
     const prior = idemKey ? this.store.getIdempotency(a.t.id, a.user, idemKey) : null;
     if (prior && (prior.tenant !== a.t.id || prior.owner !== a.user)) return err(500, 'INTERNAL', 'idempotency store returned a foreign record');
     if (prior) {
@@ -864,7 +870,7 @@ export class Gateway {
       }
     }
     const rs = this.resolve(a.t.id, a.user, r.model);
-    if (!rs.ds) return err(rs.status, rs.code, { DEVICE_OFFLINE: 'your device is offline', MODEL_NOT_FOUND: 'model not found on your devices' }[rs.code]);
+    if (!rs.ds) return err(rs.status, rs.code, { BAD_REQUEST: 'ambiguous model; use the exact id from /v1/models', DEVICE_OFFLINE: 'your device is offline', MODEL_NOT_FOUND: 'model not found on your devices' }[rs.code]);
     const { ds, model } = rs;
     const run = { task_id: '', iat: 0, device_id: ds.deviceID, model };
     let blobs = [];
@@ -896,11 +902,9 @@ export class Gateway {
     if (params.top_p !== undefined) run.top_p = params.top_p;
     if (params.stop !== undefined) run.stop = params.stop;
     // Per-model parameter support (spec §16.4; see Go gateway.chat): a model
-    // that declares it ("params") gets every other parameter rejected; on
-    // /v1/messages the mandatory max_tokens is dropped instead.
+    // that declares it ("params") gets other parameters rejected on both APIs.
     const mc = ds.modelCaps[model] || [];
     if (mc.includes('params')) {
-      if (run.max_tokens && anthropic && !mc.includes('max_tokens')) delete run.max_tokens;
       for (const flag of ['temperature', 'top_p', 'stop', 'max_tokens']) {
         if (run[flag] !== undefined && !mc.includes(flag)) {
           const name = anthropic && flag === 'stop' ? 'stop_sequences' : flag;
@@ -1016,7 +1020,8 @@ export class Gateway {
       if (!rec || rec.tenant !== tenant || rec.owner !== owner) return err(404, 'BAD_REQUEST', 'task no longer available');
       t = Task.finished(this, rec, reqModel);
     }
-    const after = stream ? Math.max(0, parseInt(req.headers['last-event-id'] || '0', 10) || 0) : 0;
+    const cursor = req.headers['last-event-id'] || '';
+    const after = stream && /^[0-9]{1,16}$/.test(cursor) && Number.isSafeInteger(+cursor) ? +cursor : 0;
     const abort = new AbortController();
     res.on('close', () => abort.abort());
     res.setHeader('X-Task-Id', taskID);

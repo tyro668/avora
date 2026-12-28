@@ -19,7 +19,9 @@ class LMBPAPIError(Exception):
 def _error(status: int, v: Any) -> LMBPAPIError:
     e = (v or {}).get("error") if isinstance(v, dict) else None
     e = e if isinstance(e, dict) else {}
-    return LMBPAPIError(status, e.get("code") or e.get("lmbp_code") or "ERROR", e.get("message") or (v or {}).get("detail", "request failed") if isinstance(v, dict) else "request failed", v)
+    problem = v if isinstance(v, dict) else {}
+    return LMBPAPIError(status, e.get("code") or e.get("lmbp_code") or problem.get("code") or "ERROR",
+                        e.get("message") or problem.get("detail") or "request failed", v)
 
 
 class IncompleteStreamError(Exception):

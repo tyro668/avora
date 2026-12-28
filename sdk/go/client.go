@@ -176,11 +176,15 @@ func (c *Client) do(ctx context.Context, method, path string, body any, o callOp
 				Message  string `json:"message"`
 			} `json:"error"`
 			Detail string `json:"detail"`
+			Code   string `json:"code"` // RFC 9457 task-events error
 		}
 		_ = json.Unmarshal(b, &e)
 		code := e.Error.Code
 		if code == "" {
 			code = e.Error.LMBPCode
+		}
+		if code == "" {
+			code = e.Code
 		}
 		msg := e.Error.Message
 		if msg == "" {

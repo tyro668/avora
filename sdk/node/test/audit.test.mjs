@@ -99,6 +99,9 @@ test('client stream exposes lastEventId/taskId and resumes after the cursor', as
     assert.equal(replay, text);
     assert.equal(again.taskId, st.taskId);
     await assert.rejects(c.chat.completions.create(req, { idempotencyKey: 'k-1' }), (e) => e.code === 'IDEMPOTENCY_KEY_REUSED');
+    await assert.rejects(async () => {
+      for await (const _ of c.chat.completions.resume('missing')) assert.fail('unexpected stream');
+    }, { status: 404, code: 'BAD_REQUEST' });
     for await (const _ of c.chat.completions.resume(st.taskId, '999')) assert.fail('events after the terminal one');
   } finally { ws.close(); await s.close(); }
 });

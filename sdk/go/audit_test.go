@@ -38,6 +38,10 @@ func TestClientIdempotencyCursorResume(t *testing.T) {
 	r.pair(t, "u1")
 	c, _ := r.srv.Client("acme", "u1")
 	ctx := context.Background()
+	var apiErr *lmbpserver.APIError
+	if _, err := c.ResumeChatCompletionStream(ctx, "missing", ""); !errors.As(err, &apiErr) || apiErr.Code != "BAD_REQUEST" || apiErr.Status != 404 {
+		t.Fatalf("problem details: %v", err)
+	}
 	req := lmbpserver.ChatRequest{Model: "m1", Messages: []lmbpserver.ChatMessage{{Role: "user", Content: lmbpserver.Text("hello")}}}
 	st, err := c.ChatCompletionStream(ctx, req, lmbpserver.WithIdempotencyKey("k-1"))
 	if err != nil {

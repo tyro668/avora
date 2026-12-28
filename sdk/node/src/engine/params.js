@@ -69,6 +69,18 @@ function stopList(m, k, allowString) {
 
 /** validateChatParams checks an OpenAI chat body; returns normalized sampling params or throws ParamError. */
 export function validateChatParams(m) {
+  // §16.5: tolerate neutral defaults, not unimplemented output controls.
+  for (const k of ['response_format', 'seed', 'parallel_tool_calls', 'logprobs', 'top_logprobs',
+    'frequency_penalty', 'presence_penalty', 'logit_bias', 'reasoning_effort', 'prediction', 'modalities', 'audio']) {
+    if (!present(m, k)) continue;
+    const v = m[k];
+    if (k === 'response_format' && v.type === 'text') continue;
+    if (k === 'logprobs' && v === false) continue;
+    if ((k === 'frequency_penalty' || k === 'presence_penalty') && v === 0) continue;
+    if (k === 'logit_bias' && typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length) continue;
+    if (k === 'modalities' && Array.isArray(v) && v.length === 1 && v[0] === 'text') continue;
+    throw perr(k, 'not supported by this endpoint');
+  }
   if (typeof m.model !== 'string' || !m.model) throw perr('model', 'field required (non-empty string)');
   boolean(m, 'stream');
   const p = {};
@@ -76,6 +88,7 @@ export function validateChatParams(m) {
   p.top_p = numberIn(m, 'top_p', 0, 1);
   const mt = positiveInt(m, 'max_tokens');
   const mct = positiveInt(m, 'max_completion_tokens');
+  if (mt && mct && mt !== mct) throw perr('max_completion_tokens', 'conflicts with max_tokens');
   p.max_tokens = mt || mct;
   if (present(m, 'n')) {
     if (typeof m.n !== 'number' || !Number.isInteger(m.n)) throw perr('n', 'must be an integer');
@@ -142,6 +155,11 @@ function validateOpenAIToolChoice(m, names) {
 
 /** validateAnthropicParams checks a Messages body with Anthropic's names and ranges; throws ParamError. */
 export function validateAnthropicParams(m) {
+  for (const k of ['thinking', 'top_k', 'container', 'output_config', 'output_format']) {
+    if (!present(m, k) || (k === 'thinking' && m[k].type === 'disabled')) continue;
+    throw perr(k, 'not supported by this endpoint');
+  }
+  if (m.tool_choice?.disable_parallel_tool_use != null) throw perr('tool_choice', 'disable_parallel_tool_use is not supported');
   if (typeof m.model !== 'string' || !m.model) throw perr('model', 'field required (non-empty string)');
   if (!present(m, 'max_tokens')) throw perr('max_tokens', 'field required (positive integer)');
   positiveInt(m, 'max_tokens');

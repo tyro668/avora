@@ -99,6 +99,12 @@ async def test_client_cursor_resume_idempotency(serve_app):
             raise AssertionError("key reuse with another body accepted")
         except LMBPAPIError as e:
             assert e.code == "IDEMPOTENCY_KEY_REUSED"
+        try:
+            async for _ in c.chat.completions.resume("missing", ""):
+                raise AssertionError("unexpected stream")
+            raise AssertionError("missing task was not rejected")
+        except LMBPAPIError as e:
+            assert e.status == 404 and e.code == "BAD_REQUEST"
         async for _ in c.chat.completions.resume(st.task_id, "999"):
             raise AssertionError("events after the terminal one")
         await ws.close()

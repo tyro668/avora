@@ -1390,6 +1390,227 @@
    "status": 400,
    "code": "BAD_REQUEST",
    "param": "messages"
+  },
+  {
+   "name": "chat rejects unsupported response_format",
+   "endpoint": "chat",
+   "set": {
+    "response_format": {
+     "type": "json_object"
+    }
+   },
+   "status": 400,
+   "code": "BAD_REQUEST",
+   "param": "response_format"
+  },
+  {
+   "name": "chat rejects unsupported seed",
+   "endpoint": "chat",
+   "set": {
+    "seed": 0
+   },
+   "status": 400,
+   "code": "BAD_REQUEST",
+   "param": "seed"
+  },
+  {
+   "name": "chat rejects unsupported parallel_tool_calls",
+   "endpoint": "chat",
+   "set": {
+    "parallel_tool_calls": false
+   },
+   "status": 400,
+   "code": "BAD_REQUEST",
+   "param": "parallel_tool_calls"
+  },
+  {
+   "name": "chat rejects unsupported logprobs",
+   "endpoint": "chat",
+   "set": {
+    "logprobs": true
+   },
+   "status": 400,
+   "code": "BAD_REQUEST",
+   "param": "logprobs"
+  },
+  {
+   "name": "chat rejects unsupported top_logprobs",
+   "endpoint": "chat",
+   "set": {
+    "top_logprobs": 2
+   },
+   "status": 400,
+   "code": "BAD_REQUEST",
+   "param": "top_logprobs"
+  },
+  {
+   "name": "chat rejects unsupported presence_penalty",
+   "endpoint": "chat",
+   "set": {
+    "presence_penalty": -0.5
+   },
+   "status": 400,
+   "code": "BAD_REQUEST",
+   "param": "presence_penalty"
+  },
+  {
+   "name": "chat rejects unsupported frequency_penalty",
+   "endpoint": "chat",
+   "set": {
+    "frequency_penalty": 0.5
+   },
+   "status": 400,
+   "code": "BAD_REQUEST",
+   "param": "frequency_penalty"
+  },
+  {
+   "name": "chat rejects unsupported logit_bias",
+   "endpoint": "chat",
+   "set": {
+    "logit_bias": {
+     "3": 12
+    }
+   },
+   "status": 400,
+   "code": "BAD_REQUEST",
+   "param": "logit_bias"
+  },
+  {
+   "name": "chat rejects unsupported reasoning_effort",
+   "endpoint": "chat",
+   "set": {
+    "reasoning_effort": "high"
+   },
+   "status": 400,
+   "code": "BAD_REQUEST",
+   "param": "reasoning_effort"
+  },
+  {
+   "name": "messages rejects unsupported thinking",
+   "endpoint": "messages",
+   "set": {
+    "thinking": {
+     "type": "enabled",
+     "budget_tokens": 8
+    }
+   },
+   "status": 400,
+   "code": "BAD_REQUEST",
+   "param": "thinking"
+  },
+  {
+   "name": "messages rejects unsupported top_k",
+   "endpoint": "messages",
+   "set": {
+    "top_k": 3
+   },
+   "status": 400,
+   "code": "BAD_REQUEST",
+   "param": "top_k"
+  },
+  {
+   "name": "messages rejects unsupported container",
+   "endpoint": "messages",
+   "set": {
+    "container": "test"
+   },
+   "status": 400,
+   "code": "BAD_REQUEST",
+   "param": "container"
+  },
+  {
+   "name": "messages rejects unsupported output_config",
+   "endpoint": "messages",
+   "set": {
+    "output_config": {
+     "effort": "high"
+    }
+   },
+   "status": 400,
+   "code": "BAD_REQUEST",
+   "param": "output_config"
+  },
+  {
+   "name": "messages rejects unsupported output_format",
+   "endpoint": "messages",
+   "set": {
+    "output_format": {
+     "type": "json_schema"
+    }
+   },
+   "status": 400,
+   "code": "BAD_REQUEST",
+   "param": "output_format"
+  },
+  {
+   "name": "chat rejects conflicting max_completion_tokens",
+   "endpoint": "chat",
+   "set": {
+    "max_tokens": 2,
+    "max_completion_tokens": 99
+   },
+   "status": 400,
+   "code": "BAD_REQUEST",
+   "param": "max_completion_tokens"
+  },
+  {
+   "name": "messages rejects conflicting tool_choice",
+   "endpoint": "messages",
+   "set": {
+    "tool_choice": {
+     "type": "auto",
+     "disable_parallel_tool_use": true
+    }
+   },
+   "status": 400,
+   "code": "BAD_REQUEST",
+   "param": "tool_choice"
+  },
+  {
+   "name": "chat tolerates neutral settings and unknown extensions",
+   "endpoint": "chat",
+   "set": {
+    "response_format": {
+     "type": "text"
+    },
+    "logprobs": false,
+    "logit_bias": {},
+    "frequency_penalty": 0,
+    "presence_penalty": 0,
+    "seed": null,
+    "metadata": {},
+    "future_option": 4
+   },
+   "status": 200,
+   "run_absent": [
+    "response_format",
+    "logprobs",
+    "logit_bias",
+    "frequency_penalty",
+    "presence_penalty",
+    "seed",
+    "metadata",
+    "future_option"
+   ]
+  },
+  {
+   "name": "messages tolerates neutral settings and unknown extensions",
+   "endpoint": "messages",
+   "set": {
+    "thinking": {
+     "type": "disabled"
+    },
+    "metadata": {},
+    "future_option": 4,
+    "top_k": null
+   },
+   "status": 200,
+   "run_absent": [
+    "thinking",
+    "metadata",
+    "future_option",
+    "top_k"
+   ]
   }
  ]
 }

@@ -292,7 +292,7 @@ func (g *Gateway) messages(w http.ResponseWriter, r *http.Request) {
 	r2 := r.Clone(r.Context())
 	r2.Body = io.NopCloser(bytes.NewReader(nb))
 	r2.ContentLength = int64(len(nb))
-	g.chat(aw, r2)
+	g.handleChat(aw, r2, body)
 }
 
 // serveAnthropic renders a task's events as an Anthropic Messages response.

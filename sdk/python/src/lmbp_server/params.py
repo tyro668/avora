@@ -108,6 +108,21 @@ def _stop_list(m, k, allow_string):
 
 def validate_chat_params(m: dict) -> dict:
     """Check an OpenAI chat body; return normalized sampling params or raise ParamError."""
+    # §16.5: tolerate neutral defaults, not unimplemented output controls.
+    for k in ("response_format", "seed", "parallel_tool_calls", "logprobs", "top_logprobs", "frequency_penalty",
+              "presence_penalty", "logit_bias", "reasoning_effort", "prediction", "modalities", "audio"):
+        if not _present(m, k):
+            continue
+        v = m[k]
+        if k == "response_format" and isinstance(v, dict) and v.get("type") == "text":
+            continue
+        if k == "logprobs" and v is False:
+            continue
+        if k in ("frequency_penalty", "presence_penalty") and not isinstance(v, bool) and v == 0:
+            continue
+        if (k == "logit_bias" and v == {}) or (k == "modalities" and v == ["text"]):
+            continue
+        raise _perr(k, "not supported by this endpoint")
     if not isinstance(m.get("model"), str) or not m["model"]:
         raise _perr("model", "field required (non-empty string)")
     _boolean(m, "stream")
@@ -116,6 +131,8 @@ def validate_chat_params(m: dict) -> dict:
     p["top_p"] = _number_in(m, "top_p", 0, 1)
     mt = _positive_int(m, "max_tokens")
     mct = _positive_int(m, "max_completion_tokens")
+    if mt and mct and mt != mct:
+        raise _perr("max_completion_tokens", "conflicts with max_tokens")
     p["max_tokens"] = mt or mct
     if _present(m, "n"):
         if not _int(m["n"]):
@@ -211,6 +228,14 @@ def _openai_tool_choice(m, names):
 
 def validate_anthropic_params(m: dict) -> None:
     """Check a Messages body with Anthropic's names and ranges; raise ParamError."""
+    for k in ("thinking", "top_k", "container", "output_config", "output_format"):
+        if not _present(m, k):
+            continue
+        if k == "thinking" and isinstance(m[k], dict) and m[k].get("type") == "disabled":
+            continue
+        raise _perr(k, "not supported by this endpoint")
+    if isinstance(m.get("tool_choice"), dict) and _present(m["tool_choice"], "disable_parallel_tool_use"):
+        raise _perr("tool_choice", "disable_parallel_tool_use is not supported")
     if not isinstance(m.get("model"), str) or not m["model"]:
         raise _perr("model", "field required (non-empty string)")
     if not _present(m, "max_tokens"):

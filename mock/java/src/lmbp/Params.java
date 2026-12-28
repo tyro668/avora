@@ -77,6 +77,18 @@ final class Params {
   static final class Sampling { Object temperature, topP; long maxTokens; List<Object> stop; }
 
   static Sampling validateChatParams(Map<String, Object> m) {
+    // §16.5: tolerate neutral defaults, not unimplemented output controls.
+    for (String key : List.of("response_format", "seed", "parallel_tool_calls", "logprobs", "top_logprobs",
+        "frequency_penalty", "presence_penalty", "logit_bias", "reasoning_effort", "prediction", "modalities", "audio")) {
+      if (!present(m, key)) continue;
+      Object v = m.get(key);
+      if (key.equals("response_format") && v instanceof Map<?, ?> o && "text".equals(o.get("type"))) continue;
+      if (key.equals("logprobs") && Boolean.FALSE.equals(v)) continue;
+      if ((key.equals("frequency_penalty") || key.equals("presence_penalty")) && v instanceof Number n && n.doubleValue() == 0) continue;
+      if (key.equals("logit_bias") && v instanceof Map<?, ?> o && o.isEmpty()) continue;
+      if (key.equals("modalities") && List.of("text").equals(v)) continue;
+      throw perr(key, "not supported by this endpoint");
+    }
     if (!(m.get("model") instanceof String s) || s.isEmpty()) throw perr("model", "field required (non-empty string)");
     bool(m, "stream");
     Sampling p = new Sampling();
@@ -84,6 +96,7 @@ final class Params {
     p.topP = numberIn(m, "top_p", 0, 1);
     long mt = positiveInt(m, "max_tokens");
     long mct = positiveInt(m, "max_completion_tokens");
+    if (mt != 0 && mct != 0 && mt != mct) throw perr("max_completion_tokens", "conflicts with max_tokens");
     p.maxTokens = mt != 0 ? mt : mct;
     if (present(m, "n")) {
       if (!Json.isInteger(m.get("n"))) throw perr("n", "must be an integer");
@@ -156,6 +169,13 @@ final class Params {
   }
 
   static void validateAnthropicParams(Map<String, Object> m) {
+    for (String key : List.of("thinking", "top_k", "container", "output_config", "output_format")) {
+      if (!present(m, key)) continue;
+      if (key.equals("thinking") && m.get(key) instanceof Map<?, ?> o && "disabled".equals(o.get("type"))) continue;
+      throw perr(key, "not supported by this endpoint");
+    }
+    if (m.get("tool_choice") instanceof Map<?, ?> tc && tc.get("disable_parallel_tool_use") != null)
+      throw perr("tool_choice", "disable_parallel_tool_use is not supported");
     if (!(m.get("model") instanceof String s) || s.isEmpty()) throw perr("model", "field required (non-empty string)");
     if (!present(m, "max_tokens")) throw perr("max_tokens", "field required (positive integer)");
     positiveInt(m, "max_tokens");

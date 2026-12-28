@@ -1,7 +1,6 @@
 package conformance
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,8 +15,7 @@ const mParamCaps = "conf-params-temperature"
 
 // Z8d: a model that declares its parameter support gets every undeclared
 // parameter rejected with 400 CAPABILITY_UNSUPPORTED before any task.run is
-// sent; declared ones are forwarded; on /v1/messages the mandatory
-// max_tokens is dropped for a model without max_tokens support.
+// sent; declared ones are forwarded. Messages requires max_tokens support.
 func (r *runner) auditParamCaps(ctx context.Context, dev *extDev, model string) {
 	try := func(endpoint string, body map[string]any) (int, string, map[string]any) {
 		cc, cancel := context.WithTimeout(ctx, r.cfg.Timeout)
@@ -41,15 +39,8 @@ func (r *runner) auditParamCaps(ctx context.Context, dev *extDev, model string) 
 		for {
 			select {
 			case x := <-ch:
-				if endpoint == "messages" {
-					// Anthropic error shape carries no LMBP code: require
-					// invalid_request_error naming the unsupported parameter.
-					if anthErrType(x.b) == "invalid_request_error" && bytes.Contains(x.b, []byte("does not support the")) {
-						return x.st, lmbp.ErrUnsupported, run
-					}
-					return x.st, anthErrType(x.b), run
-				}
-				return x.st, errCode(x.b), run
+				code, _ := errCodeParam(x.b)
+				return x.st, code, run
 			case f := <-dev.frames:
 				if f.Type != lmbp.TypeTaskRun {
 					continue
@@ -78,7 +69,7 @@ func (r *runner) auditParamCaps(ctx context.Context, dev *extDev, model string) 
 		{"chat", "max_tokens", map[string]any{"max_tokens": 10}, false},
 		{"messages", "top_p", map[string]any{"max_tokens": 16, "top_p": 0.5}, false},
 		{"messages", "stop_sequences", map[string]any{"max_tokens": 16, "stop_sequences": []any{"END"}}, false},
-		{"messages", "max_tokens (mandatory, dropped)", map[string]any{"max_tokens": 16}, true},
+		{"messages", "max_tokens", map[string]any{"max_tokens": 16}, false},
 	} {
 		if c.endpoint == "messages" && !r.declares(lmbp.ProfileAnthropic) {
 			continue
@@ -92,14 +83,12 @@ func (r *runner) auditParamCaps(ctx context.Context, dev *extDev, model string) 
 		switch {
 		case c.ok && (st != 200 || run == nil):
 			fails = append(fails, fmt.Sprintf("%s: %d %s, task.run seen %v (want accepted)", name, st, code, run != nil))
-		case c.ok && c.endpoint == "messages" && run["max_tokens"] != nil:
-			fails = append(fails, fmt.Sprintf("%s: task.run max_tokens = %v, want absent", name, run["max_tokens"]))
 		case !c.ok && (st != 400 || code != lmbp.ErrUnsupported):
 			fails = append(fails, fmt.Sprintf("%s: %d %s (want 400 %s)", name, st, code, lmbp.ErrUnsupported))
 		case !c.ok && run != nil:
 			fails = append(fails, name+": rejected but task.run reached the device")
 		}
 	}
-	r.check("Z8d", "a model declaring its parameter support (\"params\" + flags) gets undeclared temperature/top_p/stop/max_tokens rejected with 400 CAPABILITY_UNSUPPORTED before task.run; on /v1/messages the mandatory max_tokens is dropped",
+	r.check("Z8d", "a model declaring its parameter support (\"params\" + flags) gets undeclared temperature/top_p/stop/max_tokens rejected with 400 CAPABILITY_UNSUPPORTED before task.run, including mandatory max_tokens on /v1/messages",
 		want(len(fails) == 0, "%s", strings.Join(fails, "; ")))
 }

@@ -141,6 +141,11 @@ class EngineTest {
     e = assertThrows(LmbpApiException.class, () -> c.call(req("dev_x/tiny")));
     assertEquals(404, e.status());
     assertEquals("MODEL_NOT_FOUND", e.code());
+    e = assertThrows(LmbpApiException.class, () -> {
+      try (LmbpStream missing = c.resume("missing", "")) { missing.hasNext(); }
+    });
+    assertEquals(404, e.status());
+    assertEquals("BAD_REQUEST", e.code());
     LmbpStream st = c.stream(bad);
     e = assertThrows(LmbpApiException.class, st::hasNext);
     assertEquals(400, e.status());

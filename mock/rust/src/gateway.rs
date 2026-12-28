@@ -1649,35 +1649,26 @@ fn models(g: &mut Guard, req: &Req, res: &mut Res, mode: Mode) {
 
 fn resolve(g: &Guard, tenant: &str, user: &str, model: &str) -> Result<(u64, String), (&'static str, u16)> {
     let list = g.store.list_devices(tenant, Some(user));
-    let (mut want, mut dev_id, mut bare) = (model.to_string(), String::new(), true);
-    if let Some(i) = model.find('/') {
-        if i > 0 && model.starts_with("dev_") {
-            dev_id = model[..i].into();
-            want = model[i + 1..].into();
-            bare = false;
-        }
-    }
-    let (mut known, mut up) = (false, false);
+    let pinned = model.split_once('/').filter(|(prefix, _)| {
+        !prefix.is_empty() && (prefix.starts_with("dev_") || list.iter().any(|d| d.id == *prefix))
+    });
+    let want = pinned.map_or(model, |(_, suffix)| suffix);
+    let (mut active, mut up, mut found) = (false, false, None);
     for d in &list {
-        if d.status != "active" || (!bare && d.id != dev_id) {
+        if d.status != "active" || pinned.is_some_and(|(prefix, _)| d.id != prefix) {
             continue;
         }
-        known = known || !bare;
+        active = true;
         if let Some(h) = g.online(&d.id) {
-            if g.dstates[&h].models.iter().any(|m| m.as_str() == Some(want.as_str())) {
-                return Ok((h, want));
-            }
             up = true;
+            if g.dstates[&h].models.iter().any(|m| m.as_str() == Some(want)) {
+                if found.is_some() { return Err(("BAD_REQUEST", 400)); }
+                found = Some(h);
+            }
         }
     }
-    // §6.6: a named device that is online but lacks the model is 404; only an offline one is 503.
-    if known {
-        return Err(if up { ("MODEL_NOT_FOUND", 404) } else { ("DEVICE_OFFLINE", 503) });
-    }
-    let any_online = list.iter().any(|d| g.online(&d.id).is_some());
-    if !list.is_empty() && bare && !any_online {
-        return Err(("DEVICE_OFFLINE", 503));
-    }
+    if let Some(h) = found { return Ok((h, want.to_string())); }
+    if active && !up { return Err(("DEVICE_OFFLINE", 503)); }
     Err(("MODEL_NOT_FOUND", 404))
 }
 
@@ -1730,7 +1721,15 @@ fn chat(g: &mut Guard, req: &Req, res: &mut Res, mode: Mode, pre_body: Option<Ve
     if !idem_key.is_empty() && !lmbp::valid_header(&idem_key, 255) {
         return send_err(g, res, mode, 400, "BAD_REQUEST", "Idempotency-Key must be 1-255 printable ASCII characters");
     }
-    let body_hash = lmbp::hex(&lmbp::sha256(&body));
+    let body_hash = if anthropic {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(b"POST /v1/messages\n");
+        hash.update(req.body.as_deref().unwrap_or_default());
+        lmbp::hex(&hash.finalize())
+    } else {
+        lmbp::hex(&lmbp::sha256(&body))
+    };
     let (tenant, user) = (a.tenant.clone(), a.user.clone());
     let req_model = r["model"].as_str().unwrap().to_string();
     let stream = r.get("stream") == Some(&Value::Bool(true));
@@ -1769,7 +1768,11 @@ fn chat(g: &mut Guard, req: &Req, res: &mut Res, mode: Mode, pre_body: Option<Ve
     let (dsh, model) = match resolve(g, &tenant, &user, &req_model) {
         Ok(x) => x,
         Err((code, status)) => {
-            return send_err(g, res, mode, status, code, if code == "DEVICE_OFFLINE" { "your device is offline" } else { "model not found on your devices" });
+            return send_err(g, res, mode, status, code, match code {
+                "BAD_REQUEST" => "ambiguous model; use the exact id from /v1/models",
+                "DEVICE_OFFLINE" => "your device is offline",
+                _ => "model not found on your devices",
+            });
         }
     };
     let dev_id = g.dstates[&dsh].device_id.clone();
@@ -1842,11 +1845,8 @@ fn chat(g: &mut Guard, req: &Req, res: &mut Res, mode: Mode, pre_body: Option<Ve
         rm.insert("stop".into(), Value::Array(s.clone()));
     }
     // Per-model parameter support (spec §16.4): a model that declares "params" gets every
-    // other parameter rejected; on /v1/messages the mandatory max_tokens is dropped instead.
+    // other parameter rejected on both APIs.
     if mch("params") {
-        if rm.contains_key("max_tokens") && anthropic && !mch("max_tokens") {
-            rm.remove("max_tokens");
-        }
         for flag in ["temperature", "top_p", "stop", "max_tokens"] {
             if rm.contains_key(flag) && !mch(flag) {
                 let name = if anthropic && flag == "stop" { "stop_sequences" } else { flag };
@@ -1993,21 +1993,14 @@ fn reattach(g: &mut Guard, req: &Req, res: &mut Res, mode: Mode, tenant: &str, o
             task_finished(g, task_id, req_model)
         }
     };
-    let after = if stream { parse_leading_int(req.header("last-event-id")).max(0) } else { 0 };
+    let after = if stream { resume_cursor(req.header("last-event-id")) } else { 0 };
     res.set_header("X-Task-Id", task_id);
     serve(g, res, tk, after, stream, &req.abort, anthropic);
 }
 
-/// parseInt(s, 10) || 0.
-fn parse_leading_int(s: &str) -> i64 {
-    let t = s.trim_start();
-    let (sign, rest) = match t.as_bytes().first() {
-        Some(b'-') => (-1, &t[1..]),
-        Some(b'+') => (1, &t[1..]),
-        _ => (1, t),
-    };
-    let d: String = rest.chars().take_while(|c| c.is_ascii_digit()).take(15).collect();
-    d.parse::<i64>().map(|n| n * sign).unwrap_or(0)
+fn resume_cursor(raw: &str) -> i64 {
+    if raw.len() > 16 || !raw.bytes().all(|b| b.is_ascii_digit()) { return 0; }
+    raw.parse::<i64>().ok().filter(|n| *n < (1 << 53)).unwrap_or(0)
 }
 
 fn task_events(g: &mut Guard, req: &Req, res: &mut Res, mode: Mode, id: &str) {

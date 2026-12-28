@@ -61,40 +61,55 @@ func (g *Gateway) resolve(ctx context.Context, tenant, user, model string) (*dst
 	if err != nil {
 		return nil, "", lmbp.ErrInternal, 500
 	}
-	want, bare := model, true
-	devID := ""
-	if i := strings.Index(model, "/"); i > 0 && strings.HasPrefix(model, "dev_") {
-		devID, want, bare = model[:i], model[i+1:], false
+	// Device IDs are opaque. Disambiguate against this caller's bindings,
+	// including revoked ones. Reserved dev_ routes never fall back to a
+	// bare name, even when the original device record has been removed.
+	prefix, suffix, slash := strings.Cut(model, "/")
+	if slash && prefix != "" {
+		for _, d := range ds {
+			if d.ID != prefix {
+				continue
+			}
+			if d.Status != "active" {
+				return nil, "", lmbp.ErrModelNotFound, 404
+			}
+			s := g.online(d.ID)
+			if s == nil {
+				return nil, "", lmbp.ErrDeviceOffline, 503
+			}
+			if !contains(s.modelList(), suffix) {
+				return nil, "", lmbp.ErrModelNotFound, 404
+			}
+			return s, suffix, "", 0
+		}
+		if strings.HasPrefix(prefix, "dev_") {
+			return nil, "", lmbp.ErrModelNotFound, 404
+		}
 	}
-	known, up := false, false
+	active, up := false, false
+	var match *dstate
 	for _, d := range ds {
-		if d.Status != "active" || (!bare && d.ID != devID) {
+		if d.Status != "active" {
 			continue
 		}
-		known = known || !bare
-		if s := g.online(d.ID); s != nil {
-			if contains(s.modelList(), want) {
-				return s, want, "", 0
+		active = true
+		s := g.online(d.ID)
+		if s == nil {
+			continue
+		}
+		up = true
+		if contains(s.modelList(), model) {
+			if match != nil {
+				return nil, "", lmbp.ErrBadRequest, 400
 			}
-			up = true
+			match = s
 		}
 	}
-	// §6.6: a named device that is online but does not declare the model is
-	// MODEL_NOT_FOUND (404, not retryable); only an offline one is 503.
-	if known && !up {
+	if match != nil {
+		return match, model, "", 0
+	}
+	if active && !up {
 		return nil, "", lmbp.ErrDeviceOffline, 503
-	}
-	if known {
-		return nil, "", lmbp.ErrModelNotFound, 404
-	}
-	if len(ds) > 0 && bare {
-		online := false
-		for _, d := range ds {
-			online = online || g.online(d.ID) != nil
-		}
-		if !online {
-			return nil, "", lmbp.ErrDeviceOffline, 503
-		}
 	}
 	return nil, "", lmbp.ErrModelNotFound, 404
 }
@@ -213,6 +228,12 @@ func extractBlobs(msgs []lmbp.Message) ([]blobData, bool, bool, string, string) 
 }
 
 func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
+	g.handleChat(w, r, nil)
+}
+
+// Messages passes its original bytes separately: the translated Chat body
+// cannot distinguish endpoint, number spelling, ignored fields or key order.
+func (g *Gateway) handleChat(w http.ResponseWriter, r *http.Request, messagesBody []byte) {
 	if r.Method != http.MethodPost {
 		apiError(w, 405, lmbp.ErrBadRequest, "POST required")
 		return
@@ -252,9 +273,16 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 		apiError(w, 400, lmbp.ErrBadRequest, "Idempotency-Key must be 1-255 printable ASCII characters")
 		return
 	}
-	bh := sha256.Sum256(body)
-	bodyHash := hex.EncodeToString(bh[:])
+	var bodyHash string
 	if idemKey != "" {
+		h := sha256.New()
+		if messagesBody != nil {
+			h.Write([]byte("POST /v1/messages\n"))
+			h.Write(messagesBody)
+		} else {
+			h.Write(body)
+		}
+		bodyHash = hex.EncodeToString(h.Sum(nil))
 		if rec, err := g.cfg.Store.GetIdempotency(r.Context(), t.ID, user, idemKey); err == nil {
 			if rec.BodyHash != bodyHash {
 				apiError(w, 422, lmbp.ErrIdempotency, "Idempotency-Key was used with a different request body")
@@ -289,18 +317,13 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	ds, model, code, status := g.resolve(r.Context(), t.ID, user, req.Model)
 	if ds == nil {
-		apiError(w, status, code, map[string]string{lmbp.ErrDeviceOffline: "your device is offline", lmbp.ErrModelNotFound: "model not found on your devices", lmbp.ErrInternal: "storage error"}[code])
+		apiError(w, status, code, map[string]string{lmbp.ErrDeviceOffline: "your device is offline", lmbp.ErrModelNotFound: "model not found on your devices", lmbp.ErrBadRequest: "ambiguous model; use the exact id from /v1/models", lmbp.ErrInternal: "storage error"}[code])
 		return
 	}
 	run := lmbp.TaskRun{DeviceID: ds.deviceID, Model: model, MaxTokens: params.MaxTokens, Temperature: params.Temperature, TopP: params.TopP, Stop: params.Stop}
 	// Per-model parameter support (§16.4): a model that declares it ("params")
-	// gets every other parameter rejected, like tools/images/audio. The
-	// Messages API makes max_tokens mandatory, so there it is dropped instead
-	// (the model cannot honour it). Undeclared models: the device enforces.
+	// rejects undeclared parameters on both APIs, including mandatory max_tokens.
 	if ds.modelHas(model, lmbp.ModelCapParams) {
-		if run.MaxTokens > 0 && isAnthropic(w) && !ds.modelHas(model, lmbp.ModelCapMaxTokens) {
-			run.MaxTokens = 0
-		}
 		for _, p := range []struct {
 			flag string
 			set  bool
@@ -554,7 +577,12 @@ func (g *Gateway) reattach(w http.ResponseWriter, r *http.Request, tenantID, own
 			return
 		}
 	}
-	after, _ := strconv.ParseInt(r.Header.Get("Last-Event-ID"), 10, 64)
+	var after int64
+	if raw := r.Header.Get("Last-Event-ID"); stream && len(raw) <= 16 {
+		if seq, err := strconv.ParseUint(raw, 10, 53); err == nil {
+			after = int64(seq)
+		}
+	}
 	w.Header().Set("X-Task-Id", taskID)
 	g.serve(w, r, t, after, stream)
 }

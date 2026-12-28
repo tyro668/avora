@@ -253,5 +253,5 @@ const idem = (k?: string): Record<string, string> => (k ? { 'idempotency-key': k
 const hdrs = (o: StreamOpts): Record<string, string> => ({ ...idem(o.idempotencyKey), ...(o.lastEventId ? { 'last-event-id': o.lastEventId } : {}) });
 function toError(status: number, v: any): LMBPAPIError {
   const e = v?.error ?? {};
-  return new LMBPAPIError(status, e.code ?? e.lmbp_code ?? 'ERROR', e.message ?? v?.detail ?? 'request failed', v);
+  return new LMBPAPIError(status, e.code ?? e.lmbp_code ?? v?.code ?? 'ERROR', e.message ?? v?.detail ?? 'request failed', v);
 }

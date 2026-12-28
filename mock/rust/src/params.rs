@@ -121,6 +121,20 @@ fn undef_or(m: &Obj, k: &str) -> String {
 }
 
 pub fn validate_chat_params(m: &Obj) -> R<Sampling> {
+    // §16.5: tolerate neutral defaults, not unimplemented output controls.
+    for k in ["response_format", "seed", "parallel_tool_calls", "logprobs", "top_logprobs",
+              "frequency_penalty", "presence_penalty", "logit_bias", "reasoning_effort", "prediction", "modalities", "audio"] {
+        if !present(m, k) { continue; }
+        let v = &m[k];
+        match k {
+            "response_format" if v["type"] == "text" => continue,
+            "logprobs" if v == false => continue,
+            "frequency_penalty" | "presence_penalty" if v.as_f64() == Some(0.) => continue,
+            "logit_bias" if v.as_object().is_some_and(|o| o.is_empty()) => continue,
+            "modalities" if v.as_array().is_some_and(|a| a.len() == 1 && a[0] == "text") => continue,
+            _ => return perr(k, "not supported by this endpoint"),
+        }
+    }
     if !non_empty_str(m.get("model")) {
         return perr("model", "field required (non-empty string)");
     }
@@ -128,6 +142,7 @@ pub fn validate_chat_params(m: &Obj) -> R<Sampling> {
     let mut p = Sampling { temperature: number_in(m, "temperature", 0.0, 2.0)?, top_p: number_in(m, "top_p", 0.0, 1.0)?, ..Default::default() };
     let mt = positive_int(m, "max_tokens")?;
     let mct = positive_int(m, "max_completion_tokens")?;
+    if mt != 0 && mct != 0 && mt != mct { return perr("max_completion_tokens", "conflicts with max_tokens"); }
     p.max_tokens = if mt != 0 { mt } else { mct };
     if present(m, "n") {
         if !json::is_int(&m["n"]) {
@@ -255,6 +270,13 @@ fn js_str(v: &Value) -> String {
 }
 
 pub fn validate_anthropic_params(m: &Obj) -> R<()> {
+    for k in ["thinking", "top_k", "container", "output_config", "output_format"] {
+        if !present(m, k) || (k == "thinking" && m[k]["type"] == "disabled") { continue; }
+        return perr(k, "not supported by this endpoint");
+    }
+    if m.get("tool_choice").is_some_and(|v| !v["disable_parallel_tool_use"].is_null()) {
+        return perr("tool_choice", "disable_parallel_tool_use is not supported");
+    }
     if !non_empty_str(m.get("model")) {
         return perr("model", "field required (non-empty string)");
     }

@@ -481,9 +481,13 @@ func (c *Client) session(ctx context.Context, ready chan<- error) error {
 	if handshakeHook != nil {
 		handshakeHook()
 	}
-	var w lmbp.Envelope
-	if err := conn.ReadJSON(&w); err != nil {
+	_, wraw, err := conn.ReadMessage()
+	if err != nil {
 		return err
+	}
+	var w lmbp.Envelope
+	if lmbp.DecodeJSON(wraw, &w) != nil {
+		return errors.New("malformed welcome frame")
 	}
 	if w.Type != lmbp.TypeWelcome {
 		return fmt.Errorf("handshake rejected: %s", w.Data)
@@ -492,7 +496,9 @@ func (c *Client) session(ctx context.Context, ready chan<- error) error {
 		return fmt.Errorf("welcome has protocol version %d, want %d", w.V, lmbp.Version)
 	}
 	var welcome lmbp.Welcome
-	_ = json.Unmarshal(w.Data, &welcome)
+	if lmbp.DecodeJSON(w.Data, &welcome) != nil {
+		return errors.New("malformed welcome body")
+	}
 
 	c.mu.Lock()
 	c.caps = welcome.Capabilities
@@ -595,6 +601,9 @@ func (c *Client) session(ctx context.Context, ready chan<- error) error {
 		}
 		switch e.Type {
 		case lmbp.TypeTaskRun, lmbp.TypeBlobChunk:
+			if e.TaskID == "" || e.Seq < 1 {
+				continue
+			}
 			c.mu.Lock()
 			in := c.in
 			c.mu.Unlock()
@@ -617,7 +626,7 @@ func (c *Client) session(ctx context.Context, ready chan<- error) error {
 			c.ack(e.TaskID, e.Seq)
 		case lmbp.TypeTaskAck:
 			var a lmbp.TaskAck
-			if json.Unmarshal(e.Data, &a) == nil {
+			if lmbp.DecodeJSON(e.Data, &a) == nil {
 				c.onAck(e.TaskID, a.Seq)
 			}
 		case lmbp.TypeTaskCancel:
@@ -1094,7 +1103,7 @@ func (c *Client) openE2EE(run lmbp.TaskRun, blobs map[string][]byte) (lmbp.TaskR
 		return bad("cannot decrypt request")
 	}
 	var req lmbp.E2EERequest
-	if json.Unmarshal(pt, &req) != nil || req.RID == "" {
+	if lmbp.DecodeJSON(pt, &req) != nil || req.RID == "" {
 		return bad("malformed sealed request")
 	}
 	now := time.Now().Unix()

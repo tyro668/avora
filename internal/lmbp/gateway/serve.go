@@ -103,7 +103,7 @@ func Serve(ctx context.Context, o ServeOptions) error {
 	if o.Wrap != nil {
 		h = o.Wrap(h)
 	}
-	s := &http.Server{Addr: o.Listen, Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	s := &http.Server{Addr: o.Listen, Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 64 << 10}
 	go func() { <-ctx.Done(); _ = s.Close() }()
 	if err := s.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err

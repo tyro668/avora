@@ -808,7 +808,7 @@ func VerifyProof(pub ed25519.PublicKey, proof, deviceID, aud, credential string,
 	if err := claimsOf(p).require([]string{"iat"}, []string{"aud", "jti", "ath"}, []string{"iss"}); err != nil {
 		return c, fmt.Errorf("proof claims invalid: %w", err)
 	}
-	if DecodeJSON(p, &c) != nil || c.Aud != aud || c.Iss != deviceID || c.Jti == "" || c.Ath != Ath(credential) {
+	if DecodeJSON(p, &c) != nil || c.Aud != aud || c.Iss != deviceID || c.Jti == "" || len(c.Jti) > 128 || c.Ath != Ath(credential) {
 		return c, errors.New("proof claims invalid")
 	}
 	if d := now.Unix() - c.Iat; d > 60 || d < -60 {
@@ -849,7 +849,7 @@ func VerifyJWT(pub ed25519.PublicKey, tok, typ, aud string, now time.Time) (Clai
 	if _, _, err := cs.timeRange(); err != nil {
 		return c, err
 	}
-	if DecodeJSON(pb, &c) != nil {
+	if DecodeJSON(pb, &c) != nil || len(c.Jti) > 128 {
 		return c, errors.New("bad token payload")
 	}
 	if c.Aud != aud {

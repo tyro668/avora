@@ -74,10 +74,10 @@ func VerifyE2EEKey(devicePub ed25519.PublicKey, pinnedJKT, deviceID, stmt string
 		return nil, "", err
 	}
 	var c E2EEKeyClaims
-	if json.Unmarshal(p, &c) != nil || c.Sub != deviceID || c.Iss != deviceID || c.JWK.Kty != "OKP" || c.JWK.Crv != "X25519" {
+	if DecodeJSON(p, &c) != nil || c.Sub != deviceID || c.Iss != deviceID || c.JWK.Kty != "OKP" || c.JWK.Crv != "X25519" {
 		return nil, "", errors.New("bad e2ee key statement")
 	}
-	if now.Unix() > c.Exp || now.Unix()+60 < c.Iat {
+	if now.Unix() > c.Exp || now.Unix()+60 < c.Iat || c.Exp-c.Iat > E2EEKeyLifetime {
 		return nil, "", errors.New("e2ee key statement expired")
 	}
 	x, err := UnB64(c.JWK.X)
@@ -177,10 +177,15 @@ func OpenJWE(priv []byte, jwe string) (JWEHeader, []byte, error) {
 		return h, nil, err
 	}
 	var raw map[string]any
-	if json.Unmarshal(hb, &raw) != nil || json.Unmarshal(hb, &h) != nil {
+	if DecodeJSON(hb, &raw) != nil || DecodeJSON(hb, &h) != nil {
 		return h, nil, errors.New("bad JWE header")
 	}
-	if _, bad := raw["crit"]; bad || raw["zip"] != nil || h.Alg != "ECDH-ES" || h.Enc != "A256GCM" || h.Epk.Kty != "OKP" || h.Epk.Crv != "X25519" {
+	for k := range raw {
+		if strings.EqualFold(k, "crit") || strings.EqualFold(k, "zip") {
+			return h, nil, errors.New("unsupported JWE algorithm")
+		}
+	}
+	if h.Alg != "ECDH-ES" || h.Enc != "A256GCM" || h.Epk.Kty != "OKP" || h.Epk.Crv != "X25519" {
 		return h, nil, errors.New("unsupported JWE algorithm")
 	}
 	epk, err1 := UnB64(h.Epk.X)

@@ -146,7 +146,8 @@ func prepare(ctx context.Context, hc *http.Client, gatewayURL, tenant, remote, l
 	explicit := remote // the SaaS origin the user gave; the fallback below is display-only
 	if linkURL != "" {
 		u, err := url.Parse(linkURL)
-		if err != nil || (u.Scheme != "https" && !(u.Scheme == "http" && lmbp.IsLoopbackHost(u.Hostname()))) {
+		if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" || strings.ContainsAny(linkURL, " \t\r\n") ||
+			(u.Scheme != "https" && !(u.Scheme == "http" && lmbp.IsLoopbackHost(u.Hostname()))) {
 			return nil, errors.New("pairing page must be https")
 		}
 		if remote == "" {

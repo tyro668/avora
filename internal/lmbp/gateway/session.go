@@ -281,7 +281,10 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 		httpError(w, r, 403, lmbp.ErrForbidden, "browser origins are not allowed")
 		return
 	}
-	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	tok, hasBearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !hasBearer {
+		tok = ""
+	}
 	iss := g.issuer(r)
 	claims, err := g.verifyAccess(tok, iss)
 	if err != nil {
@@ -531,7 +534,8 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ds.mu.Lock()
-	if ds.gen == gen && !ds.dropped {
+	active := ds.gen == gen && !ds.dropped
+	if active {
 		ds.activating = nil
 		ds.ready = true  // now new requests may be routed here
 		ds.grantLocked() // a reconnect with a higher max_concurrency starts queued requests
@@ -539,6 +543,9 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 	ds.mu.Unlock()
 	close(published)
 	published = nil
+	if !active {
+		return
+	}
 	if resumed {
 		g.cfg.Logger.Printf("device %s resumed %d task(s)", dev.ID, len(resumeTasks))
 	} else {
@@ -605,19 +612,26 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 				ds.sendErr(in.ID, lmbp.ErrBadRequest, msg) // rejected whole: nothing is applied (§7.4)
 			} else {
 				ds.mu.Lock()
+				hasE2EE := contains(ds.caps, lmbp.CapE2EE)
+				ds.mu.Unlock()
+				if mu.E2EEKey != "" && hasE2EE {
+					if _, _, err := lmbp.VerifyE2EEKey(dev.PublicKey, "", dev.ID, mu.E2EEKey, time.Now()); err != nil {
+						ds.sendErr(in.ID, lmbp.ErrBadRequest, "invalid e2ee key statement")
+						continue
+					}
+					if err := g.cfg.Store.SetDeviceE2EEKey(context.Background(), dev.ID, mu.E2EEKey); err != nil {
+						ds.sendErr(in.ID, lmbp.ErrUnauthenticated, "device revoked")
+						return
+					}
+				}
+				ds.mu.Lock()
 				ds.models, ds.modelCapMap, ds.modelNames = mu.Models, mu.ModelCapabilities, cleanNames(mu.ModelNames, mu.Models)
 				ds.modelDetails = advertisedDetails(mu.Models, mu.ModelDetails)
 				if mu.MaxConcurrency != 0 {
 					ds.maxConc = min(mu.MaxConcurrency, g.cfg.MaxConc)
 					ds.grantLocked() // a raise starts queued requests now
 				}
-				hasE2EE := contains(ds.caps, lmbp.CapE2EE)
 				ds.mu.Unlock()
-				if mu.E2EEKey != "" && hasE2EE {
-					if _, _, err := lmbp.VerifyE2EEKey(dev.PublicKey, "", dev.ID, mu.E2EEKey, time.Now()); err == nil {
-						_ = g.cfg.Store.SetDeviceE2EEKey(context.Background(), dev.ID, mu.E2EEKey)
-					}
-				}
 			}
 		case lmbp.TypePing:
 			_ = ds.control(lmbp.Envelope{Type: lmbp.TypePong, ID: in.ID})
@@ -735,6 +749,7 @@ func (g *Gateway) onDeviceData(ds *dstate, in lmbp.Envelope, size int) bool {
 		t.maybeAck() // the device may have missed our ack
 		return true
 	case lmbp.Gap:
+		t.rejectedSeq.Store(in.Seq)
 		t.abort("protocol_error", lmbp.ErrInternal, "sequence gap from device")
 		return true
 	case lmbp.Overflow:
@@ -862,10 +877,22 @@ func checkDeviceData(in lmbp.Envelope) string {
 	var load func() (*jsonschema.Schema, error)
 	switch in.Type {
 	case lmbp.TypeTaskDone:
+		var td lmbp.TaskDone
+		if lmbp.DecodeJSON(d, &td) != nil {
+			return "task.done has malformed or non-canonical JSON"
+		}
 		load = schemas.TaskDone
 	case lmbp.TypeTaskError:
+		var eb lmbp.ErrorBody
+		if lmbp.DecodeJSON(d, &eb) != nil {
+			return "task.error has malformed or non-canonical JSON"
+		}
 		load = schemas.TaskError
 	default:
+		var td lmbp.TaskDelta
+		if lmbp.DecodeJSON(d, &td) != nil {
+			return "task.delta has malformed or non-canonical JSON"
+		}
 		return ""
 	}
 	sch, err := load()

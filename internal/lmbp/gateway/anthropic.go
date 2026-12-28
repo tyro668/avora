@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/tyro668/avora/internal/lmbp"
 )
@@ -265,13 +266,16 @@ func (g *Gateway) messages(w http.ResponseWriter, r *http.Request) {
 	if _, _, ok := g.tenantAuth(aw, r); !ok {
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 48<<20+1))
+	body, err := func() ([]byte, error) {
+		defer setBodyReadDeadline(w, 60*time.Second)()
+		return io.ReadAll(io.LimitReader(r.Body, 48<<20+1))
+	}()
 	if err != nil || len(body) > 48<<20 {
 		anthropicError(aw, 413, lmbp.ErrPayloadTooLarge, "request body too large")
 		return
 	}
 	var in map[string]any
-	if json.Unmarshal(body, &in) != nil || in == nil {
+	if lmbp.DecodeJSON(body, &in) != nil || in == nil {
 		anthropicError(aw, 400, lmbp.ErrBadRequest, "invalid JSON body")
 		return
 	}

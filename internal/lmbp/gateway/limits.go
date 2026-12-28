@@ -12,6 +12,10 @@ import (
 const (
 	// AuthorizePerMinute bounds device authorizations per client address.
 	AuthorizePerMinute = 60
+	// TokenPerMinute bounds /lmbp/v1/token requests per client address.
+	TokenPerMinute = 600
+	// MaxJTICache bounds live entries held in the proof/assertion replay cache.
+	MaxJTICache = 500_000
 	// MaxPendingPerTenant bounds live pending pairings of one tenant.
 	MaxPendingPerTenant = 1000
 	// MaxSlowDowns ends a device_code that keeps polling too fast: after this
@@ -72,10 +76,16 @@ func (c *jtiCache) Seen(j string) bool {
 
 // Use records j until `until`; false if it was already recorded.
 func (c *jtiCache) Use(j string, until time.Time) bool {
+	if j == "" || len(j) > 128 {
+		return false
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.evictLocked(time.Now())
 	if _, ok := c.seen[j]; ok {
+		return false
+	}
+	if len(c.seen) >= MaxJTICache {
 		return false
 	}
 	c.seen[j] = until

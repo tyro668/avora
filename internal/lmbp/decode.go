@@ -90,8 +90,13 @@ func scanValue(d *json.Decoder, ty reflect.Type, depth int) error {
 		}
 	case json.Delim('['):
 		var elem reflect.Type
-		if ty != nil && (ty.Kind() == reflect.Slice || ty.Kind() == reflect.Array) {
-			elem = ty.Elem()
+		if ty != nil {
+			switch {
+			case ty == reflect.TypeOf(Content{}):
+				elem = reflect.TypeOf(ContentPart{})
+			case ty.Kind() == reflect.Slice || ty.Kind() == reflect.Array:
+				elem = ty.Elem()
+			}
 		}
 		for d.More() {
 			if err := scanValue(d, elem, depth+1); err != nil {

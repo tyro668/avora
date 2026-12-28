@@ -90,6 +90,8 @@ func (g *Gateway) decide(ctx context.Context, tenantID, owner, userCode, jkt str
 			err := a.ApproveDevice(ctx, d, dev)
 			if err == nil {
 				g.releasePending(tenantID, d.DeviceCodeHash)
+			} else if errors.Is(err, store.ErrExists) {
+				return d, ErrCodeInvalid
 			}
 			return d, err
 		}
@@ -100,6 +102,8 @@ func (g *Gateway) decide(ctx context.Context, tenantID, owner, userCode, jkt str
 	err = g.cfg.Store.UpdateDeviceAuth(ctx, d)
 	if err == nil {
 		g.releasePending(tenantID, d.DeviceCodeHash)
+	} else if errors.Is(err, store.ErrExists) {
+		return d, ErrCodeInvalid
 	}
 	return d, err
 }

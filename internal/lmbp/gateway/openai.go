@@ -189,12 +189,15 @@ func extractBlobs(msgs []lmbp.Message) ([]blobData, bool, bool, string, string) 
 				if p.InputAudio == nil || (p.InputAudio.Format != "wav" && p.InputAudio.Format != "mp3") {
 					return nil, false, false, lmbp.ErrBadRequest, "input_audio needs data and format wav|mp3"
 				}
-				if len(p.InputAudio.Data) <= lmbp.InlineDataURIBytes {
-					continue
+				if strings.HasPrefix(p.InputAudio.Data, lmbp.BlobScheme) {
+					return nil, false, false, lmbp.ErrBadRequest, "invalid input_audio data"
 				}
 				raw, err := base64.StdEncoding.DecodeString(p.InputAudio.Data)
 				if err != nil {
 					return nil, false, false, lmbp.ErrBadRequest, "invalid base64 in input_audio"
+				}
+				if len(p.InputAudio.Data) <= lmbp.InlineDataURIBytes {
+					continue
 				}
 				ref, code := add(raw, "audio/"+p.InputAudio.Format)
 				if code != "" {
@@ -218,7 +221,10 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 48<<20+1))
+	body, err := func() ([]byte, error) {
+		defer setBodyReadDeadline(w, 60*time.Second)()
+		return io.ReadAll(io.LimitReader(r.Body, 48<<20+1))
+	}()
 	if err != nil || len(body) > 48<<20 {
 		apiError(w, 413, lmbp.ErrPayloadTooLarge, "request body too large")
 		return
@@ -226,7 +232,7 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 	// Every parameter is validated before anything is stored, queued or
 	// signed (third audit #2; spec/testvectors/params.json).
 	var raw map[string]any
-	if json.Unmarshal(body, &raw) != nil || raw == nil {
+	if lmbp.DecodeJSON(body, &raw) != nil || raw == nil {
 		apiError(w, 400, lmbp.ErrBadRequest, "invalid JSON body")
 		return
 	}

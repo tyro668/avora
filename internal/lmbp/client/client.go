@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tyro668/avora/internal/durable"
 	"github.com/tyro668/avora/internal/lmbp"
 )
 
@@ -96,8 +97,11 @@ func LoadIdentityFile(path string) (Identity, bool, error) {
 }
 
 func SaveIdentityFile(path string, id Identity) error {
-	b, _ := json.MarshalIndent(id, "", "  ")
-	return os.WriteFile(path, b, 0o600)
+	b, err := json.MarshalIndent(id, "", "  ")
+	if err != nil {
+		return err
+	}
+	return durable.Write(path, b)
 }
 
 func defaultHTTP() *http.Client {

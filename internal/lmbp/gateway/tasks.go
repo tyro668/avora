@@ -79,6 +79,7 @@ type gtask struct {
 	ackAt             time.Time
 	grace             *time.Timer
 	timeout           *time.Timer
+	evict             *time.Timer
 	slot              bool
 }
 
@@ -561,17 +562,32 @@ func (t *gtask) finishWith(state string, fromDevice, _ bool) {
 	t.stop()
 	t.mu.Lock()
 	t.finishedAt = time.Now()
-	t.mu.Unlock()
-	time.AfterFunc(t.g.cfg.AttachGrace+10*time.Minute, func() {
+	t.evict = time.AfterFunc(t.g.cfg.AttachGrace+10*time.Minute, func() {
 		t.g.mu.Lock()
 		if t.g.tasks[t.id] == t {
 			delete(t.g.tasks, t.id)
 		}
 		t.g.mu.Unlock()
-		if t.ds != nil {
-			t.ds.forgetAck(t.id)
-		}
+		t.evictNow()
 	})
+	t.mu.Unlock()
+}
+
+// evictNow stops the post-finish retention timer and releases buffered events
+// (called when Purge or the eviction timer drops the in-memory task hub).
+func (t *gtask) evictNow() {
+	t.mu.Lock()
+	if t.evict != nil {
+		t.evict.Stop()
+		t.evict = nil
+	}
+	if len(t.subs) == 0 {
+		t.events = nil
+	}
+	t.mu.Unlock()
+	if t.ds != nil {
+		t.ds.forgetAck(t.id)
+	}
 }
 
 // attach registers a subscriber that has already seen events <= after.
@@ -669,7 +685,7 @@ func (t *gtask) stream(ctx context.Context, after int64, keepalive func() error,
 // aggregated: tool-call index range (§16.1) and the task's output budget.
 func (t *gtask) checkDeltaLocked(data []byte) string {
 	var d lmbp.TaskDelta
-	if json.Unmarshal(data, &d) != nil {
+	if lmbp.DecodeJSON(data, &d) != nil {
 		return "malformed task.delta"
 	}
 	for _, c := range d.ToolCalls {
@@ -680,9 +696,15 @@ func (t *gtask) checkDeltaLocked(data []byte) string {
 	return t.chargeLocked(len(data))
 }
 
-// checkSealedLocked bounds what an end-to-end encrypted task buffers: the
-// gateway cannot read sealed deltas, so they are charged like cleartext.
-func (t *gtask) checkSealedLocked(data []byte) string { return t.chargeLocked(len(data)) }
+// checkSealedLocked bounds what an end-to-end encrypted task buffers and
+// rejects cleartext payload fields on a sealed task.
+func (t *gtask) checkSealedLocked(data []byte) string {
+	var d lmbp.TaskDelta
+	if lmbp.DecodeJSON(data, &d) != nil || d.E2EE == "" || d.Text != "" || len(d.ToolCalls) > 0 {
+		return "malformed sealed task.delta"
+	}
+	return t.chargeLocked(len(data))
+}
 
 // chargeLocked adds an encoded task.delta body to the task's output budget
 // (§10: MaxTaskOutputBytes per task, cleartext and sealed alike). Every

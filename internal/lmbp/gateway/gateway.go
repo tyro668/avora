@@ -71,7 +71,8 @@ type Gateway struct {
 	pairMu    sync.Mutex                      // serializes pairing decisions (single use, failure counting)
 	fail      map[string][]time.Time          // tenant + end user → recent failed decisions (under pairMu)
 	pending   map[string]map[string]time.Time // tenant → device_code hash → expiry (under mu)
-	authRate  windowCounter                   // device authorizations per client address
+	authRate  windowCounter // device authorizations per client address
+	tokenRate windowCounter // token requests per client address
 	refreshes atomic.Int64
 	resumes   atomic.Int64
 }
@@ -219,15 +220,20 @@ func (g *Gateway) Purge(ctx context.Context, now time.Time) int {
 		return 0
 	}
 	g.mu.Lock()
+	var evicted []*gtask
 	for id, t := range g.tasks {
 		t.mu.Lock()
 		old := !t.finishedAt.IsZero() && t.finishedAt.Before(cutoff)
 		t.mu.Unlock()
 		if old {
 			delete(g.tasks, id)
+			evicted = append(evicted, t)
 		}
 	}
 	g.mu.Unlock()
+	for _, t := range evicted {
+		t.evictNow()
+	}
 	if n > 0 {
 		g.cfg.Logger.Printf("retention purge: removed %d tasks", n)
 	}
@@ -361,7 +367,22 @@ func oauthError(w http.ResponseWriter, status int, code string) {
 }
 
 func decode(r *http.Request, v any, max int64) error {
-	return json.NewDecoder(http.MaxBytesReader(nil, r.Body, max)).Decode(v)
+	raw, err := io.ReadAll(io.LimitReader(r.Body, max+1))
+	if err != nil {
+		return err
+	}
+	if int64(len(raw)) > max {
+		return errors.New("request body too large")
+	}
+	return lmbp.DecodeJSON(raw, v)
+}
+
+func setBodyReadDeadline(w http.ResponseWriter, d time.Duration) func() {
+	rc := http.NewResponseController(w)
+	if rc.SetReadDeadline(time.Now().Add(d)) != nil {
+		return func() {}
+	}
+	return func() { _ = rc.SetReadDeadline(time.Time{}) }
 }
 
 func sha(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
@@ -420,6 +441,7 @@ func (g *Gateway) authorize(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, 429, "slow_down")
 		return
 	}
+	defer setBodyReadDeadline(w, 10*time.Second)()
 	ps, err := params(r, 4096)
 	req := struct{ Tenant, PublicKey, DeviceName string }{ps["tenant"], ps["public_key"], ps["device_name"]}
 	if err != nil || req.Tenant == "" || !lmbp.ValidDeviceName(req.DeviceName) {
@@ -465,6 +487,7 @@ func (g *Gateway) approve(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	defer setBodyReadDeadline(w, 10*time.Second)()
 	var req struct {
 		UserCode string `json:"user_code"`
 		Deny     bool   `json:"deny"`
@@ -540,6 +563,21 @@ func failKey(tenant, user string) string { return tenant + "\x00" + user }
 // before any failure is recorded.
 func (g *Gateway) allowAttemptLocked(key string) bool {
 	cut := time.Now().Add(-time.Minute)
+	if len(g.fail) > 1024 {
+		for k, times := range g.fail {
+			k2 := times[:0]
+			for _, t := range times {
+				if t.After(cut) {
+					k2 = append(k2, t)
+				}
+			}
+			if len(k2) == 0 {
+				delete(g.fail, k)
+			} else {
+				g.fail[k] = k2
+			}
+		}
+	}
 	keep := g.fail[key][:0]
 	for _, t := range g.fail[key] {
 		if t.After(cut) {
@@ -571,7 +609,14 @@ func (g *Gateway) token(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, 405, "invalid_request")
 		return
 	}
+	if !g.tokenRate.allow(clientAddr(r), TokenPerMinute, time.Now()) {
+		w.Header().Set("Retry-After", "60")
+		oauthError(w, 429, "slow_down")
+		return
+	}
+	clearDL := setBodyReadDeadline(w, 10*time.Second)
 	ps, err := params(r, 8192)
+	clearDL()
 	// proof: proof JWT by the device key, aud "lmbp:token", ath = hash(device_code).
 	req := struct{ GrantType, DeviceCode, Proof, Assertion string }{ps["grant_type"], ps["device_code"], ps["proof"], ps["assertion"]}
 	if err != nil {
@@ -581,8 +626,21 @@ func (g *Gateway) token(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	switch req.GrantType {
 	case deviceGrant:
-		// Serialize the proof/state read-modify-write with Decide, including
-		// for legacy custom stores. Release before writing the response.
+		// Verify proof Ed25519 signature before acquiring pairMu so floods
+		// do not stall pairing approvals globally behind CPU verification.
+		codeHash := sha(req.DeviceCode)
+		pre, err := g.cfg.Store.DeviceAuthByCodeHash(ctx, codeHash)
+		if err != nil {
+			oauthError(w, 400, "invalid_grant")
+			return
+		}
+		pc, err := lmbp.VerifyProof(pre.PublicKey, req.Proof, "", lmbp.ProofToken, req.DeviceCode, time.Now())
+		if err != nil || g.jtis.Seen(pc.Jti) {
+			oauthError(w, 400, "invalid_grant")
+			return
+		}
+		// Serialize the state read-modify-write with Decide, including for
+		// legacy custom stores. Release before writing the response.
 		g.pairMu.Lock()
 		locked := true
 		unlock := func() {
@@ -592,14 +650,13 @@ func (g *Gateway) token(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		defer unlock()
-		d, err := g.cfg.Store.DeviceAuthByCodeHash(ctx, sha(req.DeviceCode))
+		d, err := g.cfg.Store.DeviceAuthByCodeHash(ctx, codeHash)
 		if err != nil {
 			unlock()
 			oauthError(w, 400, "invalid_grant")
 			return
 		}
-		pc, err := lmbp.VerifyProof(d.PublicKey, req.Proof, "", lmbp.ProofToken, req.DeviceCode, time.Now())
-		if err != nil || g.jtis.Seen(pc.Jti) {
+		if g.jtis.Seen(pc.Jti) {
 			unlock()
 			oauthError(w, 400, "invalid_grant")
 			return
@@ -642,7 +699,11 @@ func (g *Gateway) token(w http.ResponseWriter, r *http.Request) {
 			}
 			if err := g.cfg.Store.UpdateDeviceAuth(ctx, d); err != nil {
 				unlock()
-				oauthError(w, 500, "server_error")
+				if errors.Is(err, store.ErrExists) {
+					oauthError(w, 400, "invalid_grant")
+				} else {
+					oauthError(w, 500, "server_error")
+				}
 				return
 			}
 			unlock()
@@ -673,7 +734,11 @@ func (g *Gateway) token(w http.ResponseWriter, r *http.Request) {
 		d.Status = "consumed" // the device code is single-use
 		if err := g.cfg.Store.UpdateDeviceAuth(ctx, d); err != nil {
 			unlock()
-			oauthError(w, 500, "server_error")
+			if errors.Is(err, store.ErrExists) {
+				oauthError(w, 400, "invalid_grant")
+			} else {
+				oauthError(w, 500, "server_error")
+			}
 			return
 		}
 		unlock()

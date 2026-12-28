@@ -46,11 +46,13 @@ type outTask struct {
 }
 
 type waiter struct {
-	task string
-	mk   func(seq int64) []byte
-	ch   chan struct{} // closed once committed (seq set) or failed (err set)
-	seq  int64
-	err  error
+	task     string
+	mk       func(seq int64) []byte
+	ch       chan struct{} // closed once committed (seq set) or failed (err set)
+	seq      int64
+	err      error
+	builtSeq int64
+	builtRaw []byte
 }
 
 // Outbox is the sending half. It is safe for concurrent use; Send blocks
@@ -198,7 +200,10 @@ func (o *Outbox) wakeLocked() {
 		default:
 			t := o.task(w.task)
 			seq := t.nextSeq + 1
-			raw := w.mk(seq)
+			if w.builtRaw == nil || w.builtSeq != seq {
+				w.builtSeq, w.builtRaw = seq, w.mk(seq)
+			}
+			raw := w.builtRaw
 			if len(raw) > MaxFrameBytes {
 				w.err = ErrFrameTooLarge
 			} else if !o.fitsLocked(w.task, len(raw)) {
@@ -208,6 +213,7 @@ func (o *Outbox) wakeLocked() {
 			} else {
 				o.commitLocked(t, seq, raw)
 				w.seq = seq
+				w.builtRaw = nil
 			}
 		}
 		close(w.ch)
@@ -259,7 +265,9 @@ func (o *Outbox) SendFunc(ctx context.Context, taskID string, build func(seq int
 		queued := false
 		for i, x := range o.waiters {
 			if x == w {
-				o.waiters = append(o.waiters[:i], o.waiters[i+1:]...)
+				copy(o.waiters[i:], o.waiters[i+1:])
+				o.waiters[len(o.waiters)-1] = nil
+				o.waiters = o.waiters[:len(o.waiters)-1]
 				queued = true
 				break
 			}

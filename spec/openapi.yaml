@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: LMBP (Local Model Bridge Protocol) — HTTP surface
   version: 2.0.0
-  summary: Pairing (RFC 8628), token (RFC 6749/7523), tenant admin and OpenAI-compatible endpoints of an lmbp gateway.
+  summary: Pairing (RFC 8628), token (RFC 6749/7523), tenant admin and OpenAI / Anthropic-compatible endpoints of an LMBP gateway.
   description: |
     Normative text: docs/lmbp-spec.md. The device WebSocket channel (`GET /lmbp/v1/connect`,
     subprotocol `lmbp`, LMBP 2.0: envelope v 2) is described in spec/asyncapi.yaml.
@@ -11,7 +11,10 @@ info:
       `application/x-www-form-urlencoded` bodies (normative). Gateways MAY also accept JSON.
       Errors use the RFC 6749 §5.2 shape `{"error": "..."}`.
     * Tenant admin endpoints (`/lmbp/v1/tenant/*`) return RFC 9457 `application/problem+json` on error.
-    * OpenAI-compatible endpoints (`/v1/*`) return the OpenAI error object so existing SDKs work.
+    * Before streaming, Chat and model-list errors use `error.code`. Messages uses
+      `error.lmbp_code` in the Anthropic error object, including for authentication failures.
+    * Disable automatic retries unless the original endpoint, user, idempotency key and
+      request bytes can be preserved. A task may have started even on a 5xx response.
   license:
     name: See repository
 servers:
@@ -306,6 +309,7 @@ paths:
         '413': { $ref: '#/components/responses/OpenAIError' }
         '422': { $ref: '#/components/responses/OpenAIError' }
         '429': { $ref: '#/components/responses/OpenAIError' }
+        '500': { $ref: '#/components/responses/OpenAIError' }
         '502': { $ref: '#/components/responses/OpenAIError' }
         '503': { $ref: '#/components/responses/OpenAIError' }
         '504': { $ref: '#/components/responses/OpenAIError' }
@@ -351,6 +355,7 @@ paths:
         '413': { $ref: '#/components/responses/AnthropicError' }
         '422': { $ref: '#/components/responses/AnthropicError' }
         '429': { $ref: '#/components/responses/AnthropicError' }
+        '500': { $ref: '#/components/responses/AnthropicError' }
         '502': { $ref: '#/components/responses/AnthropicError' }
         '503': { $ref: '#/components/responses/AnthropicError' }
         '504': { $ref: '#/components/responses/AnthropicError' }
@@ -407,7 +412,7 @@ components:
       in: header
       name: Idempotency-Key
       required: false
-      description: 'Client-chosen key (1–255 printable ASCII characters, §4.1; anything else is 400; draft-ietf-httpapi-idempotency-key-header). A retry with the same tenant, authenticated end user, key, endpoint and byte-identical original JSON body (including whitespace) re-attaches to the existing task instead of running it again; the same key with another valid endpoint or different valid body fails with 422 IDEMPOTENCY_KEY_REUSED. With a key, a client disconnect does not cancel the task for 30 s.'
+      description: 'Client-chosen key (1–255 printable ASCII characters, §4.1; anything else is 400; draft-ietf-httpapi-idempotency-key-header). A retry with the same tenant, authenticated end user, key, endpoint and byte-identical original JSON body (including whitespace) re-attaches to the existing task instead of running it again; the same key with another valid endpoint or different valid body fails with 422 IDEMPOTENCY_KEY_REUSED. The reference gateway normally allows a 30 s reconnect window on a keyed disconnect; this does not extend the task deadline or retention period.'
       schema: { type: string, minLength: 1, maxLength: 255, pattern: '^[\x20-\x7E]+$' }
     LastEventID:
       in: header
@@ -433,6 +438,10 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     OpenAIError:
+      headers:
+        X-Task-Id:
+          description: Present when the gateway returns the id of a task it created. Not a guarantee of execution.
+          schema: { type: string }
       description: OpenAI-style error object.
       content:
         application/json:
@@ -449,6 +458,10 @@ components:
                   code: { $ref: 'schemas/defs.json#/$defs/errorCode' }
                   param: { type: string }
     AnthropicError:
+      headers:
+        X-Task-Id:
+          description: Present when the gateway returns the id of a task it created. Not a guarantee of execution.
+          schema: { type: string }
       description: Anthropic-style error object (§6.7).
       content:
         application/json:

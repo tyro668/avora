@@ -17,14 +17,17 @@ def snippets(path, language):
     return re.findall(rf'^```{language}\n(.*?)^```', source, re.M | re.S)
 
 
-for path in ('docs/saas-quickstart.md', 'sdk/python/README.md'):
+for path in ('docs/saas-quickstart.md', 'sdk/python/README.md', 'sdk/java/README.md'):
     samples = snippets(path, 'python')
     if not samples:
         raise ValueError(f'missing Python example: {path}')
     for sample in samples:
         compile(sample, path, 'exec')
-subprocess.run(['node', '--input-type=module', '--check'], check=True, text=True,
-               input=snippets('sdk/node/README.md', 'js')[0])
+node_samples = snippets('sdk/node/README.md', 'js')
+if not node_samples:
+    raise ValueError('missing Node example')
+for sample in node_samples:
+    subprocess.run(['node', '--input-type=module', '--check'], check=True, text=True, input=sample)
 with tempfile.TemporaryDirectory() as d:
     example = Path(d) / 'integration.go'
     example.write_text(next(s for s in snippets('sdk/go/README.md', 'go') if s.startswith('package ')), encoding='utf-8')
@@ -60,11 +63,11 @@ checked = 0
 for line in run.stdout.splitlines():
     if 'HTTP-FIXTURE ' not in line:
         continue
-    path, status, mime, payload = line.split('HTTP-FIXTURE ', 1)[1].split(' ', 3)
-    response = expand(api['paths'][path]['get']['responses'][status])
+    method, path, status, mime, payload = line.split('HTTP-FIXTURE ', 1)[1].split(' ', 4)
+    response = expand(api['paths'][path][method.lower()]['responses'][status])
     schema = response['content'][mime]['schema']
     Draft202012Validator(schema, format_checker=FormatChecker()).validate(json.loads(payload))
     checked += 1
-if checked != 7:
-    raise ValueError(f'expected 7 HTTP fixtures, found {checked}')
+if checked != 15:
+    raise ValueError(f'expected 15 HTTP fixtures, found {checked}')
 print(f'OK consumer docs and {checked} live HTTP responses')

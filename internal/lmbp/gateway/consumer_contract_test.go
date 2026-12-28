@@ -85,7 +85,7 @@ func TestConsumerRequestIdentity(t *testing.T) {
 }
 
 func TestConsumerErrorAndListShapes(t *testing.T) {
-	r := newRig(t, lmbp.Flow{}, 0, 0)
+	r := newRigWith(t, lmbp.Flow{}, 0, 0, func(s store.Store) store.Store { return failRunningStore{s} })
 	// spec/tools/check_consumer.py validates these synthetic responses against
 	// OpenAPI, including both list variants before and after pairing.
 	record := func(resp *http.Response, path string) []byte {
@@ -96,7 +96,7 @@ func TestConsumerErrorAndListShapes(t *testing.T) {
 			t.Fatal(err)
 		}
 		mime, _, _ := strings.Cut(resp.Header.Get("Content-Type"), ";")
-		t.Logf("HTTP-FIXTURE %s %d %s %s", path, resp.StatusCode, mime, data)
+		t.Logf("HTTP-FIXTURE %s %s %d %s %s", resp.Request.Method, path, resp.StatusCode, mime, data)
 		return data
 	}
 	for _, anth := range []bool{false, true} {
@@ -144,6 +144,42 @@ func TestConsumerErrorAndListShapes(t *testing.T) {
 		data := record(res, "/lmbp/v1/tenant/tasks/{task}/events")
 		if res.StatusCode != tc.status || !strings.HasPrefix(res.Header.Get("Content-Type"), "application/problem+json") || !strings.Contains(string(data), `"code":`) {
 			t.Errorf("event error: %v %s", res.StatusCode, data)
+		}
+	}
+	// Pre-stream errors must use the same dialect as the POST, including a
+	// storage failure after the task was created and a conflict on its key.
+	for _, path := range []string{"/v1/chat/completions", "/v1/messages"} {
+		key := "contract-" + path
+		field := "code"
+		if path == "/v1/messages" {
+			field = "lmbp_code"
+		}
+		for _, tc := range []struct {
+			status int
+			code   string
+		}{{400, lmbp.ErrBadRequest}, {401, lmbp.ErrUnauthenticated}, {500, lmbp.ErrInternal}, {422, lmbp.ErrIdempotency}} {
+			body := map[string]any{"model": "echo", "messages": user("hi"), "max_tokens": 8}
+			switch tc.status {
+			case 400:
+				body["max_tokens"] = -1
+			case 422:
+				body["max_tokens"] = 9
+			}
+			q := r.req(http.MethodPost, path, body, map[string]string{"Idempotency-Key": key})
+			if tc.status == 401 {
+				q.Header.Del("Authorization")
+			}
+			resp := doReq(t, q)
+			data := record(resp, path)
+			var got struct {
+				Error map[string]any `json:"error"`
+			}
+			if json.Unmarshal(data, &got) != nil || resp.StatusCode != tc.status || got.Error[field] != tc.code {
+				t.Errorf("%s: expected %d %s, got %d %s", path, tc.status, tc.code, resp.StatusCode, data)
+			}
+			if tc.status == 500 && (resp.Header.Get("X-Task-Id") == "" || r.exec.count(resp.Header.Get("X-Task-Id")) != 0) {
+				t.Errorf("%s: failed start should carry a task id without dispatch", path)
+			}
 		}
 	}
 }

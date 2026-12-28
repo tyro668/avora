@@ -85,11 +85,13 @@ server.listen(3000);
 | 存储 | `MemoryStore`、`SqliteStore(path \| db)`（better-sqlite3）；自定义存储实现 `Store` 接口（同步方法） |
 | 工具 | `anthropic.*`：Anthropic ↔ OpenAI 请求/响应转换函数 |
 
-## 官方客户端原样可用
+## 在后端复用官方客户端
+
+从已验证会话传入当前用户。示例关闭自动重试，避免无幂等键的请求重复执行。需要重试时，遵循[错误与续传约定](../../docs/saas-quickstart.md#5-错误幂等与断流)。
 
 ```js
-const openai = new OpenAI({ baseURL: 'https://saas.example.com/v1', apiKey: TENANT_API_KEY, defaultHeaders: { 'X-End-User': userId } });
-const claude = new Anthropic({ baseURL: 'https://saas.example.com', apiKey: TENANT_API_KEY, defaultHeaders: { 'X-End-User': userId } });
+const openai = new OpenAI({ baseURL: 'https://saas.example.com/v1', apiKey: TENANT_API_KEY, maxRetries: 0, defaultHeaders: { 'X-End-User': userId } });
+const claude = new Anthropic({ baseURL: 'https://saas.example.com', apiKey: TENANT_API_KEY, maxRetries: 0, defaultHeaders: { 'X-End-User': userId } });
 ```
 
 从 `models()` 获取调用 `id`，不解析或拼接。断流时优先向原接口重发原始请求字节、原幂等键与游标；按任务 ID 读取的 events 是 Chat SSE。

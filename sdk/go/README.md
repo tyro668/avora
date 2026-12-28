@@ -94,14 +94,16 @@ func ask(ctx context.Context, srv *lmbpserver.Server, userID, selectedID, prompt
 
 `Approve` 的 `jkt` 参数可选：传入 `Lookup` 返回的设备密钥指纹，可防止配对码被换成其他设备。
 
-## 官方客户端原样可用
+## 在后端复用官方客户端
+
+从已验证会话传入当前用户。示例关闭自动重试，避免无幂等键的请求重复执行。需要重试时，遵循[错误与续传约定](../../docs/saas-quickstart.md#5-错误幂等与断流)。
 
 ```go
 // oaiopt 和 antopt 分别是对应版本 OpenAI 和 Anthropic SDK 的 option 包别名。
 oai := openai.NewClient(oaiopt.WithBaseURL("https://saas.example.com/v1/"), oaiopt.WithAPIKey(tenantKey),
-    oaiopt.WithHeader("X-End-User", userID))
+    oaiopt.WithHeader("X-End-User", userID), oaiopt.WithMaxRetries(0))
 claude := anthropic.NewClient(antopt.WithBaseURL("https://saas.example.com/"), antopt.WithAPIKey(tenantKey),
-    antopt.WithHeader("X-End-User", userID))
+    antopt.WithHeader("X-End-User", userID), antopt.WithMaxRetries(0))
 // 同进程时：option.WithHTTPClient(&http.Client{Transport: srv.Transport()})
 ```
 

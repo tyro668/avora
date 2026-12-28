@@ -115,11 +115,13 @@ try (LmbpStream st = c.stream(Map.of("model", model, "messages", msgs))) {
 
 每条终止路径都有确定的结果并释放资源：正常结束、设备报错、取消、超时、设备离线（已下发的任务记为 `OUTCOME_UNKNOWN`）、客户端断开、消费过慢（60 秒未消费，`SLOW_CONSUMER`）。终态只裁决一次，先写存储再对外可见。进程内流的缓冲有上限（64 个写入块）：消费者不读时引擎写入阻塞，设备的流控窗口随之填满。
 
-## 官方客户端原样可用
+## 在后端复用官方客户端
+
+从已验证会话传入当前用户。示例关闭自动重试，避免无幂等键的请求重复执行。需要重试时，遵循[错误与续传约定](../../docs/saas-quickstart.md#5-错误幂等与断流)。
 
 ```python
-openai = OpenAI(base_url="https://saas.example.com/v1", api_key=TENANT_API_KEY, default_headers={"X-End-User": user_id})
-claude = Anthropic(base_url="https://saas.example.com", api_key=TENANT_API_KEY, default_headers={"X-End-User": user_id})
+openai = OpenAI(base_url="https://saas.example.com/v1", api_key=TENANT_API_KEY, max_retries=0, default_headers={"X-End-User": user_id})
+claude = Anthropic(base_url="https://saas.example.com", api_key=TENANT_API_KEY, max_retries=0, default_headers={"X-End-User": user_id})
 ```
 
 ## 测试

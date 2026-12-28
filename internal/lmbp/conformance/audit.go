@@ -332,9 +332,21 @@ func (r *runner) auditIdempotency(ctx context.Context, dev *extDev, model string
 	r.check("Z1", "(user U, Idempotency-Key \"x|y\") and (user \"U|x\", key \"y\") do not collide: the second user cannot replay the first user's task",
 		want(first.st == 200 && strings.Contains(string(first.body), "owner-secret") && st != 200 && !strings.Contains(string(b), "owner-secret"),
 			"first %d; second %d %s", first.st, st, b))
-	st, _, b = r.chatRaw(ctx, body, map[string]string{"Idempotency-Key": "x|y"})
-	r.check("Z1b", "the owner's replay with the same key and body still returns the original task",
-		want(st == 200 && strings.Contains(string(b), "owner-secret"), "status %d %s", st, b))
+	// Last-Event-ID only resumes SSE. A non-streaming replay must never
+	// lose part of its body or return a different task at the terminal seq.
+	var replayErr error
+	for _, cursor := range []string{"", "1", "2"} {
+		headers := map[string]string{"Idempotency-Key": "x|y"}
+		if cursor != "" {
+			headers["Last-Event-ID"] = cursor
+		}
+		status, h, raw := r.chatRaw(ctx, body, headers)
+		if status != 200 || !bytes.Contains(raw, []byte("owner-secret")) || h.Get("X-Task-Id") != f.TaskID {
+			replayErr = fmt.Errorf("cursor %q: status %d, task match %t, body match %t", cursor, status, h.Get("X-Task-Id") == f.TaskID, bytes.Contains(raw, []byte("owner-secret")))
+			break
+		}
+	}
+	r.check("Z1b", "non-streaming owner replay returns the same task and full response with or without Last-Event-ID", replayErr)
 }
 
 // Z2: the gateway never has more unacknowledged bytes in flight than the

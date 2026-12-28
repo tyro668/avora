@@ -65,7 +65,7 @@ start() { # impl port
     fastapi)
       [ -x examples/fastapi/.venv/bin/python ] || { python3 -m venv examples/fastapi/.venv && (cd examples/fastapi && .venv/bin/pip install -q -r requirements.txt); }
       (cd examples/fastapi && TENANT_API_KEY=$LMBP_TENANT_KEY_ACME TENANT_PROFILE_FILE=../../mock/tenant-profiles.example.json PORT=$port LMBP_ISSUER="http://127.0.0.1:$port" \
-        exec .venv/bin/uvicorn app:app --host 127.0.0.1 --port "$port" --ws websockets --log-level warning) >"$tmp/$impl.log" 2>&1 & ;;
+        exec .venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port "$port" --ws websockets --log-level warning) >"$tmp/$impl.log" 2>&1 & ;;
     sdk-go|sdk-go-sqlite)   # examples/go-nethttp: the sdk/go module imported from another module
       (cd examples/go-nethttp && go build -o "$tmp/go-nethttp" .)
       db=""; [ "$impl" = sdk-go-sqlite ] && db="$tmp/sdkgo.db"

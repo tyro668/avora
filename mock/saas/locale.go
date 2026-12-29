@@ -79,7 +79,29 @@ var (
 	enUI = localized(false)
 )
 
+// Only propagate a valid, explicit choice. Automatic language selection
+// should keep following the browser on subsequent requests.
+func languageOverride(r *http.Request) string {
+	if v := r.URL.Query().Get("lang"); v == "en" || v == "zh" {
+		return v
+	}
+	return ""
+}
+
+func localizedPath(path, lang string) string {
+	if lang != "" {
+		return path + "?lang=" + lang
+	}
+	return path
+}
+
 func forRequest(r *http.Request) presentation {
+	if lang := languageOverride(r); lang != "" {
+		if lang == "zh" {
+			return zhUI
+		}
+		return enUI
+	}
 	header := r.Header.Get("Accept-Language")
 	if header == "" {
 		return zhUI // legacy clients

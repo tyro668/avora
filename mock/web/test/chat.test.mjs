@@ -82,3 +82,10 @@ test('chat language selection and every UI key/placeholder are bilingual', () =>
     assert.deepEqual(placeholders(zh), placeholders(en), k);
   }
 });
+
+test('only explicit zh or en can override the browser locale', () => {
+  assert.equal(C.chatLocale('en-US', 'zh'), 'zh');
+  assert.equal(C.chatLocale('zh-CN', 'en'), 'en');
+  assert.equal(C.chatLocale('zh-CN', '<script>'), 'zh');
+  assert.equal(C.chatLocale('fr', 'zh&user_code=example'), 'en');
+});

@@ -89,7 +89,7 @@ func main() {
 			if e != nil {
 				log.Fatal(e)
 			}
-			if i18n.Chinese(os.Getenv("AVORA_LANG")) {
+			if i18n.Chinese(i18n.EnvironmentLocale()) {
 				fmt.Printf("\n  配对码: %s\n  请在浏览器打开 %s 并确认\n\n", p.UserCode, p.LinkURL)
 			} else {
 				fmt.Printf("\n  Pairing code: %s\n  Open %s in a browser and confirm.\n\n", p.UserCode, p.LinkURL)

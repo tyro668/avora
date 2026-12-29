@@ -1,6 +1,6 @@
 # mock/web：模拟 SaaS 聊天页
 
-各网关（Go 参考网关、`mock/node`、`mock/python`、`mock/java`、`mock/rust`）共用的一个静态页面，用来模拟“SaaS 用户通过已配对的本机模型聊天”。纯 HTML + JS，无构建步骤，中文界面。
+各网关（Go 参考网关、`mock/node`、`mock/python`、`mock/java`、`mock/rust`）共用的一个静态页面，用来模拟“SaaS 用户通过已配对的本机模型聊天”。纯 HTML + JS，无构建步骤，自动跟随浏览器语言（中文显示简体中文，其余显示英文）。通过 `/chat?lang=zh` 或 `/chat?lang=en` 可指定语言。配对完成后，地址栏只保留有效的语言选项，不保留配对参数。
 
 | 路径 | 内容 |
 |---|---|
@@ -17,7 +17,7 @@
 - **输入框**：模型选择、添加图片（以 `data:` URI 发送，超过 16 KiB 时网关走 blob 分块）、发送；生成中显示停止按钮，停止会中断请求，网关随即向设备发送 `task.cancel`。
 - **配对新设备**：第一步复制 `lmbp://pair` 链接或 CLI 命令；第二步输入你自己桌面端显示的 8 位配对码后批准或拒绝（网关不再列出待配对请求，弹窗只在用户点击「配对新设备」或页面带 `?user_code=…&jkt=…` 打开时出现；设备名称是设备自报的，只按纯文本显示）。`jkt` 收在默认折叠的「高级」里。
 - **我的设备**：点击左下角设备状态打开。只列在线设备及其模型与能力；离线和已吊销的设备收进「离线和已吊销 (N)」一行；吊销在每台设备的 ⋯ 菜单里，需确认。
-- 错误按错误码显示中文说明（`DEVICE_OFFLINE`、`CONSENT_DENIED`、`MODEL_NOT_FOUND`、`DEVICE_BUSY`、`CAPABILITY_UNSUPPORTED`、`PAYLOAD_TOO_LARGE`、`UNAUTHENTICATED` 等）。
+- 错误按错误码显示中英文说明（`DEVICE_OFFLINE`、`CONSENT_DENIED`、`MODEL_NOT_FOUND`、`DEVICE_BUSY`、`CAPABILITY_UNSUPPORTED`、`PAYLOAD_TOO_LARGE`、`UNAUTHENTICATED` 等）。
 
 ## 认证（开发登录）
 
@@ -64,7 +64,7 @@ go run ./cmd/avora connector -pair-link 'lmbp://pair?v=2&gateway=http%3A%2F%2F12
 
 ## 测试
 
-`node --test mock/web/test` 测试 `chat.js` 中的纯函数（Markdown、高亮、tool_calls 合并、执行步骤、历史分组）；装了 Node 时 `go test ./mock/web` 也会运行它。
+`node --test mock/web/test/*.test.mjs` 测试 `chat.js` 中的纯函数（Markdown、高亮、tool_calls 合并、执行步骤、历史分组）；装了 Node 时 `go test ./mock/web` 也会运行它。
 
 ## 端到端测试
 

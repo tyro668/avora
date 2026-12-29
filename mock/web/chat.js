@@ -159,10 +159,11 @@ const chatMessages = {
   oneTask: { zh: "1 次任务", en: "1 task" },
   oneTool: { zh: "1 次工具调用", en: "1 tool call" },
 };
-function chatLocale(tag) {
+function chatLocale(tag, override) {
+  if (override === 'zh' || override === 'en') return override;
   return /^zh(?:[-_]|$)/i.test(tag || '') ? 'zh' : 'en';
 }
-const chatLanguage = typeof document === 'undefined' ? 'zh' : chatLocale(navigator.language);
+const chatLanguage = typeof document === 'undefined' ? 'zh' : chatLocale(navigator.language, new URLSearchParams(location.search).get('lang'));
 function tChat(key, values = {}) {
   return chatMessages[key][chatLanguage].replace(/\{(\w+)\}/g, (_, name) => String(values[name]));
 }
@@ -567,7 +568,11 @@ if (typeof document !== 'undefined') (function () {
       // device_name is reported by the device itself: shown as plain text and labelled as such.
       pairMsg(r.status === 'approved' ? tChat('approvedHelp', { name: r.device_name || tChat('unnamed'), id: r.device_id }) : tChat('deniedHelp'));
       $('code').value = ''; $('jkt').value = ''; renderCode();
-      if (location.search) window.history.replaceState(null, '', location.pathname);
+      if (location.search) {
+        // Remove pairing data. Only a validated, explicit locale can survive reload.
+        const suffix = qs.get('lang') === chatLanguage ? '?lang=' + chatLanguage : '';
+        window.history.replaceState(null, '', location.pathname + suffix);
+      }
       if (r.status === 'approved') {
         toast(tChat('pairDone', { id: r.device_id }));
         closeModal('pairModal');

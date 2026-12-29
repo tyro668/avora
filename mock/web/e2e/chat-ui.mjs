@@ -86,8 +86,17 @@ for (const impl of impls) {
     if ((await r.text()).includes(key)) throw new Error('key leaked into HTML');
     ok('GET /chat serves the page with CSP, no key in HTML');
 
-    // login
+    // Detect the browser language, then verify the opposite override before login.
     await page.goto(base + '/chat');
+    if (await page.getAttribute('html', 'lang') !== text('zh-CN', 'en')) throw new Error('browser locale ignored');
+    await page.goto(base + '/chat?lang=' + text('en', 'zh'));
+    if (await page.getAttribute('html', 'lang') !== text('en', 'zh-CN') ||
+        await page.textContent('[data-i18n="loginTitle"]') !== text('Sign in to mock SaaS', '登录模拟 SaaS')) throw new Error('language override ignored');
+    ok('browser locale and explicit language override');
+
+    // Pairing should keep only the selected locale in the URL.
+    const langQuery = '?lang=' + text('zh', 'en');
+    await page.goto(base + '/chat' + langQuery + '&tenant=acme');
     await page.fill('#key', 'x'.repeat(40)); await page.click('#loginForm button[type=submit]');
     await page.waitForFunction(() => document.getElementById('loginErr').textContent.length > 0);
     ok('wrong key rejected: ' + (await page.textContent('#loginErr')));
@@ -142,6 +151,7 @@ for (const impl of impls) {
     if (!a.text.includes('第 2 轮')) throw new Error('multi-turn history not sent: ' + a.text);
     ok('multi-turn: model saw 2 user turns');
     // history survives a reload (localStorage) and re-renders both answers with their step timelines
+    if (new URL(page.url()).search !== langQuery) throw new Error('pairing failed to clean URL or preserve locale');
     await page.reload(); await page.waitForSelector('#app:not(.hidden)');
     await page.click('#hist .hi');
     await page.waitForFunction(() => document.querySelectorAll('.turn.assistant[data-state=done]').length === 2);

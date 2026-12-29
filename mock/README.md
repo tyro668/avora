@@ -67,7 +67,7 @@ bin/lmbpmock connector -saas http://127.0.0.1:3000 -model-url http://127.0.0.1:1
 
 ## 界面语言
 
-- 各网关共享的 `/chat` 按浏览器语言显示中文或英文，词条在 `web/chat.js`。Go 模拟业务页（`saas/`）按请求的 `Accept-Language` 选择，未提供该头时沿用中文。用户输入、设备名称与模型回复不翻译。
-- 从仓库根目录运行 `CHAT_LOCALE=en-US bash scripts/chat-ui-e2e.sh go` 可验英文网页；改为 `zh-CN` 验中文。单元测试用 `node --test mock/web/test`。
-- `AVORA_LANG=en` 可切换 `lmbpmock demo` 的解说与 `connector` 的配对提示，默认保留中文。演示所用的中文消息是多字节传输测试数据，原样保留。
+- 各网关共享的 `/chat` 按浏览器语言显示中文或英文，词条在 `web/chat.js`。Go 模拟业务页（`saas/`）按请求的 `Accept-Language` 选择，未提供该头时沿用中文。两种网页均可用 `?lang=zh` 或 `?lang=en` 指定语言，例如 `/chat?lang=en`。用户输入、设备名称与模型回复不翻译。
+- 从仓库根目录运行 `CHAT_LOCALE=en-US bash scripts/chat-ui-e2e.sh go` 可验英文网页；改为 `zh-CN` 验中文。单元测试用 `node --test mock/web/test/*.test.mjs`。
+- `lmbpmock demo` 的解说与 `lmbpmock connector` 的配对提示按 `AVORA_LANG`、`LC_ALL`、`LC_MESSAGES`、`LANG` 的顺序取第一个非空值（中文显示简体中文，其他语言显示英文，全部为空时沿用中文）。可用 `AVORA_LANG=zh` 或 `AVORA_LANG=en` 指定。演示所用的中文消息是多字节传输测试数据，原样保留。
 - `go run ./cmd/lmbp-conformance -list -list-lang en` 输出英文验收表。省略 `-list-lang` 仍输出与规范 §13.2 一致的中文表，检查 ID 不变。

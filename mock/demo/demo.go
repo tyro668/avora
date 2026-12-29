@@ -25,6 +25,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tyro668/avora/internal/i18n"
 	"github.com/tyro668/avora/internal/lmbp"
 	"github.com/tyro668/avora/internal/lmbp/client"
 	"github.com/tyro668/avora/internal/lmbp/gateway"
@@ -78,7 +79,7 @@ func (c *countingExec) Execute(ctx context.Context, run lmbp.TaskRun, emit func(
 
 func Run(ctx context.Context, out io.Writer, dir string) (*Result, error) {
 	res := &Result{}
-	copyText := narrationFor(os.Getenv("AVORA_LANG"))
+	copyText := narrationFor(i18n.EnvironmentLocale())
 	say := func(f string, a ...any) { fmt.Fprintf(out, f+"\n", a...) }
 	quiet := log.New(io.Discard, "", 0)
 	gwLogs := &syncBuf{}

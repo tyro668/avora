@@ -69,15 +69,23 @@ func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	lang := languageOverride(r)
+	ui := forRequest(r)
+	next := r.FormValue("next")
+	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.Contains(next, `\`) {
+		next = localizedPath("/", lang)
+	}
+	data := map[string]string{"Next": next, "Lang": lang}
 	if r.Method == http.MethodGet {
-		forRequest(r).page.ExecuteTemplate(w, "login", map[string]string{"Next": r.URL.Query().Get("next")})
+		ui.page.ExecuteTemplate(w, "login", data)
 		return
 	}
 	u, p := r.FormValue("user"), r.FormValue("password")
 	want, ok := s.cfg.Users[u]
 	if !ok || subtle.ConstantTimeCompare([]byte(want), []byte(p)) != 1 {
 		w.WriteHeader(401)
-		forRequest(r).page.ExecuteTemplate(w, "login", map[string]string{"Error": forRequest(r).loginError})
+		data["Error"] = ui.loginError
+		ui.page.ExecuteTemplate(w, "login", data)
 		return
 	}
 	b := make([]byte, 24)
@@ -87,10 +95,6 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	s.sessions[sid] = u
 	s.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: "sid", Value: sid, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Expires: time.Now().Add(12 * time.Hour)})
-	next := r.FormValue("next")
-	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
-		next = "/"
-	}
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
@@ -101,7 +105,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 	}
 	http.SetCookie(w, &http.Cookie{Name: "sid", Value: "", Path: "/", MaxAge: -1})
-	http.Redirect(w, r, "/login", http.StatusSeeOther)
+	http.Redirect(w, r, localizedPath("/login", languageOverride(r)), http.StatusSeeOther)
 }
 
 type userHandler func(w http.ResponseWriter, r *http.Request, user string)
@@ -119,7 +123,11 @@ func (s *Server) auth(h userHandler) http.HandlerFunc {
 				http.Error(w, `{"error":{"message":"login required","code":"UNAUTHENTICATED"}}`, 401)
 				return
 			}
-			http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
+			query := url.Values{"next": {r.URL.RequestURI()}}
+			if lang := languageOverride(r); lang != "" {
+				query.Set("lang", lang)
+			}
+			http.Redirect(w, r, "/login?"+query.Encode(), http.StatusSeeOther)
 			return
 		}
 		// CSRF: SameSite=Strict cookie plus an Origin check on state-changing requests.
@@ -191,7 +199,7 @@ func (s *Server) proxy(method, path string) userHandler {
 }
 
 func (s *Server) link(w http.ResponseWriter, r *http.Request, user string) {
-	data := map[string]any{"User": user, "Code": r.URL.Query().Get("user_code"), "JKT": r.URL.Query().Get("jkt")}
+	data := map[string]any{"Lang": languageOverride(r), "User": user, "Code": r.URL.Query().Get("user_code"), "JKT": r.URL.Query().Get("jkt")}
 	if r.Method == http.MethodPost {
 		jkt := r.FormValue("jkt")
 		b, _ := json.Marshal(map[string]any{"user_code": r.FormValue("user_code"), "deny": r.FormValue("deny") == "1", "jkt": jkt})
@@ -241,7 +249,7 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request, user string) {
 		http.NotFound(w, r)
 		return
 	}
-	forRequest(r).page.ExecuteTemplate(w, "home", map[string]string{"User": user, "Tenant": s.cfg.TenantID, "Public": s.cfg.PublicURL})
+	forRequest(r).page.ExecuteTemplate(w, "home", map[string]string{"Lang": languageOverride(r), "User": user, "Tenant": s.cfg.TenantID, "Public": s.cfg.PublicURL})
 }
 
 func wantsJSON(r *http.Request) bool {
@@ -281,15 +289,15 @@ button:hover{background:var(--brand-hover)}button.sec{background:#fff;color:var(
 .composer textarea{flex:1;resize:none;background:#fff}
 </style></head><body>{{end}}
 {{define "login"}}{{template "head"}}<div class="auth-box"><h2 style="margin-top:0">{{t "signIn"}}</h2>{{if .Error}}<p class="err">{{.Error}}</p>{{end}}
-<form method="post" action="/login"><input type="hidden" name="next" value="{{.Next}}"><p><input name="user" placeholder="{{t "username"}}" style="width:100%"></p>
+<form method="post" action="/login{{if .Lang}}?lang={{.Lang}}{{end}}"><input type="hidden" name="next" value="{{.Next}}"><p><input name="user" placeholder="{{t "username"}}" style="width:100%"></p>
 <p><input name="password" type="password" placeholder="{{t "password"}}" style="width:100%"></p><button style="width:100%">{{t "login"}}</button></form></div></body></html>{{end}}
-{{define "link"}}{{template "head"}}<header><h1>Mock SaaS · {{t "authorize"}}</h1><span class="sp"></span><span>{{t "user"}}<b>{{.User}}</b></span><a href="/">{{t "back"}}</a></header>
+{{define "link"}}{{template "head"}}<header><h1>Mock SaaS · {{t "authorize"}}</h1><span class="sp"></span><span>{{t "user"}}<b>{{.User}}</b></span><a href="/{{if .Lang}}?lang={{.Lang}}{{end}}">{{t "back"}}</a></header>
 <div class="auth-box" style="max-width:480px"><h3>{{t "link"}}</h3><p style="color:var(--mut)">{{t "codeIntro"}}<span class="code" style="font-size:16px">BCDF-GHJK</span>{{t "codeHelp"}}</p>
 {{if .Result}}<p class="ok">{{if eq (index .Result "status") "approved"}}{{t "approved"}}{{else}}{{t "denied"}}{{end}}{{t "name"}}{{index .Result "device_name"}}{{t "id"}}{{index .Result "device_id"}}{{t "endParen"}}</p>{{end}}
 {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
-<form method="post" action="/link"><input type="hidden" name="jkt" value="{{.JKT}}"><p><input name="user_code" value="{{.Code}}" placeholder="XXXX-XXXX" class="code" style="width:100%" autocomplete="off"></p>
+<form method="post" action="/link{{if .Lang}}?lang={{.Lang}}{{end}}"><input type="hidden" name="jkt" value="{{.JKT}}"><p><input name="user_code" value="{{.Code}}" placeholder="XXXX-XXXX" class="code" style="width:100%" autocomplete="off"></p>
 <div style="display:flex;gap:8px"><button style="flex:1">{{t "allow"}}</button> <button name="deny" value="1" class="sec">{{t "deny"}}</button></div></form></div></body></html>{{end}}
-{{define "home"}}{{template "head"}}<header><h1>Mock SaaS · {{t "chat"}}</h1><span class="sp"></span><span><b>{{.User}}</b>{{t "tenant"}}{{.Tenant}}{{t "endParen"}}</span><a href="/link">{{t "pair"}}</a><form style="display:inline" method="post" action="/logout"><button class="sec">{{t "logout"}}</button></form></header>
+{{define "home"}}{{template "head"}}<header><h1>Mock SaaS · {{t "chat"}}</h1><span class="sp"></span><span><b>{{.User}}</b>{{t "tenant"}}{{.Tenant}}{{t "endParen"}}</span><a href="/link{{if .Lang}}?lang={{.Lang}}{{end}}">{{t "pair"}}</a><form style="display:inline" method="post" action="/logout{{if .Lang}}?lang={{.Lang}}{{end}}"><button class="sec">{{t "logout"}}</button></form></header>
 <div class="wrap"><div class="workspace">
 <div><div class="card"><h3>{{t "devices"}}</h3><div id="devices">{{t "loading"}}</div>
 <p style="color:var(--mut);font-size:12.5px;margin-bottom:0">{{t "paste"}}<code>{{.Public}}</code>{{t "start"}}</p></div></div>

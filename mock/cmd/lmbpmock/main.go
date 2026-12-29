@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tyro668/avora/internal/i18n"
 	"github.com/tyro668/avora/internal/lmbp/client"
 	"github.com/tyro668/avora/internal/lmbp/gateway"
 	"github.com/tyro668/avora/mock/demo"
@@ -88,7 +89,11 @@ func main() {
 			if e != nil {
 				log.Fatal(e)
 			}
-			fmt.Printf("\n  配对码: %s\n  请在浏览器打开 %s 并确认\n\n", p.UserCode, p.LinkURL)
+			if i18n.Chinese(i18n.EnvironmentLocale()) {
+				fmt.Printf("\n  配对码: %s\n  请在浏览器打开 %s 并确认\n\n", p.UserCode, p.LinkURL)
+			} else {
+				fmt.Printf("\n  Pairing code: %s\n  Open %s in a browser and confirm.\n\n", p.UserCode, p.LinkURL)
+			}
 			if ident, e = p.Wait(ctx); e != nil {
 				log.Fatal(e)
 			}

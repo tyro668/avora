@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:shadcn_flutter/shadcn_flutter.dart';
 
+import 'i18n.dart';
 import 'app_dialog.dart';
 import 'app_version.dart';
 import 'backend_catalog.dart';
@@ -13,6 +14,8 @@ import 'native_api.dart';
 import 'status_contract.dart';
 import 'tokens.dart';
 import 'ui_kit.dart';
+
+enum _TestPhase { testing, completed, failed }
 
 /// Result of the last connection test of a scheme (this session only).
 class SchemeTest {
@@ -90,8 +93,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
   bool checkingCodex = false;
   bool loginPending = false;
   String? loginURL;
-  String? testStatus;
-  bool testPassed = false;
+  _TestPhase? _phase;
   bool editorOpen = false;
   String? error;
   List<String> codexModels = [];
@@ -156,7 +158,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
     if (!isCLI || reasoning.isEmpty) return null;
     final info = currentModelCapabilities;
     if (info?.known == true && info!.option(reasoning) == null) {
-      return '该模型不支持已配置的思考档位，请选择默认或其他可用档位。';
+      return l10n.unsupportedEffort;
     }
     return null;
   }
@@ -184,7 +186,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
         _fillNameFromModel();
       }
       dirty = true;
-      testStatus = null;
+      _phase = null;
       editorTest = null;
     });
   }
@@ -297,7 +299,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
     if (!mounted) return;
     setState(() {
       dirty = true;
-      testStatus = null;
+      _phase = null;
       editorTest = null;
     });
   }
@@ -341,7 +343,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
     isDefault = a['is_default'] == true;
     skipModelProbe = a['skip_model_probe'] == true;
     dirty = false;
-    testStatus = null;
+    _phase = null;
     editorTest = null;
     advancedOpen = false;
     error = null;
@@ -355,7 +357,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
     if (editorOpen && !await allowDiscard() || !mounted) return;
     final draft = <String, dynamic>{
       'id': 'draft_${DateTime.now().microsecondsSinceEpoch}',
-      'name': '未命名方案',
+      'name': l10n.unnamedProfile,
       'type': 'codex_app_server',
       'provider': 'codex',
       'models': <String>[],
@@ -402,7 +404,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
           content: content ?? Text(message),
           actions: [
             AppButton(
-              label: '取消',
+              label: l10n.cancel,
               onPressed: () => Navigator.of(ctx).pop(false),
             ),
             AppButton(
@@ -430,7 +432,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
 
   Future<bool> allowDiscard() async {
     if (!dirty) return true;
-    return confirm('放弃未保存的更改？', '当前方案的更改尚未保存。', '放弃更改');
+    return confirm(l10n.discardQuestion, l10n.unsavedChanges, l10n.discard);
   }
 
   Future<void> openEditor(Map<String, dynamic> existing) async {
@@ -444,7 +446,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
   Future<void> setDefault(Map<String, dynamic> a) async {
     if (a['is_default'] == true) return;
     if (a['draft'] == true) {
-      setState(() => error = '请先保存方案，再设为默认。');
+      setState(() => error = l10n.saveBeforeDefault);
       return;
     }
     if (!await allowDiscard() || !mounted) return;
@@ -459,9 +461,9 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
 
   Future<void> deleteProfile(Map<String, dynamic> a) async {
     if (!await confirm(
-          '删除方案',
+          l10n.deleteProfile,
           '',
-          '删除方案',
+          l10n.deleteProfile,
           destructive: true,
           content: DeleteSchemeMessage(
             name: '${a['name'] ?? a['id']}',
@@ -564,13 +566,16 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
       DateTime.now(),
       ok
           ? (models.isEmpty
-                ? '模型可用'
-                : '发现 ${models.length} 个模型：${models.join('、')}')
+                ? l10n.modelReady
+                : l10n.modelsFound(
+                    models.length,
+                    models.join(l10n.listSeparator),
+                  ))
           : (r['error'] is String && (r['error'] as String).isNotEmpty
                 ? r['error'] as String
                 : r['auth_state'] == 'required'
-                ? '需要登录'
-                : '请检查连接配置、登录状态和模型 ID'),
+                ? l10n.signInRequired
+                : l10n.checkSetup),
       models,
       limits: (r['limits'] as Map?)?.cast<String, dynamic>() ?? const {},
     );
@@ -582,7 +587,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
       context,
       DialogConfiguration<bool>(
         builder: (ctx) => AppDialog(
-          title: const Text('重命名方案'),
+          title: Text(l10n.renameProfile),
           content: SizedBox(
             width: 360,
             child: Column(
@@ -592,7 +597,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                 appTextField(context, controller: input),
                 const SizedBox(height: 4),
                 Text(
-                  '名称不区分大小写，不能与其他方案重复',
+                  l10n.uniqueName,
                   style: AppText.xs.copyWith(color: AppTokens.of(context).fg3),
                 ),
               ],
@@ -600,11 +605,11 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
           ),
           actions: [
             AppButton(
-              label: '取消',
+              label: l10n.cancel,
               onPressed: () => Navigator.of(ctx).pop(false),
             ),
             AppButton(
-              label: '确定',
+              label: l10n.ok,
               variant: ButtonVariant.primary,
               onPressed: () => Navigator.of(ctx).pop(true),
             ),
@@ -670,7 +675,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
       checkingCodex = false;
       skipModelProbe = false;
       apiKey.clear();
-      testStatus = null;
+      _phase = null;
       editorTest = null;
       error = null;
       providerModels = [];
@@ -683,14 +688,14 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
   Future<void> fetchModels() async {
     if (isCLI) return fetchCatalog();
     if (!isCLI && baseURL.text.trim().isEmpty) {
-      setState(() => error = '请先填写 API 地址。');
+      setState(() => error = l10n.addressFirst);
       return;
     }
     if (!isCLI &&
         provider != 'ollama' &&
         apiKey.text.trim().isEmpty &&
         !hasReusableKey) {
-      setState(() => error = '请先填写 API 密钥。');
+      setState(() => error = l10n.keyFirst);
       return;
     }
     setState(() {
@@ -715,11 +720,11 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
         return;
       setState(() {
         providerModels = list;
-        if (list.isEmpty) error = '服务商没有返回模型，请使用自定义模型。';
+        if (list.isEmpty) error = l10n.noModelsReturned;
       });
     } catch (e) {
       if (mounted && provider == requestedProvider && selectedID == requestedID)
-        setState(() => error = '获取模型失败：$e');
+        setState(() => error = l10n.fetchModelsFailed(e));
     } finally {
       if (mounted) setState(() => fetchingModels = false);
     }
@@ -783,7 +788,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
             codexModels = [];
           } else {
             providerModels = [];
-            error = '获取模型失败：$e';
+            error = l10n.fetchModelsFailed(e);
           }
         });
       }
@@ -824,7 +829,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                       RegExp(r'^127\.\d+\.\d+\.\d+$').hasMatch(host))));
       if (!safeUrl) {
         unawaited(cancelCodexLoginAsync().catchError((_) {}));
-        setState(() => error = '登录链接地址不受支持，已取消');
+        setState(() => error = l10n.loginBlocked);
         return;
       }
       setState(() {
@@ -844,7 +849,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
         (_) => checkLogin(),
       );
     } catch (e) {
-      if (mounted) setState(() => error = '启动订阅登录失败：$e');
+      if (mounted) setState(() => error = l10n.loginStartError(e));
     } finally {
       if (mounted) setState(() => working = false);
     }
@@ -866,7 +871,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => error = '检查订阅登录失败：$e');
+      if (mounted) setState(() => error = l10n.loginCheckError(e));
     } finally {
       checkingCodex = false;
     }
@@ -885,9 +890,9 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
 
   Future<void> logoutCodex() async {
     if (!await confirm(
-          '断开 ${backend.label}',
-          '将退出本机 Codex CLI 的登录状态，其他使用此登录的应用也会受到影响。',
-          '断开连接',
+          l10n.disconnectProvider(backend.label),
+          l10n.signOutWarning,
+          l10n.disconnectAction,
           destructive: true,
         ) ||
         !mounted)
@@ -905,7 +910,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
           catalogSource = null;
           catalogRequest++;
           checkingCodex = false;
-          testStatus = null;
+          _phase = null;
         });
     } catch (e) {
       if (mounted) setState(() => error = '$e');
@@ -952,23 +957,23 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
   }
 
   String? validate() {
-    if (model.text.trim().isEmpty) return '请输入模型 ID。';
+    if (model.text.trim().isEmpty) return l10n.enterModel;
     _fillNameFromModel(); // Testing/saving also commits a manually entered model.
-    if (name.text.trim().isEmpty) return '请输入方案名称。';
+    if (name.text.trim().isEmpty) return l10n.enterProfileName;
     final dup = nameError;
     if (dup != null) return dup;
     if (backend.limits.contextWindow &&
         contextWindow.text.trim().isNotEmpty &&
         (int.tryParse(contextWindow.text.trim()) ?? -1) < 1)
-      return '上下文窗口必须是正整数。';
+      return l10n.contextPositive;
     if (backend.limits.maxOutput &&
         maxTokens.text.trim().isNotEmpty &&
         (int.tryParse(maxTokens.text.trim()) ?? -1) < 1)
-      return '最大输出 Token 必须是正整数。';
+      return l10n.maxOutputPositive;
     if (effortIssue != null) return effortIssue;
-    if (!isCLI && baseURL.text.trim().isEmpty) return '请输入 API 根地址。';
+    if (!isCLI && baseURL.text.trim().isEmpty) return l10n.enterApiUrl;
     if (backend.needsApiKey && apiKey.text.trim().isEmpty && !hasReusableKey)
-      return '请输入 API 密钥。';
+      return l10n.enterApiKey;
     return null;
   }
 
@@ -981,8 +986,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
     setState(() {
       working = true;
       error = null;
-      testStatus = '正在测试连接…';
-      testPassed = false;
+      _phase = _TestPhase.testing;
     });
     final sw = Stopwatch()..start();
     final reqID = selectedID;
@@ -996,15 +1000,12 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
         if (reqID != null && !reqCreating) {
           lastTests[reqID] = editorTest!;
         }
-        testPassed = result['health'] == 'ready';
-        testStatus = testPassed
-            ? '连接成功，模型可用'
-            : '连接不可用：${result['auth_state'] == 'required' ? '需要登录' : '请检查地址、密钥和模型 ID'}';
+        _phase = _TestPhase.completed;
       });
     } catch (e) {
       if (mounted && selectedID == reqID)
         setState(() {
-          testStatus = '连接测试失败';
+          _phase = _TestPhase.failed;
           editorTest = SchemeTest(
             false,
             sw.elapsedMilliseconds,
@@ -1045,15 +1046,12 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
       dirty = false;
       editorOpen = false;
       await widget.onChanged();
-      if (mounted) {
-        setState(() => testStatus ??= '设置已保存');
-      }
     } catch (e) {
       if (mounted && selectedID == draftID) {
         setState(
           () => error = '$e'.contains('scheme name already exists')
-              ? '保存失败：方案名称已被其他方案使用，请换一个名称'
-              : '保存失败：$e',
+              ? l10n.nameTaken
+              : l10n.saveFailed(e),
         );
       }
     } finally {
@@ -1112,7 +1110,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                     ),
                     if (adapter['is_default'] == true) ...[
                       const SizedBox(width: 8),
-                      const StatusBadge('默认', tone: Tone.brand),
+                      StatusBadge(l10n.defaultLabel, tone: Tone.brand),
                     ],
                     if (h.badge != null) ...[
                       const SizedBox(width: 8),
@@ -1120,7 +1118,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                     ],
                     if (adapter['draft'] == true) ...[
                       const SizedBox(width: 8),
-                      const StatusBadge('草稿'),
+                      StatusBadge(l10n.draft),
                     ],
                   ],
                 ),
@@ -1147,7 +1145,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                 builder: (anchor) => AppIconButton(
                   key: ValueKey('scheme-menu-${adapter['id']}'),
                   icon: LucideIcons.ellipsisVertical,
-                  tooltip: '更多操作',
+                  tooltip: l10n.moreActions,
                   onPressed: () => options(adapter, anchor),
                 ),
               ),
@@ -1167,7 +1165,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
     final tone = toneOf(bar.level);
     final c = ToneColors.of(context, tone);
     final device =
-        '${widget.status?['device_name'] ?? widget.status?['device_id'] ?? '本机设备'}';
+        '${widget.status?['device_name'] ?? widget.status?['device_id'] ?? l10n.thisDevice}';
     final runningCount = ds.stale
         ? 0
         : ((widget.status?['running_tasks'] as num?)?.toInt() ?? 0);
@@ -1228,7 +1226,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                           ),
                           const SizedBox(width: 8),
                           Text(
-                            paired ? '连接详情 ›' : '立即连接 ›',
+                            paired ? l10n.connectionDetails : l10n.connectNow,
                             style: AppText.sm.copyWith(
                               color: pillFg,
                               fontWeight: AppText.medium,
@@ -1261,7 +1259,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                 if (runningCount > 0 && widget.onTasksTap != null)
                   Tooltip(
                     tooltip: (_) =>
-                        const TooltipContainer(child: Text('点击查看实时流式输出')),
+                        TooltipContainer(child: Text(l10n.showLiveOutput)),
                     child: MouseRegion(
                       cursor: SystemMouseCursors.click,
                       child: GestureDetector(
@@ -1288,7 +1286,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                               ),
                               const SizedBox(width: 6),
                               Text(
-                                '$count 个任务',
+                                l10n.taskCount(count),
                                 style: AppText.sm.copyWith(
                                   color: t.brand,
                                   fontWeight: AppText.semibold,
@@ -1309,14 +1307,17 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                 else ...[
                   Icon(LucideIcons.list, size: 16, color: t.fg2),
                   const SizedBox(width: 6),
-                  Text('$count 个任务', style: AppText.sm.copyWith(color: t.fg2)),
+                  Text(
+                    l10n.taskCount(count),
+                    style: AppText.sm.copyWith(color: t.fg2),
+                  ),
                 ],
               ],
             ),
           ),
           const SizedBox(width: 12),
           AppButton(
-            label: '用量统计',
+            label: l10n.usage,
             icon: LucideIcons.chartColumn,
             variant: ButtonVariant.ghost,
             onPressed: widget.onUsageTap,
@@ -1334,7 +1335,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
             ),
             child: Text(
               appVersionLabel,
-              style: monoStyle(AppText.xs.copyWith(color: t.fg3)),
+              style: AppText.xs.copyWith(color: t.fg3),
             ),
           ),
         ],
@@ -1376,12 +1377,12 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
               ),
             ),
             const SizedBox(width: 12),
-            Flexible(child: _title('配置方案')),
+            Flexible(child: _title(l10n.profiles)),
           ],
         ),
         actions: [
           AppButton(
-            label: '添加方案',
+            label: l10n.addProfile,
             icon: LucideIcons.plus,
             variant: ButtonVariant.primary,
             onPressed: addScheme,
@@ -1392,11 +1393,11 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
         Expanded(
           child: EmptyState(
             icon: LucideIcons.layers,
-            title: '添加第一个模型方案',
-            message: '方案描述本机可用的 CLI、Ollama 模型或兼容 API。远端服务只能调用你授权的方案。',
+            title: l10n.firstProfile,
+            message: l10n.profilesIntro,
             action: AppButton(
               key: const ValueKey('empty-add-scheme'),
-              label: '添加方案',
+              label: l10n.addProfile,
               icon: LucideIcons.plus,
               variant: ButtonVariant.primary,
               onPressed: addScheme,
@@ -1413,9 +1414,9 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
           ),
           child: Row(
             children: [
-              Expanded(flex: 4, child: _th('方案名称')),
+              Expanded(flex: 4, child: _th(l10n.profileName)),
               const SizedBox(width: 12),
-              Expanded(flex: 5, child: _th('服务')),
+              Expanded(flex: 5, child: _th(l10n.provider)),
               const SizedBox(width: AppSize.button),
             ],
           ),
@@ -1612,9 +1613,9 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
           controller: model,
           onSubmitted: (_) => _fillNameFromModel(),
           placeholder: switch (provider) {
-            'codex' => '输入模型 ID',
-            'ollama' => '输入本地模型 ID（如 qwen3:8b）',
-            _ => '输入供应商提供的模型 ID',
+            'codex' => l10n.enterModelId,
+            'ollama' => l10n.localModelExample,
+            _ => l10n.providerModelId,
           },
         ),
       );
@@ -1627,7 +1628,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
           color: AppTokens.of(context).fg2,
         ),
         value: model.text.isEmpty ? null : model.text,
-        placeholder: const Text('选择模型'),
+        placeholder: Text(l10n.selectModel),
         constraints: const BoxConstraints(minHeight: AppSize.input),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
         borderRadius: BorderRadius.circular(AppRadius.control),
@@ -1636,7 +1637,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
         popupWidthConstraint: PopoverConstraint.anchorFixedSize,
         popupConstraints: const BoxConstraints(maxHeight: 280),
         itemBuilder: (context, value) => Text(
-          value == _customItem ? '+ 自定义模型…' : value,
+          value == _customItem ? l10n.addCustomModel : value,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: AppText.md.copyWith(color: t.fg),
@@ -1666,7 +1667,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
               SelectItemButton(
                 value: _customItem,
                 child: Text(
-                  '+ 自定义模型…',
+                  l10n.addCustomModel,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppText.sm.copyWith(
@@ -1688,22 +1689,22 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
       context,
       DialogConfiguration<bool>(
         builder: (ctx) => AppDialog(
-          title: const Text('自定义模型'),
+          title: Text(l10n.customModel),
           content: SizedBox(
             width: 380,
             child: appTextField(
               ctx,
               controller: input,
-              placeholder: '输入供应商提供的模型 ID',
+              placeholder: l10n.providerModelId,
             ),
           ),
           actions: [
             AppButton(
-              label: '取消',
+              label: l10n.cancel,
               onPressed: () => Navigator.of(ctx).pop(false),
             ),
             AppButton(
-              label: '确定',
+              label: l10n.ok,
               variant: ButtonVariant.primary,
               onPressed: () => Navigator.of(ctx).pop(true),
             ),
@@ -1777,12 +1778,14 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
     String? cwHint;
     if (l.contextWindow) {
       cwHint = detected is Map && detected['state'] == 'detected'
-          ? '已检测：${limitStateLabel(detected.cast<String, dynamic>())}'
-          : '执行前按估算的输入 Token 预检（估算偏低，只拒绝明显超出的请求）';
+          ? l10n.modelDetected(
+              limitStateLabel(detected.cast<String, dynamic>()),
+            )
+          : l10n.precheckHelp;
     }
     final missing = [
-      if (!l.contextWindow) '上下文窗口',
-      if (!l.maxOutput) '最大输出 Token',
+      if (!l.contextWindow) l10n.contextWindow,
+      if (!l.maxOutput) l10n.maxOutputTokens,
     ];
     return Column(
       key: const Key('limitFields'),
@@ -1795,7 +1798,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
               if (l.contextWindow)
                 Expanded(
                   child: _field(
-                    '上下文窗口',
+                    l10n.contextWindow,
                     appTextField(
                       context,
                       controller: contextWindow,
@@ -1808,7 +1811,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
               if (l.maxOutput)
                 Expanded(
                   child: _field(
-                    '最大输出 Token',
+                    l10n.maxOutputTokens,
                     appTextField(
                       context,
                       controller: maxTokens,
@@ -1816,7 +1819,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                     ),
                     hint: l.maxOutputVia.isEmpty
                         ? null
-                        : '通过 ${l.maxOutputVia} 传给模型',
+                        : l10n.sentVia(l.maxOutputVia),
                   ),
                 ),
             ],
@@ -1840,7 +1843,10 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    '${backend.short} 不支持限制${missing.join('和')}，这里不提供设置，用量不受 Avora 限制。',
+                    l10n.missingLimits(
+                      backend.short,
+                      missing.join(l10n.listAnd),
+                    ),
                     key: const Key('limitsUnsupported'),
                     style: AppText.xs.copyWith(color: t.fg3),
                   ),
@@ -1858,11 +1864,16 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
         c.text.trim().isEmpty ? empty : c.text.trim();
     final parts = [
       if (l.contextWindow)
-        '上下文窗口 ${v(contextWindow, l.contextDetect.isNotEmpty ? '自动检测' : '未知')}',
-      if (l.maxOutput) '最大输出 ${v(maxTokens, l.maxOutputPlaceholder)}',
+        l10n.contextSummary(
+          v(
+            contextWindow,
+            l.contextDetect.isNotEmpty ? l10n.autoDetect : l10n.unknown,
+          ),
+        ),
+      if (l.maxOutput) l10n.outputSummary(v(maxTokens, l.maxOutputPlaceholder)),
     ];
     if (provider != 'anthropic' && provider != 'ollama') {
-      parts.add('思考强度 ${_reasoningLabel(reasoning)}');
+      parts.add(l10n.effortSummary(_reasoningLabel(reasoning)));
     }
     return parts.join(' · ');
   }
@@ -1872,14 +1883,18 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
   Widget _testAlert() {
     final r = editorTest;
     if (r == null) return const SizedBox.shrink();
-    final failedCall = !r.ok && r.models.isEmpty && testStatus == '连接测试失败';
+    final failedCall = !r.ok && r.models.isEmpty && _phase == _TestPhase.failed;
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: AppAlert(
         key: const ValueKey('test-result'),
         tone: r.ok ? Tone.success : Tone.danger,
         inline: true,
-        title: r.ok ? '连接测试通过' : (failedCall ? '连接测试失败' : '连接不可用'),
+        title: r.ok
+            ? l10n.testPassed
+            : (failedCall
+                  ? l10n.connectionTestFailed
+                  : l10n.connectionUnavailable),
         message: '${r.ms} ms · ${r.message}',
       ),
     );
@@ -1914,17 +1929,17 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                     ),
                   _sectionCard(
                     icon: LucideIcons.slidersHorizontal,
-                    title: '基本信息',
+                    title: l10n.basicInfo,
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Expanded(
                           child: _field(
-                            '方案名称',
+                            l10n.profileName,
                             appTextField(
                               context,
                               controller: name,
-                              placeholder: '输入名称，或选定模型后自动填充',
+                              placeholder: l10n.nameOrModel,
                               onChanged: (value) {
                                 if (value.trim().isNotEmpty) {
                                   nameAssigned = true;
@@ -1937,14 +1952,18 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                         ),
                         const SizedBox(width: 14),
                         Expanded(
-                          child: _field('服务', _providerSelect(), bottom: 0),
+                          child: _field(
+                            l10n.provider,
+                            _providerSelect(),
+                            bottom: 0,
+                          ),
                         ),
                       ],
                     ),
                   ),
                   _sectionCard(
                     icon: isCLI ? LucideIcons.terminal : LucideIcons.globe,
-                    title: '连接',
+                    title: l10n.connect,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -1976,10 +1995,14 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                                     Expanded(
                                       child: Text(
                                         codexConnected
-                                            ? '${backend.label}已连接'
+                                            ? l10n.providerConnected(
+                                                backend.label,
+                                              )
                                             : checkingCodex
-                                            ? '正在检查 ${backend.label}的登录状态…'
-                                            : '${backend.label}尚未连接',
+                                            ? l10n.checkingLogin(backend.label)
+                                            : l10n.providerDisconnected(
+                                                backend.label,
+                                              ),
                                         style: AppText.sm.copyWith(
                                           color: codexConnected
                                               ? t.successFg
@@ -1989,7 +2012,9 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                                       ),
                                     ),
                                     AppButton(
-                                      label: codexConnected ? '断开连接' : '连接订阅',
+                                      label: codexConnected
+                                          ? l10n.disconnectAction
+                                          : l10n.connectSubscription,
                                       variant: codexConnected
                                           ? ButtonVariant.ghost
                                           : ButtonVariant.outline,
@@ -2007,7 +2032,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                                   const Hairline(),
                                   const SizedBox(height: 10),
                                   Text(
-                                    '请在浏览器完成登录，然后等待自动检测。',
+                                    l10n.browserLogin,
                                     style: AppText.xs.copyWith(color: t.fg2),
                                   ),
                                   if (loginURL != null) ...[
@@ -2023,13 +2048,13 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                                   Row(
                                     children: [
                                       AppButton(
-                                        label: '检查登录',
+                                        label: l10n.checkLogin,
                                         small: true,
                                         onPressed: checkLogin,
                                       ),
                                       const SizedBox(width: 8),
                                       AppButton(
-                                        label: '取消',
+                                        label: l10n.cancel,
                                         variant: ButtonVariant.ghost,
                                         small: true,
                                         onPressed: cancelLogin,
@@ -2041,7 +2066,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                             ),
                           ),
                           _field(
-                            'Codex CLI 路径',
+                            l10n.codexPath,
                             appTextField(
                               context,
                               controller: cliPath,
@@ -2051,19 +2076,18 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                           ),
                         ] else if (isCLI) ...[
                           _field(
-                            '${backend.short} CLI 路径',
+                            l10n.cliPath(backend.short),
                             appTextField(
                               context,
                               controller: cliPath,
                               placeholder: backend.executable,
                             ),
-                            hint:
-                                '请先在终端运行 ${backend.loginCommand} 完成登录，再点击「获取模型」。登录凭据由官方 CLI 管理。',
+                            hint: l10n.cliLoginHelp('${backend.loginCommand}'),
                             bottom: 0,
                           ),
                         ] else ...[
                           _field(
-                            'API 地址',
+                            l10n.apiUrl,
                             appTextField(
                               context,
                               controller: baseURL,
@@ -2071,20 +2095,18 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                                   ? 'http://127.0.0.1:11434'
                                   : 'https://example.com/v1',
                             ),
-                            hint: provider == 'ollama'
-                                ? '填写 Ollama 服务根地址，无需添加 /api 或 /v1；本地服务无需 API 密钥。'
-                                : null,
+                            hint: provider == 'ollama' ? l10n.ollamaHelp : null,
                             bottom: provider == 'ollama' ? 0 : 14,
                           ),
                           if (provider != 'ollama')
                             _field(
-                              'API 密钥',
+                              l10n.apiKey,
                               appTextField(
                                 context,
                                 controller: apiKey,
                                 placeholder: hasReusableKey
-                                    ? '已保存密钥，留空则保留'
-                                    : '输入 API 密钥',
+                                    ? l10n.savedKeyHint
+                                    : l10n.apiKeyHint,
                                 password: true,
                               ),
                               bottom: 0,
@@ -2095,15 +2117,15 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                   ),
                   _sectionCard(
                     icon: LucideIcons.cpu,
-                    title: '模型',
+                    title: l10n.model,
                     child: Row(
                       children: [
                         Expanded(child: _modelSelect()),
                         const SizedBox(width: 8),
                         AppButton(
                           label: fetchingModels || checkingCodex
-                              ? '获取中…'
-                              : '获取模型',
+                              ? l10n.fetching
+                              : l10n.fetchModels,
                           icon: LucideIcons.refreshCw,
                           onPressed: working || fetchingModels || checkingCodex
                               ? null
@@ -2111,7 +2133,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                         ),
                         const SizedBox(width: 6),
                         AppButton(
-                          label: '自定义模型',
+                          label: l10n.customModel,
                           icon: LucideIcons.pencil,
                           variant: ButtonVariant.ghost,
                           onPressed: working ? null : _customModel,
@@ -2160,7 +2182,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                                   ),
                                   const SizedBox(width: 8),
                                   Text(
-                                    '高级',
+                                    l10n.advanced,
                                     style: AppText.xs.copyWith(
                                       color: t.fg,
                                       fontWeight: AppText.semibold,
@@ -2190,7 +2212,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                                 _limitFields(),
                                 if (isCLI || backend.efforts.isNotEmpty)
                                   _field(
-                                    '思考强度',
+                                    l10n.reasoningEffort,
                                     _reasoningSelect(),
                                     bottom: backend.needsApiKey ? 14 : 0,
                                   ),
@@ -2222,7 +2244,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                                         const SizedBox(width: 10),
                                         Expanded(
                                           child: Text(
-                                            '跳过模型列表探测',
+                                            l10n.skipModelProbe,
                                             style: AppText.sm.copyWith(
                                               color: t.fg,
                                               fontWeight: AppText.medium,
@@ -2250,14 +2272,14 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
 
   Widget _actionBar() {
     final r = editorTest;
-    final testing = working && testStatus == '正在测试连接…';
+    final testing = working && _phase == _TestPhase.testing;
     final (String label, Tone tone) = testing
-        ? ('正在测试…', Tone.neutral)
+        ? (l10n.testing, Tone.neutral)
         : r == null
-        ? ('尚未测试', Tone.neutral)
+        ? (l10n.notTested, Tone.neutral)
         : r.ok
-        ? ('✓ 已通过', Tone.success)
-        : ('✗ 未通过', Tone.danger);
+        ? (l10n.passed, Tone.success)
+        : (l10n.failed, Tone.danger);
     return Container(
       key: const ValueKey('editor-action-bar'),
       height: AppSize.actionBar,
@@ -2269,17 +2291,20 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
       child: Row(
         children: [
           AppButton(
-            label: '测试连接',
+            label: l10n.testConnection,
             icon: LucideIcons.play,
             onPressed: working ? null : test,
           ),
           const SizedBox(width: 10),
           StatusBadge(label, tone: tone, height: 22),
           const Spacer(),
-          AppButton(label: '取消', onPressed: working ? null : closeEditor),
+          AppButton(
+            label: l10n.cancel,
+            onPressed: working ? null : closeEditor,
+          ),
           const SizedBox(width: 8),
           AppButton(
-            label: working && !testing ? '处理中…' : '保存',
+            label: working && !testing ? l10n.processing : l10n.save,
             variant: ButtonVariant.primary,
             onPressed: working ? null : save,
           ),
@@ -2389,9 +2414,9 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
         '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
 
     final basicRows = <(String, Widget)>[
-      ('方案名称', val(schemeName)),
+      (l10n.profileName, val(schemeName)),
       (
-        '服务',
+        l10n.provider,
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -2407,10 +2432,10 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
           ],
         ),
       ),
-      ('状态', StatusBadge(h.detail, tone: h.dot, dot: true)),
+      (l10n.status, StatusBadge(h.detail, tone: h.dot, dot: true)),
       if (cli)
         (
-          '${profile.short} CLI 路径',
+          l10n.cliPath(profile.short),
           Text(
             '${scheme['type'] == 'codex_app_server' ? (scheme['codex_bin'] ?? 'codex') : (scheme['executable'] ?? profile.executable)}',
             maxLines: 1,
@@ -2420,7 +2445,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
         )
       else ...[
         (
-          'API 地址',
+          l10n.apiUrl,
           Text(
             '${scheme['base_url'] ?? ''}',
             maxLines: 1,
@@ -2430,22 +2455,22 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
         ),
         if (profile.needsApiKey)
           (
-            'API 密钥',
+            l10n.apiKey,
             scheme['has_api_key'] == true
-                ? const StatusBadge(
-                    '已保存',
+                ? StatusBadge(
+                    l10n.saved,
                     tone: Tone.success,
                     icon: LucideIcons.keyRound,
                   )
-                : auto('未设置'),
+                : auto(l10n.notSet),
           ),
       ],
       (
-        '模型',
+        l10n.model,
         models.isEmpty
-            ? auto('未设置')
+            ? auto(l10n.notSet)
             : Text(
-                models.join('、'),
+                models.join(l10n.listSeparator),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: monoStyle(AppText.sm.copyWith(color: t.fg)),
@@ -2453,7 +2478,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
       ),
       if (cli || profile.efforts.isNotEmpty)
         (
-          '思考强度',
+          l10n.reasoningEffort,
           val(
             _reasoningLabel(
               normalizeEffort(scheme['reasoning_effort'] as String?),
@@ -2502,11 +2527,14 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                             ),
                             if (scheme['is_default'] == true) ...[
                               const SizedBox(width: 8),
-                              const StatusBadge('默认方案', tone: Tone.brand),
+                              StatusBadge(
+                                l10n.defaultProfile,
+                                tone: Tone.brand,
+                              ),
                             ],
                             if (scheme['draft'] == true) ...[
                               const SizedBox(width: 8),
-                              const StatusBadge('草稿'),
+                              StatusBadge(l10n.draft),
                             ],
                           ],
                         ),
@@ -2556,7 +2584,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
               const SizedBox(height: 12),
               AppAlert(
                 tone: Tone.danger,
-                title: '不可用原因',
+                title: l10n.unavailableReason,
                 message: scheme['health_error'] as String,
               ),
             ],
@@ -2565,12 +2593,12 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
               children: [
                 _detailMetricCard(
                   icon: LucideIcons.chartColumn,
-                  label: '近 7 天用量',
+                  label: l10n.weeklyUsage,
                   value: widget.usageError
-                      ? const Text('查询失败')
+                      ? Text(l10n.queryFailed)
                       : usage == null || usage == 0
                       ? Text(
-                          '暂无记录',
+                          l10n.noRecords,
                           style: AppText.sm.copyWith(
                             color: t.fg3,
                             fontWeight: AppText.regular,
@@ -2581,13 +2609,13 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                 const SizedBox(width: 12),
                 _detailMetricCard(
                   icon: LucideIcons.activity,
-                  label: '最近测试',
+                  label: l10n.lastTest,
                   tone: last == null
                       ? null
                       : (last.ok ? Tone.success : Tone.danger),
                   value: last == null
                       ? Text(
-                          '本次运行尚未测试',
+                          l10n.noTestYet,
                           style: AppText.sm.copyWith(
                             color: t.fg3,
                             fontWeight: AppText.regular,
@@ -2595,8 +2623,8 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                         )
                       : Text(
                           last.ok
-                              ? '✓ 通过 · ${last.ms} ms · ${hm(last.at)}'
-                              : '✗ 未通过 · ${last.message} · ${hm(last.at)}',
+                              ? l10n.lastTestPassed(last.ms, hm(last.at))
+                              : l10n.lastTestFailed(last.message, hm(last.at)),
                           style: AppText.sm.copyWith(
                             color: last.ok ? t.successFg : t.dangerFg,
                             fontWeight: AppText.medium,
@@ -2608,7 +2636,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
             const SizedBox(height: 14),
             _sectionCard(
               icon: LucideIcons.slidersHorizontal,
-              title: '基本信息',
+              title: l10n.basicInfo,
               padding: EdgeInsets.zero,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2624,14 +2652,14 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
             ),
             _sectionCard(
               icon: LucideIcons.gauge,
-              title: '高级',
+              title: l10n.advanced,
               padding: EdgeInsets.zero,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _detailRow('上下文窗口', limitCell('context_window')),
+                  _detailRow(l10n.contextWindow, limitCell('context_window')),
                   _detailRow(
-                    '最大输出 Token',
+                    l10n.maxOutputTokens,
                     limitCell('max_output_tokens'),
                     divider: false,
                   ),
@@ -2648,12 +2676,16 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       _paneHeader(
-        title: Row(children: [_title(editorOpen ? '编辑方案' : '方案详情')]),
+        title: Row(
+          children: [
+            _title(editorOpen ? l10n.editProfile : l10n.profileDetails),
+          ],
+        ),
         actions: [
           // right-aligned, as in the design
           if (editorOpen && (dirty || creating))
-            const StatusBadge(
-              '未保存',
+            StatusBadge(
+              l10n.unsaved,
               key: ValueKey('unsaved-badge'),
               tone: Tone.warning,
             ),
@@ -2661,7 +2693,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
               highlighted != null &&
               backendForType(highlighted!['type'] as String?).known)
             AppButton(
-              label: '编辑',
+              label: l10n.edit,
               icon: LucideIcons.pencil,
               onPressed: () => openEditor(highlighted!),
             ),
@@ -2673,7 +2705,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
             : highlighted == null
             ? Center(
                 child: Text(
-                  schemes.isEmpty ? '添加方案后在这里查看详情' : '选择左侧方案查看详情，或添加新方案。',
+                  schemes.isEmpty ? l10n.addToSeeDetails : l10n.selectOrAdd,
                   style: AppText.sm.copyWith(color: t.fg2),
                 ),
               )
@@ -2722,36 +2754,38 @@ class SchemeHealth {
 }
 
 SchemeHealth schemeHealth(Map<String, dynamic> a) {
-  if (a['draft'] == true) return const SchemeHealth(Tone.neutral, '未保存');
+  if (a['draft'] == true) return SchemeHealth(Tone.neutral, l10n.unsaved);
   if (a['enabled'] != true) {
-    return const SchemeHealth(Tone.neutral, '已停用', badge: '已停用');
+    return SchemeHealth(Tone.neutral, l10n.inactive, badge: l10n.inactive);
   }
   if (a['auth_state'] == 'required') {
-    return const SchemeHealth(
+    return SchemeHealth(
       Tone.warning,
-      '需要登录',
-      badge: '需要登录',
+      l10n.signInRequired,
+      badge: l10n.signInRequired,
       badgeTone: Tone.warning,
     );
   }
   return switch (a['health']) {
     'ready' => SchemeHealth(
       Tone.success,
-      backendForType(a['type'] as String?).isCLI ? '可用 · 已登录' : '可用',
+      backendForType(a['type'] as String?).isCLI
+          ? l10n.readySignedIn
+          : l10n.available,
     ),
-    'unavailable' => const SchemeHealth(
+    'unavailable' => SchemeHealth(
       Tone.danger,
-      '不可用',
-      badge: '不可用',
+      l10n.unavailable,
+      badge: l10n.unavailable,
       badgeTone: Tone.danger,
     ),
-    'storage_full' => const SchemeHealth(
+    'storage_full' => SchemeHealth(
       Tone.danger,
-      '存储已满',
-      badge: '存储已满',
+      l10n.storageFull,
+      badge: l10n.storageFull,
       badgeTone: Tone.danger,
     ),
-    _ => const SchemeHealth(Tone.neutral, '检测中'),
+    _ => SchemeHealth(Tone.neutral, l10n.checking),
   };
 }
 
@@ -2851,15 +2885,15 @@ class SchemeMenu extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          item('rename', LucideIcons.pencil, '重命名'),
-          item('default', LucideIcons.star, '设为默认方案'),
-          item('test', LucideIcons.play, '测试连接'),
+          item('rename', LucideIcons.pencil, l10n.rename),
+          item('default', LucideIcons.star, l10n.setDefault),
+          item('test', LucideIcons.play, l10n.testConnection),
           Container(
             height: 1,
             margin: const EdgeInsets.symmetric(vertical: 4),
             color: t.border,
           ),
-          item('delete', LucideIcons.trash2, '删除方案', danger: true),
+          item('delete', LucideIcons.trash2, l10n.deleteProfile, danger: true),
         ],
       ),
     );
@@ -2933,8 +2967,8 @@ class DeleteSchemeMessage extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = AppTokens.of(context);
     final impact = affected.isEmpty
-        ? '目前没有远端服务被授权使用它。此操作不可撤销。'
-        : '已授权它的 ${affected.length} 个远端服务（${affected.join('、')}）将不能再调用这个模型。此操作不可撤销。';
+        ? l10n.noGrants
+        : l10n.loseAccess(affected.length, affected.join(l10n.listSeparator));
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -2950,18 +2984,12 @@ class DeleteSchemeMessage extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text.rich(
-                TextSpan(
-                  children: [
-                    const TextSpan(text: '确定删除方案 '),
-                    TextSpan(
-                      text: name,
-                      style: const TextStyle(fontWeight: AppText.semibold),
-                    ),
-                    const TextSpan(text: '？'),
-                  ],
+              Text(
+                l10n.deleteProfileQuestion(name),
+                style: AppText.sm.copyWith(
+                  color: t.fg,
+                  fontWeight: AppText.semibold,
                 ),
-                style: AppText.sm.copyWith(color: t.fg),
               ),
               const SizedBox(height: 4),
               Text(impact, style: AppText.sm.copyWith(color: t.fg2)),

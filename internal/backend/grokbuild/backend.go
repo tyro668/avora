@@ -23,7 +23,7 @@ type Adapter struct {
 
 func Definition() backend.Definition {
 	return backend.Definition{
-		Type: "grok_build", Name: "Grok Build", Label: "Grok Build（CLI）", Short: "grok", Executable: "grok", LoginCommand: "grok login", Cloud: true,
+		Type: "grok_build", Name: "Grok Build", Label: "Grok Build (CLI)", Short: "grok", Executable: "grok", LoginCommand: "grok login", Cloud: true,
 		DefaultCapabilities: []string{lmbp.ModelCapTools}, TextToolHistory: true,
 		Efforts: []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}, EffortAliases: map[string]string{"off": ""}, DefaultConcurrency: 1, MaxConcurrency: 1,
 		// Grok Build reads max_completion_tokens per model from config.toml

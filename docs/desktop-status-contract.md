@@ -81,10 +81,12 @@ Dart 侧解析实现位于 `desktop/lib/status_contract.dart`（测试：`deskto
 | `connection_disconnect` / `connection_connect` | `connection_id` | 暂停或恢复指定连接，保留设备私钥 |
 | `connection_revoke`（旧名 `disconnect`） | `connection_id` | 停止会话并删除私钥；返回 `removed: true`，若私钥清理失败同附 `warning` |
 | `connection_policy_set` | `connection_id`, `policy: {allow?, max_concurrency?}` | **增量更新（Patch）**：仅修改传入字段；并发调整通过 `models.update` 实时生效无需重连 |
-| `backends` / `login_status` | — | 获取后端描述表与 CLI 登录状态 |
+| `backends` / `login_status` | 仅 `backends` 支持 `locale?` | 获取后端描述表与 CLI 登录状态 |
 | `list_adapters` / `create_adapter` / `update_adapter` / `delete_adapter` / `test_adapter` | 方案字段 / `id` | 方案增删改查与连接探测 |
-| `live_tasks` | `after_seq?`, `wait_ms?`, `offsets?` | 非阻塞长轮询当前运行中与近期结束任务的实时增量输出（仅内存，不落盘） |
+| `live_tasks` | `locale?`, `after_seq?`, `wait_ms?`, `offsets?` | 非阻塞长轮询当前运行中与近期结束任务的实时增量输出（仅内存，不落盘） |
 | `usage_stats` / `audit_list` / `audit_purge` | `filter{gateway, saas_name, tenant, connection_id, ...}`, `group_by` | 审计与用量查询；`group_by: ["connection"]` 按 `gateway + tenant + device_id` 聚合 |
+
+`backends` 和 `live_tasks` 可选传入 `locale`（如 `zh-CN`、`en-US`），分别用于后端展示名称和本机 HTTP 错误提示。省略或传空值时兼容旧客户端，使用简体中文；其他非中文语言回退到英文。该字段只在本机按请求使用，不影响模型名、任务原文、授权或发往 SaaS 的消息。
 
 ## 并发与公平调度
 

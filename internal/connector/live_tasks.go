@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tyro668/avora/internal/backend"
 	"github.com/tyro668/avora/internal/lmbp"
 )
 
@@ -23,6 +24,7 @@ const (
 // LiveTaskOffsets carries per-task UTF-8 byte offsets already received by a
 // caller for text, thought, and raw preview channels.
 type LiveTaskOffsets struct {
+	Locale  string // for local display hints only
 	Text    map[string]int
 	Thought map[string]int
 	Raw     map[string]int
@@ -96,6 +98,7 @@ type liveTask struct {
 	toolCalls        map[int]*LiveToolCall
 	finishReason     string
 	errMsg           string
+	httpStatus       backend.HTTPFailure
 	promptTokens     int
 	completionTokens int
 }
@@ -301,7 +304,7 @@ func (h *liveTaskHub) preview(key, kind, text string) {
 	}
 }
 
-func (h *liveTaskHub) finish(key string, done *lmbp.TaskDone, fail *lmbp.ErrorBody) {
+func (h *liveTaskHub) finish(key string, done *lmbp.TaskDone, fail *lmbp.ErrorBody, httpStatus backend.HTTPFailure) {
 	if h == nil {
 		return
 	}
@@ -318,6 +321,7 @@ func (h *liveTaskHub) finish(key string, done *lmbp.TaskDone, fail *lmbp.ErrorBo
 		t.errMsg = fail.Message
 	case fail != nil:
 		t.status = "error"
+		t.httpStatus = httpStatus
 		if fail.Message != "" {
 			t.errMsg = fail.Message
 		} else {
@@ -473,6 +477,10 @@ func (h *liveTaskHub) snapshot(ctx context.Context, afterSeq uint64, wait time.D
 		thoughtOff, thoughtDelta := sliceFromOffset(thoughtFull, offsets.Thought, k)
 		rawFull := t.rawBuf.String()
 		rawOff, rawDelta := sliceFromOffset(rawFull, offsets.Raw, k)
+		message := t.errMsg
+		if hint := t.httpStatus.LocalHint(offsets.Locale); hint != "" {
+			message = hint
+		}
 		snap := LiveTaskSnapshot{
 			Key:               t.key,
 			TaskID:            t.taskID,
@@ -496,7 +504,7 @@ func (h *liveTaskHub) snapshot(ctx context.Context, afterSeq uint64, wait time.D
 			RawNextOffset:     len(rawFull),
 			RawDelta:          rawDelta,
 			FinishReason:      t.finishReason,
-			Error:             t.errMsg,
+			Error:             message,
 			PromptTokens:      t.promptTokens,
 			CompletionTokens:  t.completionTokens,
 		}

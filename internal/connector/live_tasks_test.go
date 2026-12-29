@@ -93,7 +93,7 @@ func TestLiveTaskHubStreamingAndOffsets(t *testing.T) {
 	}
 
 	// Finish keeps the task briefly in memory with usage & finish reason.
-	h.finish(key, &lmbp.TaskDone{FinishReason: "stop", Usage: &lmbp.Usage{PromptTokens: 120, CompletionTokens: 45}}, nil)
+	h.finish(key, &lmbp.TaskDone{FinishReason: "stop", Usage: &lmbp.Usage{PromptTokens: 120, CompletionTokens: 45}}, nil, 0)
 	resp3 := h.snapshot(context.Background(), 0, 0, LiveTaskOffsets{})
 	if len(resp3.Tasks) != 1 || resp3.Tasks[0].Status != "done" || resp3.Tasks[0].PromptTokens != 120 || resp3.Tasks[0].CompletionTokens != 45 {
 		t.Fatalf("unexpected finished task: %+v", resp3.Tasks)

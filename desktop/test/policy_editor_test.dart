@@ -69,7 +69,10 @@ void main() {
         home: StatefulBuilder(
           builder: (context, setState) => ModelChecklist(
             models: const ['ollama/*', 'ollama/qwen3', 'codex/gpt-5'],
-            notes: const {'codex/gpt-5': '方案已停用（授权保留）'},
+            notes: {
+              for (final entry in policyEntries(adapters, selected.toList()))
+                entry.id: entry.note,
+            },
             selected: selected,
             lockedBy: (m) => coveredByWildcard(m, selected),
             onChanged: (m, v) =>

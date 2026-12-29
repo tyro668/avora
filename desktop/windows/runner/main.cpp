@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <string>
+#include <variant>
 
 #include "flutter_window.h"
 #include "resource.h"
@@ -20,6 +21,27 @@ constexpr WORD kTrayCmdQuit = 1002;
 
 WNDPROC original_wnd_proc = nullptr;
 std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> tray_channel;
+
+// Native fallbacks until Flutter sends the resolved ARB labels.
+std::wstring settings_label = L"Settings";
+std::wstring quit_label = L"Quit";
+
+void UpdateLabel(const flutter::EncodableMap& labels, const char* key,
+                 std::wstring& target) {
+  auto it = labels.find(flutter::EncodableValue(key));
+  if (it == labels.end()) return;
+  const auto* text = std::get_if<std::string>(&it->second);
+  if (!text || text->empty()) return;
+  int size = ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text->c_str(),
+                                   -1, nullptr, 0);
+  if (size <= 1) return;
+  std::wstring wide(size, L'\0');
+  if (::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text->c_str(), -1,
+                            wide.data(), size) == size) {
+    wide.pop_back();  // Remove the terminating NUL.
+    target.swap(wide);
+  }
+}
 
 // Explorer broadcasts TaskbarCreated when it (re)starts: every notification
 // icon is gone and must be added again, or the tray-only app becomes
@@ -66,9 +88,9 @@ LRESULT CALLBACK TrayWndProc(HWND window, UINT message, WPARAM wparam,
         POINT cursor;
         ::GetCursorPos(&cursor);
         HMENU menu = ::CreatePopupMenu();
-        ::AppendMenuW(menu, MF_STRING, kTrayCmdConfig, L"配置");
+        ::AppendMenuW(menu, MF_STRING, kTrayCmdConfig, settings_label.c_str());
         ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        ::AppendMenuW(menu, MF_STRING, kTrayCmdQuit, L"退出");
+        ::AppendMenuW(menu, MF_STRING, kTrayCmdQuit, quit_label.c_str());
         ::SetForegroundWindow(window);
         ::TrackPopupMenu(menu, TPM_BOTTOMALIGN | TPM_LEFTALIGN, cursor.x,
                          cursor.y, 0, window, nullptr);
@@ -126,6 +148,18 @@ void ShellAddTrayIcon(HWND window) {
 }
 
 void AddTrayIcon(HWND window) {
+  tray_channel->SetMethodCallHandler([](const auto& call, auto result) {
+    if (call.method_name() != "setLabels") {
+      result->NotImplemented();
+      return;
+    }
+    const auto* labels = std::get_if<flutter::EncodableMap>(call.arguments());
+    if (labels) {
+      UpdateLabel(*labels, "settings", settings_label);
+      UpdateLabel(*labels, "quit", quit_label);
+    }
+    result->Success();
+  });
   original_wnd_proc = reinterpret_cast<WNDPROC>(::SetWindowLongPtrW(
       window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(TrayWndProc)));
   // TaskbarCreated and the activation request are broadcast messages; a

@@ -5,6 +5,8 @@ import 'dart:isolate';
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart' show kDebugMode, visibleForTesting;
 
+import 'i18n.dart';
+
 typedef _NativeCall = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _DartCall = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _NativeFree = Void Function(Pointer<Void>);
@@ -12,6 +14,7 @@ typedef _DartFree = void Function(Pointer<Void>);
 
 class NativeApi {
   NativeApi._();
+
   static final NativeApi instance = NativeApi._();
 
   static String libraryPath() {
@@ -61,13 +64,13 @@ class NativeApi {
     try {
       final output = fn(input);
       if (output == nullptr) {
-        throw StateError('本地内核未返回结果');
+        throw StateError(l10n.kernelNoResult);
       }
       try {
         final response =
             jsonDecode(output.toDartString()) as Map<String, dynamic>;
         if (response['ok'] != true) {
-          throw StateError(response['error'] ?? '本地 API 调用失败');
+          throw StateError(response['error'] ?? l10n.localApiFailed);
         }
         return response['data'];
       } finally {
@@ -99,6 +102,7 @@ class NativeApi {
   }) =>
       (_invoke(() => _call, {
                 'action': 'live_tasks',
+                'locale': appLocale.languageCode,
                 if (afterSeq > 0) 'after_seq': afterSeq,
                 if (waitMs > 0) 'wait_ms': waitMs,
                 if (offsets.isNotEmpty) 'offsets': offsets,
@@ -262,7 +266,10 @@ class NativeApi {
 
   /// Scheme types this build supports; answered without a running kernel.
   List<dynamic> backends() {
-    final r = _invoke(() => _call, {'action': 'backends'});
+    final r = _invoke(() => _call, {
+      'action': 'backends',
+      'locale': appLocale.languageCode,
+    });
     return r is List ? r : const [];
   }
 
@@ -393,7 +400,15 @@ Future<void> logoutCodexAsync(String path) =>
 /// Native calls run in a separate isolate so they never block the UI thread;
 /// with the test transport they run here (statics are per isolate).
 Future<T> _offThread<T>(T Function() f) async {
-  if (NativeApi.debugTransport == null) return Isolate.run(f);
+  if (NativeApi.debugTransport == null) {
+    // Isolate statics are not inherited. Use the UI locale for local hints
+    // and fallback errors without ever reading platform channels here.
+    final locale = appLocale;
+    return Isolate.run(() {
+      initializeLocale(locale);
+      return f();
+    });
+  }
   final gate = NativeApi.debugGate;
   if (gate != null) await gate();
   return f();

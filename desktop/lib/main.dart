@@ -9,6 +9,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'native_api.dart';
 import 'status_contract.dart';
+import 'i18n.dart';
 import 'app_dialog.dart';
 export 'app_dialog.dart';
 import 'live_tasks_dialog.dart';
@@ -20,19 +21,19 @@ export 'tokens.dart';
 export 'ui_kit.dart';
 
 String _transportLabel(Object? transport) => switch (transport) {
-  'wss' => '加密连接',
-  'ws' => '未加密（仅本机测试）',
-  _ => '未连接',
+  'wss' => l10n.encrypted,
+  'ws' => l10n.unencryptedLocalOnly,
+  _ => l10n.notConnected,
 };
 
 // These are the permissions advertised by the service, not changes to
 // local policy. Never hide an unrecognized permission from the user.
 String _scopeLabel(Object? scope) => switch (scope) {
-  'lmbp.chat' => '模型对话',
-  'lmbp.tools' => '工具调用',
-  'lmbp.vision' => '图片理解',
-  'lmbp.audio' => '音频处理',
-  _ => '未知权限（$scope）',
+  'lmbp.chat' => l10n.scopeChat,
+  'lmbp.tools' => l10n.scopeTools,
+  'lmbp.vision' => l10n.scopeVision,
+  'lmbp.audio' => l10n.scopeAudio,
+  _ => l10n.unknownScope('$scope'),
 };
 
 /// Light theme from the design tokens.
@@ -49,6 +50,10 @@ ThemeData appDarkTheme() => ThemeData.dark(
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  initializeLocale(
+    WidgetsBinding.instance.platformDispatcher.locale,
+    override: Platform.environment['AVORA_LANG'],
+  );
   await windowManager.ensureInitialized();
   runApp(const ProxyApp());
 }
@@ -58,7 +63,10 @@ class ProxyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ShadcnApp(
-    title: 'Avora',
+    title: l10n.brand,
+    locale: appLocale,
+    supportedLocales: AppLocalizations.supportedLocales,
+    localizationsDelegates: appDelegates,
     debugShowCheckedModeBanner: false,
     theme: appLightTheme(),
     darkTheme: appDarkTheme(),
@@ -200,7 +208,7 @@ class _HomePageState extends State<HomePage> {
           content: Text(message),
           actions: [
             AppButton(
-              label: '取消',
+              label: l10n.cancel,
               onPressed: () => Navigator.of(ctx).pop(false),
             ),
             AppButton(
@@ -269,7 +277,7 @@ class _HomePageState extends State<HomePage> {
   Future<void> prepareConnection() async {
     final url = remoteUrl.text.trim();
     if (url.isEmpty) {
-      show('请输入远端服务地址。', error: true);
+      show(l10n.enterServiceAddress, error: true);
       return;
     }
     setState(() => busy = true);
@@ -321,14 +329,14 @@ class _HomePageState extends State<HomePage> {
       } catch (_) {}
       if (!mounted) return;
       if (approveRetryable(st)) {
-        show('未能提交授权，请检查网络和所选模型后重试。', error: true);
+        show(l10n.approvalFailed, error: true);
       } else {
         // the request is gone: back to the address step to start over
         setState(() {
           consent = null;
           pairId = null;
         });
-        show('配对请求已失效，请重新开始配对。', error: true);
+        show(l10n.pairRequestExpired, error: true);
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -345,7 +353,7 @@ class _HomePageState extends State<HomePage> {
         pendingRemoteURL = null;
         pairId = null;
       });
-      show('已拒绝该服务的连接请求');
+      show(l10n.connectionDenied);
     }
   }
 
@@ -401,7 +409,7 @@ class _HomePageState extends State<HomePage> {
           pairExpiresAt = null;
         });
         await refresh(force: true);
-        show('配对成功，正在连接远端服务');
+        show(l10n.pairingSucceeded);
       } else if (state == 'failed' || state == 'denied') {
         setState(() {
           awaitingCode = false;
@@ -412,7 +420,9 @@ class _HomePageState extends State<HomePage> {
           pairExpiresAt = null;
         });
         show(
-          state == 'denied' ? '本次连接未获授权。' : pairingHint(st['error'] ?? ''),
+          state == 'denied'
+              ? l10n.notAuthorized
+              : pairingHint(st['error'] ?? ''),
           error: true,
         );
       } else if (state == 'cancelled' || state == 'idle') {
@@ -450,9 +460,9 @@ class _HomePageState extends State<HomePage> {
   Future<void> connectionAction(ConnectionInfo c, String action) async {
     if (action == 'connection_revoke') {
       final yes = await confirm(
-        title: '撤销连接',
-        message: '将断开「${c.title}」并删除本机为它保存的设备私钥，其他服务不受影响。模型配置会保留；再次连接需要重新配对。',
-        action: '撤销',
+        title: l10n.revokeConnection,
+        message: l10n.revokeWarning(c.title),
+        action: l10n.revoke,
         destructive: true,
       );
       if (!yes || !mounted) return;
@@ -467,12 +477,12 @@ class _HomePageState extends State<HomePage> {
         }
       } else {
         show(switch (action) {
-          'connection_disconnect' => '已断开「${c.title}」',
-          _ => '正在重新连接「${c.title}」',
+          'connection_disconnect' => l10n.disconnectedFrom(c.title),
+          _ => l10n.reconnectingTo(c.title),
         });
       }
     } catch (e) {
-      if (mounted) show('操作失败：$e', error: true);
+      if (mounted) show(l10n.actionFailed(e), error: true);
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -496,8 +506,8 @@ class _HomePageState extends State<HomePage> {
       DialogConfiguration<bool>(
         builder: (ctx) => StatefulBuilder(
           builder: (ctx, setLocal) => AppDialog(
-            title: const Text('可用模型'),
-            subtitle: Text('${c.title} · 选择这个连接能调用的模型'),
+            title: Text(l10n.availableModels),
+            subtitle: Text(l10n.selectForService(c.title)),
             maxWidth: 480,
             content: ModelAccessEditor(
               access: access,
@@ -517,11 +527,11 @@ class _HomePageState extends State<HomePage> {
             ),
             actions: [
               AppButton(
-                label: '取消',
+                label: l10n.cancel,
                 onPressed: () => Navigator.of(ctx).pop(false),
               ),
               AppButton(
-                label: '保存',
+                label: l10n.save,
                 variant: ButtonVariant.primary,
                 onPressed: () => Navigator.of(ctx).pop(true),
               ),
@@ -535,9 +545,9 @@ class _HomePageState extends State<HomePage> {
       // allow only: the connection's max_concurrency is left unchanged
       await setConnectionPolicyAsync(c.id, access.allow);
       await refresh(force: true);
-      show('已更新「${c.title}」的可用模型');
+      show(l10n.modelsUpdated(c.title));
     } catch (e) {
-      if (mounted) show('保存失败：$e', error: true);
+      if (mounted) show(l10n.saveFailed(e), error: true);
     }
   }
 
@@ -547,7 +557,7 @@ class _HomePageState extends State<HomePage> {
       DialogConfiguration<void>(
         builder: (_) => _DialogRelay(
           host: this,
-          title: '远端服务连接',
+          title: l10n.remoteConnections,
           content: connectionCard,
           footer: connectionFooter,
           maxWidth: connectStep == 3 ? 720 : 760,
@@ -565,8 +575,8 @@ class _HomePageState extends State<HomePage> {
       DialogConfiguration<void>(
         builder: (_) => _DialogRelay(
           host: this,
-          title: '用量统计',
-          subtitle: '近 7 天 · 本机',
+          title: l10n.usage,
+          subtitle: l10n.localWeek,
           maxWidth: 600,
           content: usageCard,
         ),
@@ -603,12 +613,14 @@ class _HomePageState extends State<HomePage> {
             Expanded(
               child: Text(
                 last == null
-                    ? '用量查询失败，请重试'
-                    : '刷新失败 · 以下为上次数据（${last.toLocal().toString().split('.').first}）',
+                    ? l10n.usageFailed
+                    : l10n.showingStaleUsage(
+                        last.toLocal().toString().split('.').first,
+                      ),
               ),
             ),
             const SizedBox(width: 12),
-            AppButton(label: '重试', onPressed: loadUsage),
+            AppButton(label: l10n.retry, onPressed: loadUsage),
           ],
         ),
         if (last != null && usage.isNotEmpty) ...[
@@ -624,7 +636,7 @@ class _HomePageState extends State<HomePage> {
     final active = _hasScheme(id);
     final label = active
         ? _schemeName(id)
-        : (id.isEmpty ? '历史用量（未归类）' : '已删除 · $id');
+        : (id.isEmpty ? l10n.unassignedUsage : l10n.deletedUsage(id));
     return UsageRow(
       label,
       ((b['prompt_tokens'] ?? 0) as num).toInt(),
@@ -649,9 +661,9 @@ class _HomePageState extends State<HomePage> {
         ? adapter['name']
         : adapter['id'];
     final yes = await confirm(
-      title: '删除适配器',
-      message: '删除 $label？',
-      action: '删除',
+      title: l10n.deleteAdapter,
+      message: l10n.deleteByName(label),
+      action: l10n.delete,
       destructive: true,
     );
     if (!yes) return;
@@ -699,13 +711,10 @@ class _HomePageState extends State<HomePage> {
           AppAlert(
             tone: Tone.brand,
             icon: LucideIcons.info,
-            title: '旧的模型方案配置已备份',
-            message:
-                '本机保存的模型方案配置无法用当前密钥解密（可能来自旧版本应用），'
-                '已备份到：${recovery['backup']}\n'
-                '应用可以正常使用，请重新添加模型方案即可。',
+            title: l10n.profilesBackedUp,
+            message: l10n.backupMessage('${recovery['backup']}'),
             trailing: AppButton(
-              label: '知道了',
+              label: l10n.gotIt,
               variant: ButtonVariant.ghost,
               small: true,
               onPressed: dismissRecovery,
@@ -741,10 +750,10 @@ class _HomePageState extends State<HomePage> {
         return Row(
           children: [
             const Spacer(),
-            AppButton(label: '拒绝', onPressed: busy ? null : denyConsent),
+            AppButton(label: l10n.deny, onPressed: busy ? null : denyConsent),
             const SizedBox(width: 8),
             AppButton(
-              label: busy ? '处理中…' : '允许',
+              label: busy ? l10n.processing : l10n.allow,
               variant: ButtonVariant.primary,
               onPressed: busy ? null : approveConsent,
             ),
@@ -754,13 +763,16 @@ class _HomePageState extends State<HomePage> {
         return Row(
           children: [
             AppButton(
-              label: '返回',
+              label: l10n.back,
               icon: LucideIcons.chevronLeft,
               variant: ButtonVariant.ghost,
               onPressed: busy ? null : cancelPairing,
             ),
             const Spacer(),
-            AppButton(label: '取消配对', onPressed: busy ? null : cancelPairing),
+            AppButton(
+              label: l10n.cancelPairing,
+              onPressed: busy ? null : cancelPairing,
+            ),
           ],
         );
       case 3:
@@ -770,14 +782,14 @@ class _HomePageState extends State<HomePage> {
           children: [
             if (adding)
               AppButton(
-                label: '返回连接列表',
+                label: l10n.backToConnections,
                 icon: LucideIcons.chevronLeft,
                 variant: ButtonVariant.ghost,
                 onPressed: busy ? null : () => setState(() => adding = false),
               ),
             const Spacer(),
             AppButton(
-              label: '连接',
+              label: l10n.connect,
               icon: LucideIcons.link,
               variant: ButtonVariant.primary,
               onPressed: busy ? null : prepareConnection,
@@ -790,7 +802,7 @@ class _HomePageState extends State<HomePage> {
   /// Opens a verified external URL (https, or loopback http) in the browser.
   Future<void> openUrl(String target) async {
     if (!isSafeExternalUrl(target)) {
-      show('链接地址不受支持，已阻止打开', error: true);
+      show(l10n.blockedLink, error: true);
       return;
     }
     try {
@@ -803,17 +815,17 @@ class _HomePageState extends State<HomePage> {
         res = await Process.run('xdg-open', [target]);
       }
       if (res.exitCode != 0 && !Platform.isWindows) {
-        show('无法打开链接（退出码 ${res.exitCode}）', error: true);
+        show(l10n.openLinkExit(res.exitCode), error: true);
       }
     } catch (e) {
-      show('无法打开：$e', error: true);
+      show(l10n.openFailed(e), error: true);
     }
   }
 
   /// Opens an existing local directory in the platform file manager.
   Future<void> openDirectory(String dirPath) async {
     if (dirPath.isEmpty || !Directory(dirPath).existsSync()) {
-      show('目录不存在：$dirPath', error: true);
+      show(l10n.missingDirectory(dirPath), error: true);
       return;
     }
     try {
@@ -826,10 +838,10 @@ class _HomePageState extends State<HomePage> {
         res = await Process.run('xdg-open', [dirPath]);
       }
       if (res.exitCode != 0 && !Platform.isWindows) {
-        show('无法打开目录（退出码 ${res.exitCode}）', error: true);
+        show(l10n.openDirectoryExit(res.exitCode), error: true);
       }
     } catch (e) {
-      show('无法打开：$e', error: true);
+      show(l10n.openFailed(e), error: true);
     }
   }
 
@@ -848,8 +860,10 @@ class _HomePageState extends State<HomePage> {
           children: [
             _StepHeader(
               icon: LucideIcons.shieldCheck,
-              title: saasName.isEmpty ? '确认服务授权' : '允许 $saasName 连接',
-              desc: '请核对服务信息，并选择它能调用的模型',
+              title: saasName.isEmpty
+                  ? l10n.authorizeService
+                  : l10n.allowService(saasName),
+              desc: l10n.verifyService,
             ),
             const SizedBox(height: 16),
             _ConsentView(consent: consent!, verified: verified),
@@ -859,7 +873,7 @@ class _HomePageState extends State<HomePage> {
                 Icon(LucideIcons.cpu, size: 14, color: t.fg3),
                 const SizedBox(width: 6),
                 Text(
-                  '可调用的模型',
+                  l10n.allowedModels,
                   style: AppText.xs.copyWith(
                     color: t.fg2,
                     fontWeight: AppText.semibold,
@@ -896,10 +910,10 @@ class _HomePageState extends State<HomePage> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const _StepHeader(
+            _StepHeader(
               icon: LucideIcons.keyRound,
-              title: '输入配对码',
-              desc: '在远端服务页面输入此配对码完成连接',
+              title: l10n.enterPairingCode,
+              desc: l10n.pairCodeHelp,
             ),
             const SizedBox(height: 16),
             Container(
@@ -912,7 +926,7 @@ class _HomePageState extends State<HomePage> {
               child: Column(
                 children: [
                   Text(
-                    '一次性配对码',
+                    l10n.oneTimeCode,
                     style: AppText.xs.copyWith(
                       color: t.brand,
                       fontWeight: AppText.semibold,
@@ -954,23 +968,19 @@ class _HomePageState extends State<HomePage> {
                         icon: LucideIcons.copy,
                         outline: true,
                         size: 38,
-                        tooltip: '复制配对码',
+                        tooltip: l10n.copyPairingCode,
                         onPressed: () {
                           Clipboard.setData(
                             ClipboardData(text: pairUserCode ?? ''),
                           );
-                          show('配对码已复制');
+                          show(l10n.codeCopied);
                         },
                       ),
                     ],
                   ),
                   const SizedBox(height: 14),
                   if (expired)
-                    const StatusBadge(
-                      '配对码已过期，请返回重新开始配对',
-                      tone: Tone.danger,
-                      height: 24,
-                    )
+                    StatusBadge(l10n.codeExpired, tone: Tone.danger, height: 24)
                   else
                     Container(
                       padding: const EdgeInsets.symmetric(
@@ -987,22 +997,16 @@ class _HomePageState extends State<HomePage> {
                         children: [
                           const SpinnerArc(),
                           const SizedBox(width: 8),
-                          Text(
-                            '等待远端确认… ',
-                            style: AppText.xs.copyWith(color: t.fg2),
-                          ),
-                          Text(
-                            '$mm:$ss',
-                            style: monoStyle(
-                              AppText.xs.copyWith(
-                                color: t.fg,
-                                fontWeight: AppText.semibold,
+                          Flexible(
+                            child: Text(
+                              l10n.expiresIn('$mm:$ss'),
+                              style: AppText.xs.copyWith(
+                                color: t.fg2,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
                               ),
                             ),
-                          ),
-                          Text(
-                            ' 后过期',
-                            style: AppText.xs.copyWith(color: t.fg2),
                           ),
                         ],
                       ),
@@ -1014,7 +1018,7 @@ class _HomePageState extends State<HomePage> {
               const SizedBox(height: 16),
               Center(
                 child: AppButton(
-                  label: '在浏览器中打开确认页 ›',
+                  label: l10n.openApprovalPage,
                   icon: LucideIcons.externalLink,
                   variant: ButtonVariant.primary,
                   onPressed: () => openUrl(pairLinkUrl!),
@@ -1045,10 +1049,10 @@ class _HomePageState extends State<HomePage> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const _StepHeader(
+            _StepHeader(
               icon: LucideIcons.link,
-              title: '连接远端服务',
-              desc: '首次使用时，从应用页面复制配对链接或服务地址',
+              title: l10n.connectService,
+              desc: l10n.firstPair,
             ),
             const SizedBox(height: 16),
             Container(
@@ -1073,7 +1077,7 @@ class _HomePageState extends State<HomePage> {
                         Icon(LucideIcons.globe, size: 14, color: t.fg3),
                         const SizedBox(width: 8),
                         Text(
-                          '服务地址',
+                          l10n.serviceAddress,
                           style: AppText.xs.copyWith(
                             color: t.fg2,
                             fontWeight: AppText.semibold,
@@ -1090,7 +1094,7 @@ class _HomePageState extends State<HomePage> {
                         appTextField(
                           context,
                           controller: remoteUrl,
-                          placeholder: '粘贴配对链接或服务地址',
+                          placeholder: l10n.pasteServiceLink,
                           clear: true,
                           onSubmitted: (_) {
                             if (!busy) prepareConnection();
@@ -1118,7 +1122,7 @@ class _HomePageState extends State<HomePage> {
                               const SizedBox(width: 6),
                               Expanded(
                                 child: Text(
-                                  '请只使用你信任的应用提供的链接。下一步可以核对应用信息，选择允许使用的模型。',
+                                  l10n.trustedLink,
                                   style: AppText.xs.copyWith(color: t.fg3),
                                 ),
                               ),
@@ -1137,18 +1141,12 @@ class _HomePageState extends State<HomePage> {
 
   Widget adapterTile(Map<String, dynamic> adapter) {
     final type = adapter['type'] as String?;
-    final health = adapter['enabled'] != true
-        ? '停用'
-        : adapter['health'] == 'ready'
-        ? '可用'
-        : adapter['health'] == 'storage_full'
-        ? '存储已满'
-        : adapter['health'] == 'unavailable'
-        ? '不可用'
-        : '检测中';
+    final health = adapter['enabled'] == true
+        ? adapter['health'] as String? ?? 'checking'
+        : 'disabled';
     final models = (adapter['models'] as List?)?.join(', ') ?? '';
     final subtitle = StringBuffer('${adapterTypeShort(type)} · $models');
-    if (adapter['auth_state'] == 'required') subtitle.write(' · 需要登录');
+    if (adapter['auth_state'] == 'required') subtitle.write(l10n.signInSuffix);
     final name = (adapter['name'] as String?)?.isNotEmpty == true
         ? adapter['name'] as String
         : '${adapter['id']}';
@@ -1169,7 +1167,7 @@ class _HomePageState extends State<HomePage> {
             _HealthBadge(health),
             const Gap(4),
             Tooltip(
-              tooltip: (context) => const TooltipContainer(child: Text('编辑')),
+              tooltip: (context) => TooltipContainer(child: Text(l10n.edit)),
               child: IconButton.ghost(
                 density: ButtonDensity.icon,
                 icon: const Icon(LucideIcons.pencil),
@@ -1177,7 +1175,7 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
             Tooltip(
-              tooltip: (context) => const TooltipContainer(child: Text('删除')),
+              tooltip: (context) => TooltipContainer(child: Text(l10n.delete)),
               child: IconButton.destructive(
                 density: ButtonDensity.icon,
                 icon: const Icon(LucideIcons.trash2),
@@ -1214,7 +1212,7 @@ class _HomePageState extends State<HomePage> {
                 },
               )
             : KernelErrorPage(
-                error: kernelError ?? '内核启动失败',
+                error: kernelError ?? l10n.kernelStartFailed,
                 onRetry: boot,
                 onOpenDataDir: () => openDirectory(dataDirPath()),
               ),
@@ -1276,13 +1274,13 @@ class _AppShellState extends State<AppShell> {
       context,
       DialogConfiguration<void>(
         builder: (ctx) => AppDialog(
-          title: const Text('本机私钥清理未完成'),
+          title: Text(l10n.keyCleanupIncomplete),
           maxWidth: 520,
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text('已撤销连接的部分私钥文件暂时无法删除，应用会在每次启动时重试。'),
+              Text(l10n.keyCleanupRetry),
               const SizedBox(height: 12),
               Container(
                 padding: const EdgeInsets.all(12),
@@ -1304,7 +1302,7 @@ class _AppShellState extends State<AppShell> {
           ),
           actions: [
             AppButton(
-              label: '知道了',
+              label: l10n.gotIt,
               variant: ButtonVariant.primary,
               onPressed: () => Navigator.of(ctx).pop(),
             ),
@@ -1342,9 +1340,7 @@ class _AppShellState extends State<AppShell> {
                 const SizedBox(width: 8),
                 Flexible(
                   child: Text(
-                    n > 0
-                        ? '有 $n 个已撤销连接的本机私钥未能删除，将在下次启动时重试。'
-                        : '部分已撤销连接的本机私钥未能删除，将在下次启动时重试。',
+                    n > 0 ? l10n.keyCleanupCount(n) : l10n.keyCleanupNextLaunch,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: AppText.sm.copyWith(color: t.dangerFg),
@@ -1357,7 +1353,7 @@ class _AppShellState extends State<AppShell> {
                   child: MouseRegion(
                     cursor: SystemMouseCursors.click,
                     child: Text(
-                      '查看详情',
+                      l10n.viewDetails,
                       style: AppText.sm.copyWith(
                         color: t.dangerFg,
                         fontWeight: AppText.medium,
@@ -1373,7 +1369,7 @@ class _AppShellState extends State<AppShell> {
                   icon: LucideIcons.x,
                   size: 28,
                   color: t.dangerFg,
-                  tooltip: '关闭',
+                  tooltip: l10n.close,
                   onPressed: () => setState(() => dismissed = warning),
                 ),
               ],
@@ -1439,11 +1435,11 @@ class _KernelErrorPageState extends State<KernelErrorPage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '无法启动本机服务',
+                            l10n.cannotStart,
                             style: AppText.xl.copyWith(color: t.fg),
                           ),
                           Text(
-                            'Avora 的本机内核没有启动成功',
+                            l10n.kernelNotRunning,
                             style: AppText.sm.copyWith(color: t.fg2),
                           ),
                         ],
@@ -1477,7 +1473,7 @@ class _KernelErrorPageState extends State<KernelErrorPage> {
                             ),
                             const SizedBox(width: 6),
                             Text(
-                              '错误详情',
+                              l10n.errorDetails,
                               style: AppText.sm.copyWith(
                                 color: t.fg,
                                 fontWeight: AppText.medium,
@@ -1489,7 +1485,7 @@ class _KernelErrorPageState extends State<KernelErrorPage> {
                     ),
                     const Spacer(),
                     AppButton(
-                      label: '复制',
+                      label: l10n.copy,
                       icon: LucideIcons.copy,
                       variant: ButtonVariant.ghost,
                       small: true,
@@ -1520,13 +1516,13 @@ class _KernelErrorPageState extends State<KernelErrorPage> {
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     AppButton(
-                      label: '打开数据目录',
+                      label: l10n.openDataFolder,
                       icon: LucideIcons.folder,
                       onPressed: widget.onOpenDataDir,
                     ),
                     const SizedBox(width: 8),
                     AppButton(
-                      label: '重试',
+                      label: l10n.retry,
                       icon: LucideIcons.refreshCw,
                       variant: ButtonVariant.primary,
                       onPressed: widget.onRetry,
@@ -1547,10 +1543,15 @@ class _StepRail extends StatelessWidget {
   const _StepRail({required this.current});
 
   final int current;
-  static const _labels = ['输入地址', '身份验证', '确认授权', '完成连接'];
 
   @override
   Widget build(BuildContext context) {
+    final labels = [
+      l10n.addressStep,
+      l10n.identityStep,
+      l10n.approvalStep,
+      l10n.finishStep,
+    ];
     final t = AppTokens.of(context);
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 12, 10, 8),
@@ -1562,12 +1563,12 @@ class _StepRail extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (var i = 0; i < _labels.length; i++)
+          for (var i = 0; i < labels.length; i++)
             SizedBox(
-              height: i < _labels.length - 1 ? 52 : 36,
+              height: i < labels.length - 1 ? 52 : 36,
               child: Stack(
                 children: [
-                  if (i < _labels.length - 1)
+                  if (i < labels.length - 1)
                     Positioned(
                       left: 17,
                       top: 32,
@@ -1620,7 +1621,7 @@ class _StepRail extends StatelessWidget {
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            _labels[i],
+                            labels[i],
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: AppText.sm.copyWith(
@@ -1672,7 +1673,7 @@ class ConnectionSummaryHeader extends StatelessWidget {
     return Row(
       children: [
         StatusBadge(
-          errors > 0 ? '${sum.title} · $errors 个错误' : sum.title,
+          errors > 0 ? l10n.connectionErrors(sum.title, errors) : sum.title,
           key: ValueKey('summary-${sum.kind.name}'),
           tone: tone,
           height: 26,
@@ -1689,7 +1690,7 @@ class ConnectionSummaryHeader extends StatelessWidget {
           const SizedBox(width: 10),
           Flexible(
             child: Text(
-              '共 $total 个远端服务',
+              l10n.serviceCount(total),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: AppText.xs.copyWith(
@@ -1870,7 +1871,7 @@ class ConnectionsPanel extends StatelessWidget {
           Icon(LucideIcons.list, size: 15, color: t.fg3),
           const SizedBox(width: 6),
           Text(
-            '${ds.stale ? '—' : status?['running_tasks'] ?? 0} 个任务',
+            l10n.taskCount(ds.stale ? '—' : status?['running_tasks'] ?? 0),
             style: style,
           ),
         ],
@@ -1891,12 +1892,12 @@ class ConnectionsPanel extends StatelessWidget {
             AppIconButton(
               icon: LucideIcons.refreshCw,
               outline: true,
-              tooltip: '刷新',
+              tooltip: l10n.refresh,
               onPressed: busy ? null : onRefresh,
             ),
             const SizedBox(width: 8),
             AppButton(
-              label: '添加连接',
+              label: l10n.addConnection,
               icon: LucideIcons.plus,
               variant: ButtonVariant.primary,
               onPressed: busy ? null : onAdd,
@@ -2047,12 +2048,12 @@ class _HealthBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final child = Text(health);
     return switch (health) {
-      '可用' => PrimaryBadge(child: child),
-      '停用' => OutlineBadge(child: child),
-      '存储已满' || '不可用' => DestructiveBadge(child: child),
-      _ => SecondaryBadge(child: child),
+      'ready' => PrimaryBadge(child: Text(l10n.available)),
+      'disabled' => OutlineBadge(child: Text(l10n.disabled)),
+      'storage_full' => DestructiveBadge(child: Text(l10n.storageFull)),
+      'unavailable' => DestructiveBadge(child: Text(l10n.unavailable)),
+      _ => SecondaryBadge(child: Text(l10n.checking)),
     };
   }
 }
@@ -2155,7 +2156,7 @@ class _AdapterDialogState extends State<AdapterDialog> {
       canPop: !saving,
       child: AppDialog(
         closeEnabled: !saving,
-        title: Text(creating ? '添加适配器' : '编辑适配器'),
+        title: Text(creating ? l10n.addAdapter : l10n.editAdapter),
         maxWidth: 540,
         content: DefaultTextStyle(
           style: theme.typography.small.copyWith(
@@ -2169,7 +2170,7 @@ class _AdapterDialogState extends State<AdapterDialog> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   LabeledField(
-                    label: '类型',
+                    label: l10n.typeLabel,
                     child: Select<String>(
                       value: type,
                       enabled: creating,
@@ -2177,7 +2178,7 @@ class _AdapterDialogState extends State<AdapterDialog> {
                       popoverAlignment: Alignment.topLeft,
                       popoverAnchorAlignment: Alignment.bottomLeft,
                       popupWidthConstraint: PopoverConstraint.anchorFixedSize,
-                      placeholder: const Text('选择类型'),
+                      placeholder: Text(l10n.selectType),
                       itemBuilder: (context, item) =>
                           Text(adapterTypeLabel(item)),
                       onChanged: creating
@@ -2205,25 +2206,25 @@ class _AdapterDialogState extends State<AdapterDialog> {
                   ),
                   const Gap(14),
                   LabeledField(
-                    label: '适配器 ID',
+                    label: l10n.adapterId,
                     child: TextField(
                       controller: id,
                       enabled: creating,
-                      placeholder: const Text('例如 local-codex'),
+                      placeholder: Text(l10n.adapterExample),
                     ),
                   ),
                   const Gap(14),
                   LabeledField(
-                    label: '显示名称',
+                    label: l10n.displayName,
                     child: TextField(
                       controller: name,
-                      placeholder: const Text('在列表中显示的名称'),
+                      placeholder: Text(l10n.displayNameHint),
                     ),
                   ),
                   const Gap(14),
                   if (backendForType(type).isCLI)
                     LabeledField(
-                      label: '${backendForType(type).short} CLI 路径',
+                      label: l10n.cliPath(backendForType(type).short),
                       child: TextField(
                         controller: codex,
                         placeholder: Text(
@@ -2233,7 +2234,7 @@ class _AdapterDialogState extends State<AdapterDialog> {
                     )
                   else
                     LabeledField(
-                      label: 'API 根地址（HTTPS 或本机 HTTP）',
+                      label: l10n.apiRoot,
                       child: TextField(
                         controller: url,
                         placeholder: const Text('https://host/v1'),
@@ -2243,7 +2244,7 @@ class _AdapterDialogState extends State<AdapterDialog> {
                     const Gap(14),
                     LabeledField(
                       label: widget.existing?['has_api_key'] == true
-                          ? 'API Key（留空保留原密钥）'
+                          ? l10n.keepApiKey
                           : 'API Key',
                       child: TextField(
                         controller: apiKey,
@@ -2254,7 +2255,7 @@ class _AdapterDialogState extends State<AdapterDialog> {
                   ],
                   const Gap(14),
                   LabeledField(
-                    label: '允许的模型 ID（逗号分隔）',
+                    label: l10n.allowedIds,
                     child: TextField(
                       controller: models,
                       placeholder: const Text('gpt-4o, gpt-4o-mini'),
@@ -2276,11 +2277,11 @@ class _AdapterDialogState extends State<AdapterDialog> {
         actions: [
           OutlineButton(
             onPressed: saving ? null : () => Navigator.pop(context, false),
-            child: const Text('取消'),
+            child: Text(l10n.cancel),
           ),
           PrimaryButton(
             onPressed: saving ? null : save,
-            child: Text(saving ? '保存中…' : '保存'),
+            child: Text(saving ? l10n.saving : l10n.save),
           ),
         ],
       ),
@@ -2304,18 +2305,19 @@ class _ConsentView extends StatelessWidget {
     final name = '${saas['name'] ?? ''}'.trim();
     final scopes = ((consent['requested_scopes'] as List?) ?? [])
         .map(_scopeLabel)
-        .join('、');
+        .join(l10n.listSeparator);
     final gateway = '${consent['gateway'] ?? ''}';
     final homepage = '${saas['homepage_uri'] ?? ''}';
     final policy = '${saas['policy_uri'] ?? ''}';
     final site = host(homepage).isNotEmpty ? host(homepage) : host(gateway);
     final rows = <(String, String, bool)>[
-      ('服务地址', gateway, true),
-      ('应用标识', '${consent['tenant'] ?? ''}', true),
-      if (homepage.isNotEmpty && homepage != gateway) ('主页', homepage, true),
-      if (policy.isNotEmpty) ('隐私政策', policy, true),
-      if (scopes.isNotEmpty) ('请求权限', scopes, false),
-      ('密钥标识', '${consent['gateway_key_id'] ?? ''}', true),
+      (l10n.serviceAddress, gateway, true),
+      (l10n.appIdentity, '${consent['tenant'] ?? ''}', true),
+      if (homepage.isNotEmpty && homepage != gateway)
+        (l10n.website, homepage, true),
+      if (policy.isNotEmpty) (l10n.privacyPolicy, policy, true),
+      if (scopes.isNotEmpty) (l10n.requestedScopes, scopes, false),
+      (l10n.keyId, '${consent['gateway_key_id'] ?? ''}', true),
     ];
     return Container(
       key: const ValueKey('consent-saas'),
@@ -2358,7 +2360,7 @@ class _ConsentView extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        name.isEmpty ? '未命名服务' : name,
+                        name.isEmpty ? l10n.unnamedService : name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: AppText.md.copyWith(
@@ -2378,14 +2380,14 @@ class _ConsentView extends StatelessWidget {
                 ),
                 const SizedBox(width: 12),
                 verified
-                    ? const StatusBadge(
-                        '签名已校验',
+                    ? StatusBadge(
+                        l10n.signatureVerified,
                         tone: Tone.success,
                         icon: LucideIcons.check,
                         height: 24,
                       )
-                    : const StatusBadge(
-                        '身份未校验',
+                    : StatusBadge(
+                        l10n.unverifiedIdentity,
                         tone: Tone.warning,
                         height: 24,
                       ),
@@ -2434,7 +2436,7 @@ String modelDetail(
   final parts = [adapterTypeLabel(types[aid] ?? '')];
   if (a['enabled'] == true &&
       (a['health'] == 'unavailable' || a['health'] == 'storage_full')) {
-    parts.add('当前不可用');
+    parts.add(l10n.currentlyUnavailable);
   }
   return parts.join(' · ');
 }
@@ -2490,9 +2492,6 @@ class ModelChecklist extends StatelessWidget {
   /// Detail after the label on one line instead of below it.
   final bool inlineDetail;
 
-  static String badgeText(String note) =>
-      note.startsWith('方案已停用') ? note.replaceFirst('方案已停用', '已停用') : note;
-
   @override
   Widget build(BuildContext context) {
     final t = AppTokens.of(context);
@@ -2505,7 +2504,7 @@ class ModelChecklist extends StatelessWidget {
           border: Border.all(color: t.border),
         ),
         child: Text(
-          '还没有启用的模型方案，可稍后添加方案后在连接列表中授权。',
+          l10n.noEnabledProfiles,
           style: AppText.sm.copyWith(color: t.fg2),
         ),
       );
@@ -2548,8 +2547,8 @@ class ModelChecklist extends StatelessWidget {
                           ),
                         TextSpan(
                           text: title != null
-                              ? '· 已选 $count / ${models.length}'
-                              : '已选 $count / ${models.length}',
+                              ? l10n.selectedSuffix(count, models.length)
+                              : l10n.selectedCount(count, models.length),
                         ),
                       ],
                     ),
@@ -2563,8 +2562,8 @@ class ModelChecklist extends StatelessWidget {
                 ),
                 if (allLocked) ...[
                   const SizedBox(width: 8),
-                  const StatusBadge(
-                    '已锁定',
+                  StatusBadge(
+                    l10n.locked,
                     key: ValueKey('model-locked'),
                     tone: Tone.brand,
                     icon: LucideIcons.lock,
@@ -2573,13 +2572,13 @@ class ModelChecklist extends StatelessWidget {
                 if (allLocked) const Spacer(),
                 if (onAll != null) ...[
                   AppButton(
-                    label: '全选',
+                    label: l10n.selectAll,
                     variant: ButtonVariant.ghost,
                     small: true,
                     onPressed: all || allLocked ? null : () => onAll!(true),
                   ),
                   AppButton(
-                    label: '清空',
+                    label: l10n.clear,
                     variant: ButtonVariant.ghost,
                     small: true,
                     onPressed: count == 0 || allLocked
@@ -2615,7 +2614,7 @@ class ModelChecklist extends StatelessWidget {
     final note = allLocked
         ? ''
         : locked
-        ? '已由通配授权'
+        ? l10n.wildcardGranted
         : (notes[m] ?? '');
     final wildcard = m == '*' || m.endsWith('/*');
     final label = (labels[m] ?? '').isEmpty ? m : labels[m]!;
@@ -2684,7 +2683,7 @@ class ModelChecklist extends StatelessWidget {
               ),
               if (badge.isNotEmpty) ...[
                 const SizedBox(width: 8),
-                StatusBadge(badgeText(badge)),
+                StatusBadge(badge),
               ],
             ],
           ),
@@ -2804,7 +2803,7 @@ class AllModelsSwitch extends StatelessWidget {
             ),
             const SizedBox(width: 12),
             Text(
-              '允许全部模型',
+              l10n.allowAllModels,
               style: AppText.md.copyWith(
                 color: t.fg,
                 fontWeight: AppText.semibold,
@@ -2853,14 +2852,14 @@ Tone levelTone(StatusLevel l) => switch (l) {
 /// Title of a failed connection's alert, from its last error.
 String connErrorTitle(ConnectionInfo c) {
   final e = c.lastError.toLowerCase();
-  if (c.state == 'revoked') return '已被吊销';
+  if (c.state == 'revoked') return l10n.accessRevoked;
   if (e.contains('401') ||
       e.contains('403') ||
       e.contains('revoked') ||
       e.contains('unauthorized')) {
-    return '认证失败';
+    return l10n.authFailed;
   }
-  return '连接错误';
+  return l10n.connectionError;
 }
 
 /// One paired SaaS: one-line summary, expandable details, error alert.
@@ -2899,7 +2898,7 @@ class _ConnectionTileState extends State<_ConnectionTile> {
     final allow = allowSummary(c.allow, widget.adapters).replaceAll(', ', '、');
     final hasError = c.failed || (c.lastError.isNotEmpty && !c.connected);
     final revoke = AppButton(
-      label: '撤销',
+      label: l10n.revoke,
       icon: LucideIcons.trash2,
       variant: ButtonVariant.dangerOutline,
       small: true,
@@ -2974,7 +2973,7 @@ class _ConnectionTileState extends State<_ConnectionTile> {
                               const SizedBox(width: 4),
                               Flexible(
                                 child: Text(
-                                  '模型：$allow',
+                                  l10n.modelsSummary(allow),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: AppText.xs.copyWith(color: t.fg2),
@@ -2990,7 +2989,10 @@ class _ConnectionTileState extends State<_ConnectionTile> {
                                 ),
                               ),
                               Text(
-                                '任务 ${c.runningTasks}/${c.maxConcurrency}',
+                                l10n.tasksSummary(
+                                  c.runningTasks,
+                                  c.maxConcurrency,
+                                ),
                                 style: AppText.xs.copyWith(
                                   color: t.fg2,
                                   fontFeatures: const [
@@ -3007,7 +3009,7 @@ class _ConnectionTileState extends State<_ConnectionTile> {
                 ),
                 const SizedBox(width: 12),
                 AppButton(
-                  label: '模型',
+                  label: l10n.model,
                   icon: LucideIcons.slidersHorizontal,
                   small: true,
                   onPressed: busy ? null : widget.onModels,
@@ -3015,7 +3017,7 @@ class _ConnectionTileState extends State<_ConnectionTile> {
                 if (!c.failed) ...[
                   const SizedBox(width: 8),
                   AppButton(
-                    label: c.paused ? '连接' : '断开',
+                    label: c.paused ? l10n.connect : l10n.disconnect,
                     small: true,
                     onPressed: busy ? null : widget.onToggle,
                   ),
@@ -3029,7 +3031,7 @@ class _ConnectionTileState extends State<_ConnectionTile> {
                   icon: expanded
                       ? LucideIcons.chevronUp
                       : LucideIcons.chevronDown,
-                  tooltip: expanded ? '收起' : '详情',
+                  tooltip: expanded ? l10n.collapse : l10n.details,
                   onPressed: () => setState(() => expanded = !expanded),
                 ),
               ],
@@ -3063,25 +3065,25 @@ class _ConnectionTileState extends State<_ConnectionTile> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        _StatRow('服务地址', c.issuer, mono: true),
-                        _StatRow('应用标识', c.tenant, mono: true),
+                        _StatRow(l10n.serviceAddress, c.issuer, mono: true),
+                        _StatRow(l10n.appIdentity, c.tenant, mono: true),
                         if (c.displayUrl.isNotEmpty)
-                          _StatRow('应用地址', c.displayUrl, mono: true),
+                          _StatRow(l10n.appAddress, c.displayUrl, mono: true),
                         _StatRow(
-                          '传输',
+                          l10n.transport,
                           _transportLabel(c.transport),
                           trailing: c.e2ee
-                              ? const StatusBadge(
-                                  '端到端加密',
+                              ? StatusBadge(
+                                  l10n.endToEnd,
                                   tone: Tone.success,
                                   icon: LucideIcons.shieldCheck,
                                 )
                               : null,
                         ),
-                        _StatRow('模型', allow),
+                        _StatRow(l10n.model, allow),
                         _StatRow(
-                          '任务',
-                          '${c.runningTasks} 个（上限 ${c.maxConcurrency}）',
+                          l10n.tasks,
+                          l10n.runningLimit(c.runningTasks, c.maxConcurrency),
                           divider: false,
                         ),
                       ],
@@ -3099,7 +3101,7 @@ class _ConnectionTileState extends State<_ConnectionTile> {
                           const SizedBox(width: 6),
                           Expanded(
                             child: Text(
-                              '撤销将删除本机为该服务保存的设备私钥，再次使用需重新配对。',
+                              l10n.revokeHelp,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: AppText.xs.copyWith(color: t.fg3),
@@ -3146,12 +3148,12 @@ class UsagePanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = AppTokens.of(context);
     if (rows.isEmpty) {
-      return const SizedBox(
+      return SizedBox(
         height: 220,
         child: EmptyState(
           icon: LucideIcons.chartColumn,
-          title: '暂无用量记录',
-          message: '有请求后会显示各方案的 token 用量（不记录对话内容）。',
+          title: l10n.noUsage,
+          message: l10n.usageHelp,
         ),
       );
     }
@@ -3242,22 +3244,22 @@ class UsagePanel extends StatelessWidget {
         Row(
           children: [
             summaryCard(
-              label: '总计 Token',
+              label: l10n.totalTokens,
               value: fmtTokens(total),
               icon: LucideIcons.chartColumn,
-              note: '${sorted.length} 个方案',
+              note: l10n.profileCount(sorted.length),
               primary: true,
             ),
             const SizedBox(width: 12),
             summaryCard(
-              label: '输入',
+              label: l10n.input,
               value: fmtTokens(inSum),
               icon: LucideIcons.arrowUpRight,
               note: _fmtPercent(inSum, total),
             ),
             const SizedBox(width: 12),
             summaryCard(
-              label: '输出',
+              label: l10n.output,
               value: fmtTokens(outSum),
               icon: LucideIcons.arrowDownLeft,
               note: _fmtPercent(outSum, total),
@@ -3285,10 +3287,10 @@ class UsagePanel extends StatelessWidget {
                 ),
                 child: Row(
                   children: [
-                    Expanded(child: Text('方案', style: head)),
-                    numCol('输入', head),
-                    numCol('输出', head),
-                    numCol('总计', head),
+                    Expanded(child: Text(l10n.profile, style: head)),
+                    numCol(l10n.input, head),
+                    numCol(l10n.output, head),
+                    numCol(l10n.total, head),
                   ],
                 ),
               ),
@@ -3314,7 +3316,7 @@ class UsagePanel extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        '合计',
+                        l10n.grandTotal,
                         style: AppText.sm.copyWith(
                           color: t.fg,
                           fontWeight: AppText.semibold,
@@ -3337,7 +3339,7 @@ class UsagePanel extends StatelessWidget {
             const SizedBox(width: 6),
             Expanded(
               child: Text(
-                '只统计 token 数，不记录对话内容。',
+                l10n.usagePrivacy,
                 style: AppText.xs.copyWith(color: t.fg3),
               ),
             ),

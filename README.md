@@ -1,4 +1,6 @@
-# Avora
+# Avora · 安若拉
+
+**安若拉**，如极光般绚丽，安静而充满力量。
 
 Avora 是一款 macOS / Windows 桌面应用（同时提供跨平台无界面 CLI），让你授权的远端服务（SaaS）安全调用本机模型——支持 **ChatGPT 订阅**、**Grok Build**、**Antigravity CLI**、本地 **Ollama**，以及 **OpenAI / Anthropic 兼容 API**。
 
@@ -9,6 +11,8 @@ API 密钥与订阅凭据始终留在本机，本机无需开放端口，SaaS �
 **为你的产品接入 Avora？** 请看 [SaaS 开发者快速接入](docs/saas-quickstart.md)。
 
 ## 快速上手
+
+桌面端启动时跟随系统语言：中文环境显示简体中文，其他语言默认显示英文。如需指定语言，启动前设置 `AVORA_LANG=zh` 或 `AVORA_LANG=en`，完全退出托盘应用后重新启动即可。
 
 1. **安装**：从 [Releases](https://github.com/tyro668/avora/releases) 下载对应安装包（macOS `.dmg` / Windows `setup.exe`）。首次打开如遇未签名拦截，见 [未签名构建处理方式](docs/release.md#未签名构建的注意事项)。
 2. **添加方案**：点击「添加方案」，选择模型服务并填写配置，点击「测试连接」通过后保存。

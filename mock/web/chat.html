@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Chat · 本机模型</title>
+<title data-i18n="title"></title>
 <link rel="icon" href="data:,">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
@@ -232,67 +232,67 @@ svg{display:block;flex:none}
 <section id="login" class="login">
   <form id="loginForm" autocomplete="off">
     <span class="logo" data-logo="40"></span>
-    <h1>登录模拟 SaaS</h1>
-    <p>开发登录：用租户 API Key 扮演租户后端。Key 只保存在本标签页，只发给本网关。</p>
-    <label for="tenant">租户 ID</label><input id="tenant" class="field" value="acme" required>
-    <label for="user">最终用户</label><input id="user" class="field" value="alice" required>
-    <label for="key">租户 API Key</label><input id="key" class="field mono" type="password" required>
-    <button class="btn pri" type="submit">登录</button>
+    <h1 data-i18n="loginTitle"></h1>
+    <p data-i18n="loginHelp"></p>
+    <label for="tenant" data-i18n="tenantId"></label><input id="tenant" class="field" value="acme" required>
+    <label for="user" data-i18n="endUser"></label><input id="user" class="field" value="alice" required>
+    <label for="key" data-i18n="tenantKey"></label><input id="key" class="field mono" type="password" required>
+    <button class="btn pri" type="submit" data-i18n="login"></button>
     <div id="loginErr" class="msg-err"></div>
   </form>
 </section>
 
 <div id="app" class="app hidden">
   <aside class="rail">
-    <div class="brand"><span class="logo" data-logo="26"></span><span id="brand">Chat</span><small>mock</small><span class="sp"></span><button id="fold" class="ib" title="收起侧栏" data-icon="side" data-c="#8a8a86" data-s="17"></button></div>
-    <button id="newChat" class="newc" type="button"><span data-icon="pen" data-c="#2a2a28" data-s="15"></span>新对话</button>
+    <div class="brand"><span class="logo" data-logo="26"></span><span id="brand">Chat</span><small>mock</small><span class="sp"></span><button id="fold" class="ib" data-i18n-title="collapse" data-icon="side" data-c="#8a8a86" data-s="17"></button></div>
+    <button id="newChat" class="newc" type="button"><span data-icon="pen" data-c="#2a2a28" data-s="15"></span><span data-i18n="newChat"></span></button>
     <nav id="hist" class="hist"></nav>
-    <button id="devInd" class="dev-ind" type="button"><span id="devDot" class="dot off"></span><div style="min-width:0;flex:1"><b id="devTitle">未连接设备</b><span id="devSub" class="s">点此配对新设备</span></div><span data-icon="chevr" data-c="#a3a39f" data-s="14"></span></button>
-    <div class="me"><span id="avatar" class="av">A</span><div style="min-width:0"><b id="who"></b><span id="whoTenant"></span></div><span class="sp"></span><button id="meMore" class="ib" type="button" title="更多" data-icon="more" data-c="#8a8a86" data-s="16"></button>
-      <div id="meMenu" class="menu hidden"><button id="logout" type="button">退出登录</button></div></div>
+    <button id="devInd" class="dev-ind" type="button"><span id="devDot" class="dot off"></span><div style="min-width:0;flex:1"><b id="devTitle" data-i18n="noDevice"></b><span id="devSub" class="s" data-i18n="pairHint"></span></div><span data-icon="chevr" data-c="#a3a39f" data-s="14"></span></button>
+    <div class="me"><span id="avatar" class="av">A</span><div style="min-width:0"><b id="who"></b><span id="whoTenant"></span></div><span class="sp"></span><button id="meMore" class="ib" type="button" data-i18n-title="more" data-icon="more" data-c="#8a8a86" data-s="16"></button>
+      <div id="meMenu" class="menu hidden"><button id="logout" type="button" data-i18n="logout"></button></div></div>
   </aside>
   <main class="main">
-    <div class="top"><button id="unfold" class="ib hidden" title="展开侧栏" data-icon="side" data-c="#8a8a86" data-s="17"></button><span id="title" class="t">新对话</span><span class="sp"></span></div>
+    <div class="top"><button id="unfold" class="ib hidden" data-i18n-title="expand" data-icon="side" data-c="#8a8a86" data-s="17"></button><span id="title" class="t" data-i18n="newChat"></span><span class="sp"></span></div>
     <div id="scroll" class="scroll"><div class="fade"></div><div id="chat" class="col"></div></div>
     <div class="comp">
       <div id="attInfo" class="att"></div>
-      <textarea id="input" rows="1" placeholder="给本机模型发送消息…"></textarea>
+      <textarea id="input" rows="1" data-i18n-placeholder="prompt"></textarea>
       <div class="composer-bar">
-        <button id="pick" class="round ghost" type="button" title="添加图片" data-icon="img" data-c="#5f5f5b" data-s="16"></button>
+        <button id="pick" class="round ghost" type="button" data-i18n-title="attach" data-icon="img" data-c="#5f5f5b" data-s="16"></button>
         <input id="file" type="file" accept="image/*" class="hidden">
         <span class="sp"></span>
-        <label class="chip" id="chip"><span id="chipDot" class="dot off"></span><span id="chipName" class="nm">没有在线模型</span><small id="chipDev"></small><span data-icon="chev" data-c="#8a8a86" data-s="13"></span><select id="model" aria-label="模型"></select></label>
-        <button id="stop" class="round dark hidden" type="button" title="停止"><svg width="11" height="11" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3" fill="#fff"/></svg></button>
-        <button id="send" class="round dark" type="button" title="发送" data-icon="up" data-c="#fff" data-s="16" data-w="2.4"></button>
+        <label class="chip" id="chip"><span id="chipDot" class="dot off"></span><span id="chipName" class="nm" data-i18n="noModel"></span><small id="chipDev"></small><span data-icon="chev" data-c="#8a8a86" data-s="13"></span><select id="model" data-i18n-aria-label="model"></select></label>
+        <button id="stop" class="round dark hidden" type="button" data-i18n-title="stop"><svg width="11" height="11" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3" fill="#fff"/></svg></button>
+        <button id="send" class="round dark" type="button" data-i18n-title="send" data-icon="up" data-c="#fff" data-s="16" data-w="2.4"></button>
       </div>
     </div>
-    <div id="foot" class="foot">消息经网关送到你的电脑上执行，回答由本机模型生成</div>
+    <div id="foot" class="foot" data-i18n="disclaimer"></div>
   </main>
 </div>
 
 <div id="pairModal" class="modal-mask hidden">
   <div class="modal" style="width:520px" role="dialog" aria-labelledby="pairModalTitle">
-    <div class="mh"><div><h3 id="pairModalTitle">配对新设备</h3><p id="pairSub">让 Chat 使用你电脑上的模型</p></div><span id="pairBadge" class="badge off" style="margin:4px 0 0 auto">未配对</span><button id="closePairModal" class="x" type="button" title="关闭" style="margin:2px 0 0 10px" data-icon="x" data-c="#8a8a86" data-s="18"></button></div>
-    <div id="step1" class="stepc"><div class="row" style="gap:10px"><span id="sn1" class="sn cur">1</span><b class="h">在 Avora 桌面端粘贴配对链接</b></div>
-      <div class="lk"><span data-icon="link" data-c="#8a8a86" data-s="14"></span><span id="pairLink"></span><button id="copyLink" class="btn sm" type="button"><span data-icon="copy" data-c="#2a2a28" data-s="13"></span>复制</button></div>
-      <div class="row cli"><span data-icon="term" data-c="#8a8a86" data-s="13"></span>也可以用命令行连接<button id="copyCmd" type="button">复制 CLI 命令</button></div>
+    <div class="mh"><div><h3 id="pairModalTitle" data-i18n="pairDevice"></h3><p id="pairSub" data-i18n="pairIntro"></p></div><span id="pairBadge" class="badge off" style="margin:4px 0 0 auto" data-i18n="unpaired"></span><button id="closePairModal" class="x" type="button" data-i18n-title="close" style="margin:2px 0 0 10px" data-icon="x" data-c="#8a8a86" data-s="18"></button></div>
+    <div id="step1" class="stepc"><div class="row" style="gap:10px"><span id="sn1" class="sn cur">1</span><b class="h" data-i18n="pasteLink"></b></div>
+      <div class="lk"><span data-icon="link" data-c="#8a8a86" data-s="14"></span><span id="pairLink"></span><button id="copyLink" class="btn sm" type="button"><span data-icon="copy" data-c="#2a2a28" data-s="13"></span><span data-i18n="copy"></span></button></div>
+      <div class="row cli"><span data-icon="term" data-c="#8a8a86" data-s="13"></span><span data-i18n="useCli"></span><button id="copyCmd" type="button" data-i18n="copyCli"></button></div>
     </div>
-    <div id="step2" class="stepc"><div class="row" style="gap:10px"><span id="sn2" class="sn">2</span><b id="pairReqTitle" class="h">输入配对码</b></div>
-      <div id="pairReqDesc" class="ind" style="font-size:13px;color:#5f5f5b;margin-top:8px">输入你自己电脑上 Avora 桌面端显示的 8 位配对码；不要输入别人发给你的配对码</div>
-      <div id="codeBox" class="code ind"><input id="code" maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="配对码"></div>
-      <button id="advToggle" class="adv ind" type="button"><span data-icon="chevr" data-c="#8a8a86" data-s="13"></span>高级</button>
-      <div id="advBody" class="advb ind hidden"><label for="jkt">设备密钥指纹 jkt（可选，校验配对请求来自这台设备）</label><input id="jkt" class="field" spellcheck="false"></div>
+    <div id="step2" class="stepc"><div class="row" style="gap:10px"><span id="sn2" class="sn">2</span><b id="pairReqTitle" class="h" data-i18n="enterCode"></b></div>
+      <div id="pairReqDesc" class="ind" style="font-size:13px;color:#5f5f5b;margin-top:8px" data-i18n="pairWarning"></div>
+      <div id="codeBox" class="code ind"><input id="code" maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" data-i18n-aria-label="code"></div>
+      <button id="advToggle" class="adv ind" type="button"><span data-icon="chevr" data-c="#8a8a86" data-s="13"></span><span data-i18n="advanced"></span></button>
+      <div id="advBody" class="advb ind hidden"><label for="jkt" data-i18n="fingerprint"></label><input id="jkt" class="field" spellcheck="false"></div>
       <div id="pairMsg" class="ind"></div>
     </div>
-    <div class="mf"><span class="sp"></span><button id="deny" class="btn" type="button">拒绝</button><button id="approve" class="btn pri" type="button">批准配对</button></div>
+    <div class="mf"><span class="sp"></span><button id="deny" class="btn" type="button" data-i18n="deny"></button><button id="approve" class="btn pri" type="button" data-i18n="approve"></button></div>
   </div>
 </div>
 
 <div id="devModal" class="modal-mask hidden">
   <div class="modal" style="width:560px" role="dialog" aria-labelledby="devModalTitle">
-    <div class="mh"><div><h3 id="devModalTitle">我的设备</h3><p id="devCount">已配对 0 台，在线 0 台</p></div><span class="sp"></span><button id="openPairModal" class="btn sm" type="button" style="margin-right:8px"><span data-icon="plus" data-c="#2a2a28" data-s="13"></span>配对新设备</button><button id="closeDevModal" class="x" type="button" title="关闭" style="margin:4px 0 0" data-icon="x" data-c="#8a8a86" data-s="18"></button></div>
+    <div class="mh"><div><h3 id="devModalTitle" data-i18n="devices"></h3><p id="devCount" data-i18n="emptyCount"></p></div><span class="sp"></span><button id="openPairModal" class="btn sm" type="button" style="margin-right:8px"><span data-icon="plus" data-c="#2a2a28" data-s="13"></span><span data-i18n="pairDevice"></span></button><button id="closeDevModal" class="x" type="button" data-i18n-title="close" style="margin:4px 0 0" data-icon="x" data-c="#8a8a86" data-s="18"></button></div>
     <div id="devices" class="dl"></div>
-    <div class="mf" style="padding-top:12px"><span style="font-size:12px;color:#a3a39f">吊销等操作在每台设备的 ⋯ 菜单里</span><span class="sp"></span><button id="doneDevModal" class="btn" type="button">完成</button></div>
+    <div class="mf" style="padding-top:12px"><span style="font-size:12px;color:#a3a39f" data-i18n="deviceActions"></span><span class="sp"></span><button id="doneDevModal" class="btn" type="button" data-i18n="done"></button></div>
   </div>
 </div>
 

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart';
 
+import 'i18n.dart';
 import 'app_dialog.dart';
 import 'native_api.dart';
 import 'tokens.dart';
@@ -104,23 +105,23 @@ class LiveTaskState {
     if (toolCalls.isNotEmpty) {
       final first = toolCalls.first.name;
       if (toolCalls.length == 1) {
-        return first.isNotEmpty ? '调用 $first' : '1 个工具调用';
+        return first.isNotEmpty ? l10n.callingTool(first) : l10n.oneToolCall;
       }
       return first.isNotEmpty
-          ? '调用 $first 等 ${toolCalls.length} 个工具'
-          : '${toolCalls.length} 个工具调用';
+          ? l10n.callingTools(first, toolCalls.length)
+          : l10n.toolCallCount(toolCalls.length);
     }
     final rawTrimmed = raw.trim();
     if (rawTrimmed.isNotEmpty) {
-      return '预览：${rawTrimmed.replaceAll(RegExp(r'\s+'), ' ')}';
+      return l10n.previewLine(rawTrimmed.replaceAll(RegExp(r'\s+'), ' '));
     }
     final thoughtTrimmed = thought.trim();
     if (thoughtTrimmed.isNotEmpty) {
-      return '思考：${thoughtTrimmed.replaceAll(RegExp(r'\s+'), ' ')}';
+      return l10n.thinkingLine(thoughtTrimmed.replaceAll(RegExp(r'\s+'), ' '));
     }
     if (error.isNotEmpty) return error;
-    if (isRunning) return '等待首字输出…';
-    return '无文本输出';
+    if (isRunning) return l10n.waitingForOutput;
+    return l10n.noText;
   }
 
   static (String, int) _mergeDelta(
@@ -444,7 +445,7 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
     final buf = StringBuffer(task.text);
     for (final tc in task.toolCalls) {
       if (buf.isNotEmpty) buf.write('\n\n');
-      buf.write('[工具调用 ${tc.name}] ${tc.arguments}');
+      buf.write(l10n.toolOutput(tc.name, tc.arguments));
     }
     if (buf.isEmpty && task.raw.isNotEmpty) {
       buf.write(task.raw);
@@ -507,7 +508,7 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
               const SpinnerArc(size: 11),
               const SizedBox(width: 5),
               Text(
-                '生成中',
+                l10n.generating,
                 style: AppText.xs.copyWith(
                   color: t.brand,
                   fontWeight: AppText.medium,
@@ -517,24 +518,24 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
           ),
         );
       case 'done':
-        return const StatusBadge(
-          '已完成',
+        return StatusBadge(
+          l10n.completed,
           key: ValueKey('live-task-status-done'),
           tone: Tone.success,
           dot: true,
           height: 22,
         );
       case 'cancelled':
-        return const StatusBadge(
-          '已取消',
+        return StatusBadge(
+          l10n.cancelled,
           key: ValueKey('live-task-status-cancelled'),
           tone: Tone.neutral,
           dot: true,
           height: 22,
         );
       default:
-        return const StatusBadge(
-          '出错',
+        return StatusBadge(
+          l10n.taskError,
           key: ValueKey('live-task-status-error'),
           tone: Tone.danger,
           dot: true,
@@ -704,7 +705,7 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
             if (running.isNotEmpty) ...[
               _groupHeader(
                 t,
-                '执行中',
+                l10n.running,
                 running.length,
                 highlight: true,
                 topPad: false,
@@ -714,7 +715,7 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
             if (recent.isNotEmpty) ...[
               _groupHeader(
                 t,
-                '最近完成',
+                l10n.recent,
                 recent.length,
                 highlight: false,
                 topPad: running.isNotEmpty,
@@ -771,7 +772,7 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
                   ),
                 if (task.saasName.isNotEmpty)
                   Text(
-                    '来自 ${task.saasName}',
+                    l10n.fromApp(task.saasName),
                     style: AppText.xs.copyWith(color: t.fg2),
                   ),
                 if (clock.isNotEmpty)
@@ -795,7 +796,7 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
             color: _copied ? t.success : null,
             outline: true,
             size: 28,
-            tooltip: _copied ? '已复制' : '复制输出',
+            tooltip: _copied ? l10n.copied : l10n.copyOutput,
             onPressed: task.hasAnyOutput ? () => _copyOutput(task) : null,
           ),
         ],
@@ -842,7 +843,9 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
                     Icon(LucideIcons.sparkles, size: 13, color: t.brand),
                     const SizedBox(width: 6),
                     Text(
-                      activelyThinking ? '思考中（仅本机预览）' : '思考过程（仅本机预览）',
+                      activelyThinking
+                          ? l10n.thinkingNow
+                          : l10n.reasoningPreview,
                       style: AppText.xs.copyWith(
                         color: t.fg2,
                         fontWeight: AppText.semibold,
@@ -912,8 +915,8 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
                 Expanded(
                   child: Text(
                     task.isRunning
-                        ? '结构化输出流（仅本机预览，校验完成后提交给远端）'
-                        : '结构化输出草稿（仅本机预览）',
+                        ? l10n.structuredStream
+                        : l10n.structuredDraft,
                     style: AppText.xs.copyWith(
                       color: t.fg2,
                       fontWeight: AppText.semibold,
@@ -966,7 +969,7 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  tc.name.isNotEmpty ? tc.name : '工具调用 #${tc.index + 1}',
+                  tc.name.isNotEmpty ? tc.name : l10n.toolNumber(tc.index + 1),
                   style: monoStyle(
                     AppText.xs.copyWith(
                       color: t.fg,
@@ -976,16 +979,17 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
                 ),
               ),
               if (tc.id.isNotEmpty)
-                Text(tc.id, style: monoStyle(AppText.xs.copyWith(color: t.fg3))),
+                Text(
+                  tc.id,
+                  style: monoStyle(AppText.xs.copyWith(color: t.fg3)),
+                ),
             ],
           ),
           if (tc.arguments.isNotEmpty) ...[
             const SizedBox(height: 6),
             SelectableText(
               tc.arguments,
-              style: monoStyle(
-                AppText.xs.copyWith(color: t.fg2, height: 1.5),
-              ),
+              style: monoStyle(AppText.xs.copyWith(color: t.fg2, height: 1.5)),
             ),
           ],
         ],
@@ -1025,14 +1029,14 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
                                 const SpinnerArc(size: 14),
                                 const SizedBox(width: 8),
                                 Text(
-                                  '正在等待模型首字输出…',
+                                  l10n.waitingForModel,
                                   style: AppText.sm.copyWith(color: t.fg2),
                                 ),
                               ],
                             )
                           else if (!task.hasAnyOutput && task.error.isEmpty)
                             Text(
-                              '模型未返回文本内容',
+                              l10n.modelNoText,
                               style: AppText.sm.copyWith(color: t.fg3),
                             ),
                           if (task.text.isNotEmpty)
@@ -1057,7 +1061,7 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
                           if (task.truncated) ...[
                             const SizedBox(height: 12),
                             Text(
-                              '输出较长，实时预览仅保留前 512 KB 内容。',
+                              l10n.previewTruncated,
                               style: AppText.xs.copyWith(color: t.fg3),
                             ),
                           ],
@@ -1083,7 +1087,7 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
                   bottom: 12,
                   child: AppButton(
                     key: const ValueKey('live-task-scroll-bottom'),
-                    label: '回到底部',
+                    label: l10n.scrollToBottom,
                     icon: LucideIcons.arrowDown,
                     small: true,
                     onPressed: () {
@@ -1105,14 +1109,14 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
     final (running, recent) = _groupedTasks();
     final selected = _selectedKey == null ? null : _tasksByKey[_selectedKey];
     final subtitle = _loading
-        ? '正在连接实时输出…'
+        ? l10n.connectingToOutput
         : running.isNotEmpty && recent.isNotEmpty
-        ? '${running.length} 个执行中 · ${recent.length} 个最近完成'
+        ? l10n.runningAndRecent(running.length, recent.length)
         : running.isNotEmpty
-        ? '${running.length} 个任务执行中 · 实时流式输出'
+        ? l10n.streamingCount(running.length)
         : recent.isNotEmpty
-        ? '${recent.length} 个最近完成 · 保留内存预览'
-        : '当前没有正在执行的任务';
+        ? l10n.recentCount(recent.length)
+        : l10n.noRunningTasks;
 
     Widget body;
     if (_loading) {
@@ -1121,14 +1125,17 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
         child: Center(child: SpinnerArc(size: 20)),
       );
     } else if (_pollError != null && selected == null) {
-      body = AppAlert(tone: Tone.danger, message: '无法获取任务输出：$_pollError');
+      body = AppAlert(
+        tone: Tone.danger,
+        message: l10n.liveTasksError('$_pollError'),
+      );
     } else if (selected == null) {
-      body = const SizedBox(
+      body = SizedBox(
         height: 260,
         child: EmptyState(
           icon: LucideIcons.list,
-          title: '当前没有正在执行的任务',
-          message: '当远端服务调用本机模型时，这里会实时展示流式输出。',
+          title: l10n.noRunningTasks,
+          message: l10n.liveTasksIntro,
         ),
       );
     } else {
@@ -1156,7 +1163,7 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
         (selected.promptTokens > 0 || selected.completionTokens > 0);
 
     return AppDialog(
-      title: const Text('实时任务输出'),
+      title: Text(l10n.liveOutput),
       subtitle: Text(subtitle),
       maxWidth: 860,
       scrollContent: false,
@@ -1167,7 +1174,7 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
           const SizedBox(width: 6),
           Flexible(
             child: Text(
-              '仅内存实时预览，不写入审计日志',
+              l10n.memoryOnly,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: AppText.xs.copyWith(color: t.fg3),
@@ -1176,7 +1183,10 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
           if (hasUsage) ...[
             const SizedBox(width: 12),
             Text(
-              '输入 ${_formatTokens(selected.promptTokens)} · 输出 ${_formatTokens(selected.completionTokens)} tokens',
+              l10n.tokenCounts(
+                _formatTokens(selected.promptTokens),
+                _formatTokens(selected.completionTokens),
+              ),
               style: monoStyle(AppText.xs.copyWith(color: t.fg2)),
             ),
           ],
@@ -1184,7 +1194,7 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
       ),
       actions: [
         AppButton(
-          label: '关闭',
+          label: l10n.close,
           onPressed: () => Navigator.of(context).pop(),
         ),
       ],

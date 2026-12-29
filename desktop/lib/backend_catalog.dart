@@ -1,3 +1,5 @@
+import 'i18n.dart';
+
 /// Scheme types as described by the kernel's `backends` action. The desktop
 /// draws its forms from these; capabilities and validation stay in Go.
 class BackendProfile {
@@ -46,8 +48,8 @@ class BackendProfile {
   factory BackendProfile.unknown(String? type) => BackendProfile(
     provider: type ?? '',
     type: type ?? '',
-    label: '未知类型（${type ?? '空'}）',
-    short: type ?? '未知',
+    label: l10n.unknownType(type ?? l10n.emptyType),
+    short: type ?? l10n.unknown,
     known: false,
   );
 
@@ -120,32 +122,34 @@ class BackendLimits {
   bool get any => maxOutput || contextWindow;
 
   /// Placeholder of an empty field: what applies when the user sets nothing.
-  String get maxOutputPlaceholder =>
-      defaultMaxOutput > 0 ? 'Avora 默认 $defaultMaxOutput' : '厂商默认';
-  String get contextPlaceholder =>
-      contextDetect.isNotEmpty ? '自动检测（$contextDetect）' : '未知，不预检';
+  String get maxOutputPlaceholder => defaultMaxOutput > 0
+      ? l10n.avoraDefaultValue(defaultMaxOutput)
+      : l10n.providerDefault;
+  String get contextPlaceholder => contextDetect.isNotEmpty
+      ? l10n.detectFrom(contextDetect)
+      : l10n.unknownNoCheck;
 }
 
 /// Display text of one kernel limit state ({state, value, source, estimate}),
 /// keeping unknown, vendor default, detected and user-set apart.
 String limitStateLabel(Map<String, dynamic>? s) {
-  if (s == null) return '未知';
+  if (s == null) return l10n.unknown;
   final v = s['value'] as int? ?? 0;
   final src = s['source'] as String? ?? '';
-  final est = s['estimate'] == true ? ' · 按估算预检' : '';
+  final est = s['estimate'] == true ? l10n.estimateSuffix : '';
   switch (s['state']) {
     case 'user':
-      return '$v（已设置$est）';
+      return l10n.userLimit(v, est);
     case 'detected':
-      return '$v（自动检测，来源 $src$est）';
+      return l10n.detectedLimit(v, src, est);
     case 'vendor_default':
-      return '厂商默认（未设置）';
+      return l10n.vendorLimit;
     case 'avora_default':
-      return 'Avora 默认 $v（未设置）';
+      return l10n.avoraLimit(v);
     case 'unsupported':
-      return '此方案不支持';
+      return l10n.limitUnsupported;
     case 'unknown':
-      return src.isEmpty ? '未知（未设置，不预检）' : '未设置 · 执行时从 $src 自动检测';
+      return src.isEmpty ? l10n.limitUnknown : l10n.limitDeferred(src);
   }
-  return '未知';
+  return l10n.unknown;
 }

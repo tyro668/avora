@@ -82,9 +82,22 @@ func RequirementOf(check string) (Requirement, bool) { r, ok := checkIndex[check
 
 // CatalogMarkdown renders the §13.2 table.
 func CatalogMarkdown() string {
+	return CatalogMarkdownFor("zh")
+}
+
+// CatalogMarkdownFor keeps -list stable for spec validation by default.
+func CatalogMarkdownFor(lang string) string {
 	var b strings.Builder
-	b.WriteString("| 需求 ID | 条款 | 配置 | 要求 | conformance 检查 |\n|---|---|---|---|---|\n")
+	if lang == "en" {
+		b.WriteString("| Requirement ID | Section | Profile | Requirement | Conformance checks |\n|---|---|---|---|---|\n")
+	} else {
+		b.WriteString("| 需求 ID | 条款 | 配置 | 要求 | conformance 检查 |\n|---|---|---|---|---|\n")
+	}
 	for _, r := range Catalog {
+		if lang == "en" {
+			r.Text = requirementEnglish[r.ID]
+			r.Section = strings.ReplaceAll(r.Section, "、", ", ")
+		}
 		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n", r.ID, r.Section, r.Profile, r.Text, strings.Join(r.Checks, " "))
 	}
 	return b.String()

@@ -94,3 +94,19 @@ func TestDesktopBackendsFixture(t *testing.T) {
 		t.Fatalf("%s is stale; run AVORA_UPDATE_FIXTURES=1 go test ./internal/native -run TestDesktopBackendsFixture", path)
 	}
 }
+
+func TestBackendsDisplayLocale(t *testing.T) {
+	legacy := Call(`{"action":"backends"}`)
+	if legacy != Call(`{"action":"backends","locale":"zh-Hans"}`) {
+		t.Fatal("missing locale must preserve existing callers")
+	}
+	english := Call(`{"action":"backends","locale":"en-US"}`)
+	if english != Call(`{"action":"backends","locale":"fr"}`) || !bytes.Contains([]byte(english), []byte(`"ChatGPT subscription"`)) || legacy != Call(`{"action":"backends"}`) {
+		t.Fatal("locale fallback or isolation failed")
+	}
+	for _, r := range english {
+		if r > 127 {
+			t.Fatalf("unexpected non-ASCII character in English catalog: %q", r)
+		}
+	}
+}

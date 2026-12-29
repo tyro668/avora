@@ -4,6 +4,8 @@ import FlutterMacOS
 @main
 class AppDelegate: FlutterAppDelegate {
   private var statusItem: NSStatusItem?
+  private let settingsItem = NSMenuItem(title: "Settings", action: #selector(AppDelegate.trayConfig), keyEquivalent: "")
+  private let quitItem = NSMenuItem(title: "Quit", action: #selector(AppDelegate.trayQuit), keyEquivalent: "")
   private var trayChannel: FlutterMethodChannel?
   /// Dart finished the graceful kernel shutdown: terminating is allowed now.
   private var quitReady = false
@@ -18,6 +20,13 @@ class AppDelegate: FlutterAppDelegate {
         name: "avora/tray", binaryMessenger: controller.engine.binaryMessenger)
       trayChannel?.setMethodCallHandler { [weak self] call, result in
         switch call.method {
+        case "setLabels":
+          if let labels = call.arguments as? [String: String],
+             let settings = labels["settings"], let quit = labels["quit"] {
+            self?.settingsItem.title = settings
+            self?.quitItem.title = quit
+          }
+          result(nil)
         case "hideDock":
           NSApp.setActivationPolicy(.accessory)
           result(nil)
@@ -44,11 +53,9 @@ class AppDelegate: FlutterAppDelegate {
       button.toolTip = "Avora"
     }
     let menu = NSMenu()
-    let configItem = NSMenuItem(title: "配置", action: #selector(trayConfig), keyEquivalent: "")
-    configItem.target = self
-    let quitItem = NSMenuItem(title: "退出", action: #selector(trayQuit), keyEquivalent: "")
+    settingsItem.target = self
     quitItem.target = self
-    menu.addItem(configItem)
+    menu.addItem(settingsItem)
     menu.addItem(.separator())
     menu.addItem(quitItem)
     statusItem?.menu = menu

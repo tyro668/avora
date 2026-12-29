@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -5,6 +6,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:avora_ui/app_version.dart';
+import 'package:avora_ui/backend_catalog.dart';
+import 'package:avora_ui/i18n.dart';
 import 'package:avora_ui/main.dart';
 import 'package:avora_ui/native_api.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart';
@@ -330,6 +333,31 @@ void main() {
       await unmount(t);
     }, variant: desktop);
   }
+
+  testWidgets('English profiles, pairing and catalog requests', (t) async {
+    initializeLocale(const Locale('en', 'GB'));
+    addTearDown(() => initializeLocale(const Locale('zh')));
+    final backendData = File('test/fixtures/backends.json').readAsStringSync();
+    final catalog = jsonDecode(backendData) as List;
+    addTearDown(() => loadBackendProfiles(jsonDecode(backendData) as List));
+    catalog.first['label'] = 'ChatGPT subscription';
+    NativeApi.debugTransport = (p) {
+      if (p['action'] == 'backends') {
+        expect(p['locale'], 'en');
+        return catalog;
+      }
+      return kernel.call(p);
+    };
+    await pumpApp(t);
+    expect(find.text('Add profile'), findsOneWidget);
+    expect(find.textContaining('ChatGPT subscription'), findsWidgets);
+    expect(find.text('添加方案'), findsNothing);
+    await tap(t, find.textContaining('Partially online').first);
+    await tap(t, find.text('Add connection'));
+    expect(find.byType(TextField), findsWidgets);
+    expect(find.text('Connect'), findsWidgets);
+    await unmount(t);
+  }, variant: desktop);
 
   testWidgets('01 main empty', (t) async {
     kernel

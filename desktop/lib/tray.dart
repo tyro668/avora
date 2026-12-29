@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'i18n.dart';
 import 'native_api.dart';
 
 /// 系统托盘（macOS/Windows 原生实现，经 MethodChannel 接收菜单事件）：
@@ -38,6 +39,12 @@ class AppTray with WindowListener {
     });
     windowManager.addListener(this);
     await windowManager.setPreventClose(true);
+    if (Platform.isWindows || Platform.isMacOS) {
+      await _channel.invokeMethod<void>('setLabels', {
+        'settings': l10n.traySettings,
+        'quit': l10n.trayQuit,
+      });
+    }
   }
 
   Future<void> showConfig() async {

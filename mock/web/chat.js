@@ -3,6 +3,172 @@
 // textContent / createTextNode; only the constant icon markup is parsed as HTML.
 'use strict';
 
+// One static bundle is shared by all five gateways. Translate only fixed UI
+// text. Never reinterpret model output, device names or saved messages.
+const chatMessages = {
+  title: { zh: "Chat · 本机模型", en: "Chat · Local models" },
+  loginTitle: { zh: "登录模拟 SaaS", en: "Sign in to mock SaaS" },
+  loginHelp: { zh: "开发登录：用租户 API Key 扮演租户后端。Key 只保存在本标签页，只发给本网关。", en: "For development, use a tenant API key to act as the tenant backend. The key stays in this tab and is sent only to this gateway." },
+  tenantId: { zh: "租户 ID", en: "Tenant ID" },
+  endUser: { zh: "最终用户", en: "End user" },
+  tenantKey: { zh: "租户 API Key", en: "Tenant API key" },
+  login: { zh: "登录", en: "Sign in" },
+  collapse: { zh: "收起侧栏", en: "Collapse sidebar" },
+  newChat: { zh: "新对话", en: "New chat" },
+  noDevice: { zh: "未连接设备", en: "No device connected" },
+  pairHint: { zh: "点此配对新设备", en: "Click to pair a device" },
+  more: { zh: "更多", en: "More" },
+  logout: { zh: "退出登录", en: "Sign out" },
+  expand: { zh: "展开侧栏", en: "Expand sidebar" },
+  prompt: { zh: "给本机模型发送消息…", en: "Message your local model…" },
+  attach: { zh: "添加图片", en: "Add an image" },
+  noModel: { zh: "没有在线模型", en: "No online models" },
+  model: { zh: "模型", en: "Model" },
+  stop: { zh: "停止", en: "Stop" },
+  send: { zh: "发送", en: "Send" },
+  disclaimer: { zh: "消息经网关送到你的电脑上执行，回答由本机模型生成", en: "The gateway sends messages to your computer. A local model generates the reply." },
+  pairDevice: { zh: "配对新设备", en: "Pair a device" },
+  pairIntro: { zh: "让 Chat 使用你电脑上的模型", en: "Let Chat use models on your computer" },
+  unpaired: { zh: "未配对", en: "Not paired" },
+  close: { zh: "关闭", en: "Close" },
+  pasteLink: { zh: "在 Avora 桌面端粘贴配对链接", en: "Paste the pairing link into the Avora desktop app" },
+  copy: { zh: "复制", en: "Copy" },
+  useCli: { zh: "也可以用命令行连接", en: "Or connect via the CLI" },
+  copyCli: { zh: "复制 CLI 命令", en: "Copy CLI command" },
+  enterCode: { zh: "输入配对码", en: "Enter the pairing code" },
+  pairWarning: { zh: "输入你自己电脑上 Avora 桌面端显示的 8 位配对码；不要输入别人发给你的配对码", en: "Enter the 8-character code shown in Avora on your own computer. Never enter a code someone else sent you." },
+  code: { zh: "配对码", en: "Pairing code" },
+  advanced: { zh: "高级", en: "Advanced" },
+  fingerprint: { zh: "设备密钥指纹 jkt（可选，校验配对请求来自这台设备）", en: "Device key fingerprint (jkt, optional). Verify that this device initiated the request." },
+  deny: { zh: "拒绝", en: "Deny" },
+  approve: { zh: "批准配对", en: "Approve pairing" },
+  devices: { zh: "我的设备", en: "My devices" },
+  emptyCount: { zh: "已配对 0 台，在线 0 台", en: "Paired: 0 · Online: 0" },
+  deviceActions: { zh: "吊销等操作在每台设备的 ⋯ 菜单里", en: "Use the ⋯ menu on a device to revoke access or see more actions." },
+  done: { zh: "完成", en: "Done" },
+  device: { zh: "设备", en: "Device" },
+  taskUnit: { zh: " 次任务", en: " tasks" },
+  toolUnit: { zh: " 次工具调用", en: " tool calls" },
+  elapsed: { zh: "用时 ", en: "Elapsed: " },
+  seconds: { zh: " 秒", en: " s" },
+  firstToken: { zh: "首字 ", en: "First token: " },
+  totalTime: { zh: "总耗时 ", en: "Total time: " },
+  today: { zh: "今天", en: "Today" },
+  yesterday: { zh: "昨天", en: "Yesterday" },
+  earlier: { zh: "更早", en: "Earlier" },
+  imageLost: { zh: "[图片未保存]", en: "[Image not saved]" },
+  authError: { zh: "认证失败：租户 API Key 无效或已失效", en: "Authentication failed. The tenant API key is invalid or expired." },
+  forbidden: { zh: "无权访问该资源", en: "You do not have access to this resource." },
+  badRequest: { zh: "请求格式或参数错误", en: "Invalid request format or parameters." },
+  offlineHelp: { zh: "设备离线：请确认电脑上的 Connector 正在运行", en: "Device offline. Check that Avora is running on your computer." },
+  busy: { zh: "设备繁忙：已达并发上限，请稍后重试", en: "Device at capacity. Try again later." },
+  modelMissing: { zh: "模型不存在：你的在线设备上没有这个模型", en: "None of your online devices has this model." },
+  modelError: { zh: "本机模型出错", en: "Local model error" },
+  timeout: { zh: "任务超时", en: "Task timed out" },
+  cancelled: { zh: "任务已取消", en: "Task canceled" },
+  rateLimit: { zh: "请求过于频繁，请稍后再试", en: "Too many requests. Try again later." },
+  gatewayError: { zh: "网关内部错误", en: "Internal gateway error" },
+  unknownOutcome: { zh: "设备中途断开，结果未知（可能已执行）", en: "Device disconnected. The task may have run, but the outcome is unknown." },
+  flowError: { zh: "流控违规，连接已断开", en: "Disconnected due to a flow control violation." },
+  slowReader: { zh: "读取过慢，任务被网关终止", en: "Gateway ended the task because the client was reading too slowly." },
+  unsupported: { zh: "模型或设备不支持该能力（如图片、tools）", en: "The device or model does not support this feature (e.g. images or tools)." },
+  tooLarge: { zh: "附件过大（单个 ≤ 20 MiB，单任务 ≤ 32 MiB）", en: "Attachments exceed the limit (20 MiB each, 32 MiB per task)." },
+  keyConflict: { zh: "Idempotency-Key 被用于不同的请求体", en: "This Idempotency-Key was used with another request body." },
+  decryptError: { zh: "设备无法解密请求", en: "The device could not decrypt the request." },
+  consentDenied: { zh: "配对未获同意：该配对码已被拒绝，需在设备上重新发起配对", en: "Pairing denied. Start a new request on the device." },
+  versionError: { zh: "协议版本不支持", en: "Unsupported protocol version" },
+  signatureError: { zh: "任务签名无效", en: "Invalid task signature" },
+  networkError: { zh: "网络错误", en: "Network error" },
+  error: { zh: "错误", en: "Error" },
+  openParen: { zh: "（", en: " (" },
+  closeParen: { zh: "）", en: ")" },
+  copied: { zh: "已复制", en: "Copied: " },
+  copyError: { zh: "复制失败", en: "Could not copy" },
+  relogin: { zh: "，请重新登录", en: " Please sign in again." },
+  tenant: { zh: "租户 ", en: "Tenant: " },
+  invalidKey: { zh: "API Key 无效", en: "Invalid API key" },
+  metadataError: { zh: "读取网关元数据失败：", en: "Could not load gateway metadata: " },
+  pairLink: { zh: "配对链接", en: "pairing link" },
+  cliCommand: { zh: " CLI 命令", en: "CLI command" },
+  pairedCount: { zh: "已配对 {count} 台", en: "Paired: {count}" },
+  codeRequired: { zh: "请输入设备上显示的配对码", en: "Enter the pairing code shown on the device." },
+  approvedHelp: { zh: "已批准（设备自报名称：{name}，设备 ID：{id}），等待设备上线…", en: "Approved (self-reported device name: {name}, device ID: {id}). Waiting for the device to come online…" },
+  deniedHelp: { zh: "已拒绝该配对请求，设备将收到 CONSENT_DENIED", en: "Pairing denied. The device will receive CONSENT_DENIED." },
+  badCode: { zh: "（配对码无效、已过期或已使用）", en: " (code invalid, expired or already used)" },
+  wrongFingerprint: { zh: "（jkt 与该配对请求的设备密钥不一致）", en: " (jkt does not match the device key for this request)" },
+  tooMany: { zh: "（失败次数过多，请一分钟后再试）", en: " (too many attempts; wait a minute and retry)" },
+  loadError: { zh: "加载失败：", en: "Could not load: " },
+  selfReported: { zh: "设备自报名称（由设备提供，仅供参考）", en: "Self-reported device name (unverified)" },
+  unnamedDevice: { zh: "(未命名设备)", en: "(Unnamed device)" },
+  revoked: { zh: "已吊销", en: "Revoked" },
+  online: { zh: "在线", en: "Online" },
+  offline: { zh: "离线", en: "Offline" },
+  actions: { zh: "更多操作", en: "More actions" },
+  copyDeviceId: { zh: "复制设备 ID", en: "Copy device ID" },
+  deviceId: { zh: "设备 ID", en: "device ID" },
+  revoke: { zh: "吊销设备", en: "Revoke access" },
+  onlineCount: { zh: "{count} 台设备在线", en: "Devices online: {count}" },
+  startAvora: { zh: "请在电脑上启动 Avora", en: "Start Avora on your computer" },
+  noPair: { zh: "还没有配对的设备", en: "No paired devices" },
+  noneOnline: { zh: "当前没有在线设备", en: "No devices online" },
+  offlineRevoked: { zh: "离线和已吊销", en: "Offline and revoked" },
+  others: { zh: " 等", en: " and more" },
+  noOnlineModel: { zh: "（没有在线模型）", en: "(No models online)" },
+  modelOffline: { zh: "（已离线）", en: " (offline)" },
+  remove: { zh: "移除", en: "Remove" },
+  storageFull: { zh: "本地存储已满，历史对话未保存", en: "Local storage is full. Chat history was not saved." },
+  delete: { zh: "删除", en: "Delete" },
+  followUp: { zh: "继续提问…", en: "Ask a follow-up…" },
+  welcome: { zh: "今天想聊点什么？", en: "What would you like to talk about?" },
+  welcomeHint: { zh: "配对一台电脑后，就能用它上面的模型对话", en: "Pair a computer to chat with its models." },
+  attachment: { zh: "附件", en: "Attachment" },
+  codeBlock: { zh: "代码", en: "code" },
+  dispatching: { zh: "正在派发到 ", en: "Sending to " },
+  dispatched: { zh: "已派发到 ", en: "Sent to " },
+  waiting: { zh: " 等待首字…", en: " is waiting for the first token…" },
+  started: { zh: " 开始生成 ", en: " started generating " },
+  firstMetric: { zh: "· 首字 ", en: "· First token: " },
+  callingTool: { zh: "模型请求调用工具 ", en: "Tool call requested " },
+  generating: { zh: "正在生成…", en: "Generating…" },
+  finished: { zh: "生成完成 ", en: "Generation complete " },
+  stopNotice: { zh: "已手动停止，网关已向设备发送取消", en: "Stopped manually. The gateway sent a cancellation to the device." },
+  errorPrefix: { zh: "出错 ", en: "Error: " },
+  unknownTool: { zh: "(未命名工具)", en: "(Unnamed tool)" },
+  requested: { zh: "模型请求", en: "Model request" },
+  inProgress: { zh: "正在生成", en: "Generating" },
+  complete: { zh: "已完成", en: "Completed" },
+  stopped: { zh: "已停止", en: "Stopped" },
+  failed: { zh: "出错", en: "Failed" },
+  stoppedText: { zh: "（已停止）", en: "(Stopped)" },
+  noOutput: { zh: "（无输出）", en: "(No output)" },
+  copyReply: { zh: "复制回答", en: "Copy reply" },
+  reply: { zh: "回答", en: "reply" },
+  metrics: { zh: "显示/隐藏性能指标", en: "Toggle performance metrics" },
+  needsDevice: { zh: "没有可用的模型：请先配对设备并确认它在线", en: "No available models. Pair a device and check that it is online." },
+  imagePrompt: { zh: "请描述这张图片。", en: "Describe this image." },
+  manualStop: { zh: "已手动停止", en: "Stopped manually" },
+  brandPair: { zh: "让 {brand} Chat 使用你电脑上的模型", en: "Let {brand} Chat use models on your computer" },
+  brandFooter: { zh: "消息经 {brand} 网关送到你的电脑上执行，回答由本机模型生成", en: "The {brand} gateway sends messages to your computer. A local model generates the reply." },
+  modelId: { zh: "模型名", en: "model-id" },
+  unnamed: { zh: "未命名", en: "Unnamed" },
+  deviceOffline: { zh: "设备离线", en: "Device offline" },
+  pairDone: { zh: "已批准配对：{id}", en: "Pairing approved: {id}" },
+  confirmRevoke: { zh: "吊销设备「{name}」？吊销后设备需要重新配对。", en: "Revoke access for “{name}”? The device will need to pair again." },
+  deviceCount: { zh: "已配对 {count} 台，在线 {online} 台", en: "Paired: {count} · Online: {online}" },
+  confirmDelete: { zh: "删除对话「{name}」？", en: "Delete chat “{name}”?" },
+  oneTask: { zh: "1 次任务", en: "1 task" },
+  oneTool: { zh: "1 次工具调用", en: "1 tool call" },
+};
+function chatLocale(tag, override) {
+  if (override === 'zh' || override === 'en') return override;
+  return /^zh(?:[-_]|$)/i.test(tag || '') ? 'zh' : 'en';
+}
+const chatLanguage = typeof document === 'undefined' ? 'zh' : chatLocale(navigator.language, new URLSearchParams(location.search).get('lang'));
+function tChat(key, values = {}) {
+  return chatMessages[key][chatLanguage].replace(/\{(\w+)\}/g, (_, name) => String(values[name]));
+}
+
+
 // ---- pure helpers (also loaded by mock/web/test/chat.test.mjs under Node) ----
 const AvoraChat = (() => {
   // parseMarkdown turns model output into a small block AST. It is tolerant of
@@ -146,8 +312,8 @@ const AvoraChat = (() => {
   // content delta, finish_reason=tool_calls, the final finish/usage or an error.
   function steps(a) {
     const rows = [];
-    if (a.dispatchedAt != null) rows.push({ k: 'dispatch', state: 'ok', at: a.dispatchedAt, device: a.device || '设备' });
-    else if (a.state === 'live') rows.push({ k: 'dispatch', state: 'live', device: a.device || '设备' });
+    if (a.dispatchedAt != null) rows.push({ k: 'dispatch', state: 'ok', at: a.dispatchedAt, device: a.device || tChat('device') });
+    else if (a.state === 'live') rows.push({ k: 'dispatch', state: 'live', device: a.device || tChat('device') });
     if (a.firstAt != null) rows.push({ k: 'first', state: 'ok', at: a.firstAt, model: a.model, ttft: a.firstAt });
     else if (a.state === 'live' && a.dispatchedAt != null) rows.push({ k: 'first', state: 'live', model: a.model });
     if ((a.tools || []).length) rows.push({ k: 'tools', state: 'ok', at: a.toolsAt ?? a.endAt, finish: 'tool_calls', tools: a.tools });
@@ -160,15 +326,15 @@ const AvoraChat = (() => {
   function summary(a) {
     const parts = [];
     const tasks = (a.taskIds || []).length;
-    if (tasks) parts.push(tasks + ' 次任务');
-    if ((a.tools || []).length) parts.push(a.tools.length + ' 次工具调用');
-    if (a.endAt != null) parts.push('用时 ' + secs1(a.endAt) + ' 秒');
+    if (tasks) parts.push(tasks === 1 ? tChat('oneTask') : tasks + tChat('taskUnit'));
+    if ((a.tools || []).length) parts.push(a.tools.length === 1 ? tChat('oneTool') : a.tools.length + tChat('toolUnit'));
+    if (a.endAt != null) parts.push(tChat('elapsed') + secs1(a.endAt) + tChat('seconds'));
     return parts;
   }
   function metrics(a) {
     const p = [];
-    if (a.firstAt != null) p.push('首字 ' + Math.round(a.firstAt) + ' ms');
-    if (a.endAt != null) p.push('总耗时 ' + secs1(a.endAt) + ' s');
+    if (a.firstAt != null) p.push(tChat('firstToken') + Math.round(a.firstAt) + ' ms');
+    if (a.endAt != null) p.push(tChat('totalTime') + secs1(a.endAt) + ' s');
     const u = a.usage;
     if (u) {
       p.push((u.prompt_tokens ?? '-') + ' → ' + (u.completion_tokens ?? '-') + ' tokens');
@@ -180,19 +346,19 @@ const AvoraChat = (() => {
   }
 
   // titleOf makes a history title from the first user message.
-  const titleOf = (text) => { const t = String(text || '').replace(/\s+/g, ' ').trim(); return t.length > 30 ? t.slice(0, 30) + '…' : (t || '新对话'); };
+  const titleOf = (text) => { const t = String(text || '').replace(/\s+/g, ' ').trim(); return t.length > 30 ? t.slice(0, 30) + '…' : (t || tChat('newChat')); };
   // groupByDay buckets chats (newest first) into 今天 / 昨天 / 更早.
   function groupByDay(chats, now = Date.now()) {
     const d0 = new Date(now); d0.setHours(0, 0, 0, 0);
     const today = d0.getTime(), yday = today - 864e5;
-    const g = { 今天: [], 昨天: [], 更早: [] };
-    for (const c of [...chats].sort((a, b) => b.updated - a.updated)) g[c.updated >= today ? '今天' : c.updated >= yday ? '昨天' : '更早'].push(c);
+    const g = { [tChat('today')]: [], [tChat('yesterday')]: [], [tChat('earlier')]: [] };
+    for (const c of [...chats].sort((a, b) => b.updated - a.updated)) g[c.updated >= today ? tChat('today') : c.updated >= yday ? tChat('yesterday') : tChat('earlier')].push(c);
     return Object.entries(g).filter(([, v]) => v.length);
   }
   // stripImages replaces data: URIs in stored messages when storage is full.
   function stripImages(chat) {
     const c = JSON.parse(JSON.stringify(chat));
-    for (const m of c.messages || []) if (Array.isArray(m.content)) m.content = m.content.map((p) => (p.type === 'image_url' ? { type: 'text', text: '[图片未保存]' } : p));
+    for (const m of c.messages || []) if (Array.isArray(m.content)) m.content = m.content.map((p) => (p.type === 'image_url' ? { type: 'text', text: tChat('imageLost') } : p));
     for (const t of c.turns || []) delete t.img;
     return c;
   }
@@ -200,12 +366,19 @@ const AvoraChat = (() => {
   const codeChars = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
   const brandOf = (tenant) => { const t = String(tenant || '').trim(); return t ? t[0].toUpperCase() + t.slice(1) : ''; };
 
-  return { parseMarkdown, parseInline, highlight, shortModel, shortId, secs, mergeToolCalls, prettyArgs, steps, summary, metrics, titleOf, groupByDay, stripImages, codeChars, brandOf };
+  return { chatLocale, chatMessages, parseMarkdown, parseInline, highlight, shortModel, shortId, secs, mergeToolCalls, prettyArgs, steps, summary, metrics, titleOf, groupByDay, stripImages, codeChars, brandOf };
 })();
 if (typeof module === 'object' && module.exports) module.exports = AvoraChat;
 
 // ---- page ----
 if (typeof document !== 'undefined') (function () {
+  document.documentElement.lang = chatLanguage === 'zh' ? 'zh-CN' : 'en';
+  for (const e of document.querySelectorAll('[data-i18n]')) e.textContent = tChat(e.dataset.i18n);
+  for (const attr of ['placeholder', 'title', 'aria-label']) {
+    for (const e of document.querySelectorAll(`[data-i18n-${attr}]`)) {
+      e.setAttribute(attr, tChat(e.getAttribute('data-i18n-' + attr)));
+    }
+  }
   const L = AvoraChat;
   const $ = (id) => document.getElementById(id);
   const SS = window.sessionStorage, LS = window.localStorage;
@@ -220,30 +393,30 @@ if (typeof document !== 'undefined') (function () {
   let showRevoked = false;    // offline/revoked group expanded
 
   const ERR = {
-    UNAUTHENTICATED: '认证失败：租户 API Key 无效或已失效',
-    FORBIDDEN: '无权访问该资源',
-    BAD_REQUEST: '请求格式或参数错误',
-    DEVICE_OFFLINE: '设备离线：请确认电脑上的 Connector 正在运行',
-    DEVICE_BUSY: '设备繁忙：已达并发上限，请稍后重试',
-    MODEL_NOT_FOUND: '模型不存在：你的在线设备上没有这个模型',
-    UPSTREAM_ERROR: '本机模型出错',
-    TIMEOUT: '任务超时',
-    CANCELLED: '任务已取消',
-    RATE_LIMITED: '请求过于频繁，请稍后再试',
-    INTERNAL: '网关内部错误',
-    OUTCOME_UNKNOWN: '设备中途断开，结果未知（可能已执行）',
-    FLOW_CONTROL: '流控违规，连接已断开',
-    SLOW_CONSUMER: '读取过慢，任务被网关终止',
-    CAPABILITY_UNSUPPORTED: '模型或设备不支持该能力（如图片、tools）',
-    PAYLOAD_TOO_LARGE: '附件过大（单个 ≤ 20 MiB，单任务 ≤ 32 MiB）',
-    IDEMPOTENCY_KEY_REUSED: 'Idempotency-Key 被用于不同的请求体',
-    E2EE_DECRYPT_FAILED: '设备无法解密请求',
-    CONSENT_DENIED: '配对未获同意：该配对码已被拒绝，需在设备上重新发起配对',
-    VERSION_UNSUPPORTED: '协议版本不支持',
-    BAD_SIGNATURE: '任务签名无效',
-    NETWORK: '网络错误',
+    UNAUTHENTICATED: tChat('authError'),
+    FORBIDDEN: tChat('forbidden'),
+    BAD_REQUEST: tChat('badRequest'),
+    DEVICE_OFFLINE: tChat('offlineHelp'),
+    DEVICE_BUSY: tChat('busy'),
+    MODEL_NOT_FOUND: tChat('modelMissing'),
+    UPSTREAM_ERROR: tChat('modelError'),
+    TIMEOUT: tChat('timeout'),
+    CANCELLED: tChat('cancelled'),
+    RATE_LIMITED: tChat('rateLimit'),
+    INTERNAL: tChat('gatewayError'),
+    OUTCOME_UNKNOWN: tChat('unknownOutcome'),
+    FLOW_CONTROL: tChat('flowError'),
+    SLOW_CONSUMER: tChat('slowReader'),
+    CAPABILITY_UNSUPPORTED: tChat('unsupported'),
+    PAYLOAD_TOO_LARGE: tChat('tooLarge'),
+    IDEMPOTENCY_KEY_REUSED: tChat('keyConflict'),
+    E2EE_DECRYPT_FAILED: tChat('decryptError'),
+    CONSENT_DENIED: tChat('consentDenied'),
+    VERSION_UNSUPPORTED: tChat('versionError'),
+    BAD_SIGNATURE: tChat('signatureError'),
+    NETWORK: tChat('networkError'),
   };
-  const describe = (code, msg) => (ERR[code] || '错误') + (msg ? '（' + msg + '）' : '');
+  const describe = (code, msg) => (ERR[code] || tChat('error')) + (msg ? tChat('openParen') + msg + tChat('closeParen') : '');
 
   // ---- icons (constant markup only) ----
   const P = {
@@ -277,7 +450,7 @@ if (typeof document !== 'undefined') (function () {
     const d = el('div', bad ? 'bad' : '', text);
     $('toast').appendChild(d); setTimeout(() => d.remove(), 4000);
   }
-  const copy = (t, what) => navigator.clipboard?.writeText(t).then(() => toast('已复制' + what), () => toast('复制失败', true));
+  const copy = (t, what) => navigator.clipboard?.writeText(t).then(() => toast(tChat('copied') + what), () => toast(tChat('copyError'), true));
 
   // ---- API ----
   class ApiError extends Error { constructor(status, code, msg) { super(msg); this.status = status; this.code = code; } }
@@ -297,7 +470,7 @@ if (typeof document !== 'undefined') (function () {
     if (!res.ok) { const e = await parseError(res); if (e.status === 401) onUnauthorized(); throw e; }
     return res.json();
   }
-  function onUnauthorized() { toast(ERR.UNAUTHENTICATED + '，请重新登录', true); logout(); }
+  function onUnauthorized() { toast(ERR.UNAUTHENTICATED + tChat('relogin'), true); logout(); }
 
   // ---- login ----
   const brand = () => L.brandOf(auth?.tenant);
@@ -306,10 +479,10 @@ if (typeof document !== 'undefined') (function () {
     if (!on) { closeModal('pairModal'); closeModal('devModal'); return; }
     const b = brand();
     $('brand').textContent = b + ' Chat'; document.title = b + ' Chat';
-    $('who').textContent = auth.user; $('whoTenant').textContent = '租户 ' + auth.tenant;
+    $('who').textContent = auth.user; $('whoTenant').textContent = tChat('tenant') + auth.tenant;
     $('avatar').textContent = (auth.user || 'U').slice(0, 1).toUpperCase();
-    $('pairSub').textContent = `让 ${b} Chat 使用你电脑上的模型`;
-    $('foot').textContent = `消息经 ${b} 网关送到你的电脑上执行，回答由本机模型生成`;
+    $('pairSub').textContent = tChat('brandPair', { brand: b });
+    $('foot').textContent = tChat('brandFooter', { brand: b });
   }
   async function login(a) {
     auth = a;
@@ -321,7 +494,7 @@ if (typeof document !== 'undefined') (function () {
   $('loginForm').addEventListener('submit', async (ev) => {
     ev.preventDefault(); $('loginErr').textContent = '';
     try { await login({ tenant: $('tenant').value.trim(), user: $('user').value.trim(), key: $('key').value }); $('key').value = ''; }
-    catch (e) { $('loginErr').textContent = e.status === 401 ? 'API Key 无效' : describe(e.code, e.message); }
+    catch (e) { $('loginErr').textContent = e.status === 401 ? tChat('invalidKey') : describe(e.code, e.message); }
   });
   $('logout').onclick = () => { $('meMenu').classList.add('hidden'); logout(); };
   $('meMore').onclick = (e) => { e.stopPropagation(); $('meMenu').classList.toggle('hidden'); };
@@ -344,14 +517,14 @@ if (typeof document !== 'undefined') (function () {
       const res = await fetch('/.well-known/lmbp?tenant=' + encodeURIComponent(auth.tenant));
       if (!res.ok) throw await parseError(res);
       issuer = (await res.json()).issuer;
-    } catch (e) { issuer = location.origin; toast('读取网关元数据失败：' + describe(e.code, e.message), true); }
+    } catch (e) { issuer = location.origin; toast(tChat('metadataError') + describe(e.code, e.message), true); }
     pairLink = 'lmbp://pair?v=2&gateway=' + encodeURIComponent(issuer) + '&tenant=' + encodeURIComponent(auth.tenant) + '&remote=' + encodeURIComponent(location.origin);
     $('pairLink').textContent = pairLink; $('pairLink').title = pairLink;
     if ($('code').value.trim()) openPairModal(null);
   }
-  const cmd = () => `avora connector -pair-link '${pairLink}' -adapter-id local -ollama-url http://127.0.0.1:11434 -models <模型名> -capabilities vision`;
-  $('copyLink').onclick = () => copy(pairLink, '配对链接');
-  $('copyCmd').onclick = () => copy(cmd(), ' CLI 命令');
+  const cmd = () => `avora connector -pair-link '${pairLink}' -adapter-id local -ollama-url http://127.0.0.1:11434 -models <${tChat('modelId')}> -capabilities vision`;
+  $('copyLink').onclick = () => copy(pairLink, tChat('pairLink'));
+  $('copyCmd').onclick = () => copy(cmd(), tChat('cliCommand'));
   function pairMsg(text, bad) { const d = $('pairMsg'); d.className = 'ind ' + (bad ? 'msg-err' : 'msg-ok'); d.textContent = text; }
   function clearPairMsg() { $('pairMsg').className = 'ind'; $('pairMsg').textContent = ''; }
 
@@ -374,7 +547,7 @@ if (typeof document !== 'undefined') (function () {
   // user's own desktop shows.
   function updatePairBadge() {
     const n = devices.filter((d) => d.status === 'active').length;
-    $('pairBadge').className = 'badge off'; $('pairBadge').textContent = n ? `已配对 ${n} 台` : '未配对';
+    $('pairBadge').className = 'badge off'; $('pairBadge').textContent = n ? tChat('pairedCount', { count: n }) : tChat('unpaired');
   }
   function openPairModal() {
     updatePairBadge(); renderCode();
@@ -387,22 +560,26 @@ if (typeof document !== 'undefined') (function () {
 
   async function decide(deny) {
     const user_code = $('code').value.trim();
-    if (!user_code) return pairMsg('请输入设备上显示的配对码', true);
+    if (!user_code) return pairMsg(tChat('codeRequired'), true);
     const body = { user_code }; const jkt = $('jkt').value.trim(); if (jkt) body.jkt = jkt; if (deny) body.deny = true;
     $('approve').disabled = $('deny').disabled = true;
     try {
       const r = await api('POST', '/lmbp/v1/tenant/devices/approvals', body);
       // device_name is reported by the device itself: shown as plain text and labelled as such.
-      pairMsg(r.status === 'approved' ? `已批准（设备自报名称：${r.device_name || '未命名'}，设备 ID：${r.device_id}），等待设备上线…` : '已拒绝该配对请求，设备将收到 CONSENT_DENIED');
+      pairMsg(r.status === 'approved' ? tChat('approvedHelp', { name: r.device_name || tChat('unnamed'), id: r.device_id }) : tChat('deniedHelp'));
       $('code').value = ''; $('jkt').value = ''; renderCode();
-      if (location.search) window.history.replaceState(null, '', location.pathname);
+      if (location.search) {
+        // Remove pairing data. Only a validated, explicit locale can survive reload.
+        const suffix = qs.get('lang') === chatLanguage ? '?lang=' + chatLanguage : '';
+        window.history.replaceState(null, '', location.pathname + suffix);
+      }
       if (r.status === 'approved') {
-        toast(`已批准配对：${r.device_id}`);
+        toast(tChat('pairDone', { id: r.device_id }));
         closeModal('pairModal');
       }
       refresh(); setTimeout(refresh, 1500);
     } catch (e) {
-      const extra = { 404: '（配对码无效、已过期或已使用）', 409: '（jkt 与该配对请求的设备密钥不一致）', 429: '（失败次数过多，请一分钟后再试）' }[e.status] || '';
+      const extra = { 404: tChat('badCode'), 409: tChat('wrongFingerprint'), 429: tChat('tooMany') }[e.status] || '';
       pairMsg(describe(e.code, e.message) + extra, true);
     } finally { $('approve').disabled = $('deny').disabled = false; }
   }
@@ -417,7 +594,7 @@ if (typeof document !== 'undefined') (function () {
       devices = d.devices || [];
       if (isOpen('pairModal')) updatePairBadge();
       renderDevices(devices); renderModels(m.data || []);
-    } catch (e) { if (e.status !== 401) $('devSub').textContent = '加载失败：' + describe(e.code, e.message); }
+    } catch (e) { if (e.status !== 401) $('devSub').textContent = tChat('loadError') + describe(e.code, e.message); }
   }
   const devIcon = (name) => (/mini|imac|studio|desktop|台式|pc|win/i.test(name || '') ? 'mon' : 'laptop');
   function deviceCard(d) {
@@ -425,22 +602,22 @@ if (typeof document !== 'undefined') (function () {
     const card = el('div', 'dc' + (d.online && !revoked ? '' : ' dim'));
     const ic = el('span', 'dic'); ic.append(icon(devIcon(d.name), '#3a3a37', 18));
     const body = el('div'); body.style.cssText = 'flex:1;min-width:0';
-    const nm = el('div', 'nm'); nm.title = '设备自报名称（由设备提供，仅供参考）';
-    nm.append(document.createTextNode(d.name || '(未命名设备)'),
-      el('span', 'badge ' + (revoked ? 'rv' : d.online ? 'on' : 'off'), revoked ? '已吊销' : d.online ? '在线' : '离线'), el('span', 'sp'));
-    const more = el('button', 'more'); more.type = 'button'; more.title = '更多操作'; more.append(icon('more', '#a3a39f', 16));
+    const nm = el('div', 'nm'); nm.title = tChat('selfReported');
+    nm.append(document.createTextNode(d.name || tChat('unnamedDevice')),
+      el('span', 'badge ' + (revoked ? 'rv' : d.online ? 'on' : 'off'), revoked ? tChat('revoked') : d.online ? tChat('online') : tChat('offline')), el('span', 'sp'));
+    const more = el('button', 'more'); more.type = 'button'; more.title = tChat('actions'); more.append(icon('more', '#a3a39f', 16));
     more.onclick = (e) => {
       e.stopPropagation();
       for (const m of document.querySelectorAll('.dc .menu')) m.remove();
       const menu = el('div', 'menu');
-      const cp = el('button', '', '复制设备 ID'); cp.type = 'button'; cp.onclick = () => { menu.remove(); copy(d.device_id, '设备 ID'); };
+      const cp = el('button', '', tChat('copyDeviceId')); cp.type = 'button'; cp.onclick = () => { menu.remove(); copy(d.device_id, tChat('deviceId')); };
       menu.append(cp);
       if (!revoked) {
-        const rv = el('button', 'bad', '吊销设备'); rv.type = 'button';
+        const rv = el('button', 'bad', tChat('revoke')); rv.type = 'button';
         rv.onclick = async () => {
           menu.remove();
-          if (!confirm(`吊销设备「${d.name}」？吊销后设备需要重新配对。`)) return;
-          try { await api('POST', '/lmbp/v1/tenant/devices/' + encodeURIComponent(d.device_id) + '/revoke'); toast('已吊销'); refresh(); }
+          if (!confirm(tChat('confirmRevoke', { name: d.name }))) return;
+          try { await api('POST', '/lmbp/v1/tenant/devices/' + encodeURIComponent(d.device_id) + '/revoke'); toast(tChat('revoked')); refresh(); }
           catch (err) { toast(describe(err.code, err.message), true); }
         };
         menu.append(rv);
@@ -467,20 +644,20 @@ if (typeof document !== 'undefined') (function () {
     const active = devs.filter((d) => d.status === 'active');
     const online = active.filter((d) => d.online);
     const rest = devs.filter((d) => !(d.status === 'active' && d.online));
-    $('devCount').textContent = `已配对 ${active.length} 台，在线 ${online.length} 台`;
+    $('devCount').textContent = tChat('deviceCount', { count: active.length, online: online.length });
     // rail indicator
     $('devDot').className = 'dot' + (online.length ? '' : ' off');
-    $('devTitle').textContent = online.length ? `${online.length} 台设备在线` : active.length ? '设备离线' : '未连接设备';
-    $('devSub').textContent = online.length ? online.map((d) => d.name).join(' · ') : active.length ? '请在电脑上启动 Avora' : '点此配对新设备';
+    $('devTitle').textContent = online.length ? tChat('onlineCount', { count: online.length }) : active.length ? tChat('deviceOffline') : tChat('noDevice');
+    $('devSub').textContent = online.length ? online.map((d) => d.name).join(' · ') : active.length ? tChat('startAvora') : tChat('pairHint');
     const box = $('devices'); box.textContent = '';
-    if (!devs.length) box.append(el('div', 'none', '还没有配对的设备'));
-    else if (!online.length) box.append(el('div', 'none', '当前没有在线设备'));
+    if (!devs.length) box.append(el('div', 'none', tChat('noPair')));
+    else if (!online.length) box.append(el('div', 'none', tChat('noneOnline')));
     for (const d of online) box.append(deviceCard(d));
     if (rest.length) {
       const grp = el('div', 'revoked-group');
       const btn = el('button', 'revoked-toggle' + (showRevoked ? ' open' : '')); btn.type = 'button';
-      btn.append(icon('chevr', '#8a8a86', 14), document.createTextNode('离线和已吊销'), el('span', '', `(${rest.length})`), el('span', 'sp'),
-        el('span', '', rest[0].name + (rest.length > 1 ? ' 等' : '')));
+      btn.append(icon('chevr', '#8a8a86', 14), document.createTextNode(tChat('offlineRevoked')), el('span', '', `(${rest.length})`), el('span', 'sp'),
+        el('span', '', rest[0].name + (rest.length > 1 ? tChat('others') : '')));
       btn.children[1].style.color = '#a3a39f'; btn.lastChild.style.cssText = 'font-size:12px;color:#a3a39f';
       const list = el('div', 'revoked-list' + (showRevoked ? '' : ' hidden'));
       for (const d of rest) list.append(deviceCard(d));
@@ -503,19 +680,19 @@ if (typeof document !== 'undefined') (function () {
   function renderModels(list) {
     models = list;
     const sel = $('model'), prev = sel.value || (cur && cur.model) || ''; sel.textContent = '';
-    if (!list.length) { const o = el('option', '', '（没有在线模型）'); o.value = ''; sel.append(o); }
+    if (!list.length) { const o = el('option', '', tChat('noOnlineModel')); o.value = ''; sel.append(o); }
     for (const m of list) { const o = el('option', '', L.shortModel(m) + (m.owned_by ? ' · ' + m.owned_by : '')); o.value = m.id; o.title = m.id; sel.append(o); }
     if (list.some((m) => m.id === prev)) sel.value = prev;
     else if (prev && busy === null && cur && cur.turns.length) {
       // Keep the conversation's model selectable so the user sees DEVICE_OFFLINE instead of a silent switch.
-      const o = el('option', '', L.shortModel(prev) + '（已离线）'); o.value = prev; sel.prepend(o); sel.value = prev;
+      const o = el('option', '', L.shortModel(prev) + tChat('modelOffline')); o.value = prev; sel.prepend(o); sel.value = prev;
     }
     renderChip();
   }
   function renderChip() {
     const id = $('model').value, m = models.find((x) => x.id === id);
     $('chipDot').className = 'dot' + (m ? '' : ' off');
-    $('chipName').textContent = id ? L.shortModel(m || id) : '没有在线模型';
+    $('chipName').textContent = id ? L.shortModel(m || id) : tChat('noModel');
     $('chipDev').textContent = id ? deviceName(id) : '';
     $('chip').title = id || '';
   }
@@ -536,7 +713,7 @@ if (typeof document !== 'undefined') (function () {
     const a = $('attInfo'); a.textContent = '';
     if (!attachment) return;
     const img = new Image(); img.src = attachment.dataURL; img.alt = attachment.name;
-    const x = el('button', '', '移除'); x.type = 'button'; x.onclick = () => { attachment = null; renderAtt(); };
+    const x = el('button', '', tChat('remove')); x.type = 'button'; x.onclick = () => { attachment = null; renderAtt(); };
     a.append(img, el('span', '', `${attachment.name}（${(attachment.size / 1024).toFixed(1)} KiB）`), x);
   }
 
@@ -546,7 +723,7 @@ if (typeof document !== 'undefined') (function () {
   function saveChats() {
     const keep = chats.filter((c) => c.turns.length);
     try { LS.setItem(storeKey(), JSON.stringify(keep)); }
-    catch { try { LS.setItem(storeKey(), JSON.stringify(keep.map(L.stripImages))); } catch { toast('本地存储已满，历史对话未保存', true); } }
+    catch { try { LS.setItem(storeKey(), JSON.stringify(keep.map(L.stripImages))); } catch { toast(tChat('storageFull'), true); } }
   }
   function renderHist() {
     const nav = $('hist'); nav.textContent = '';
@@ -555,10 +732,10 @@ if (typeof document !== 'undefined') (function () {
       for (const c of list) {
         const b = el('button', 'hi' + (cur && c.id === cur.id ? ' cur' : '')); b.type = 'button'; b.title = c.title;
         b.append(el('span', '', c.title));
-        const del = el('span', 'del'); del.title = '删除'; del.append(icon('trash', '#8a8a86', 13));
+        const del = el('span', 'del'); del.title = tChat('delete'); del.append(icon('trash', '#8a8a86', 13));
         del.onclick = (e) => {
           e.stopPropagation();
-          if (!confirm(`删除对话「${c.title}」？`)) return;
+          if (!confirm(tChat('confirmDelete', { name: c.title }))) return;
           chats = chats.filter((x) => x.id !== c.id); saveChats();
           if (cur && cur.id === c.id) openChat(null); else renderHist();
         };
@@ -570,7 +747,7 @@ if (typeof document !== 'undefined') (function () {
   }
   function openChat(id) {
     if (busy) busy.abort();
-    cur = chats.find((c) => c.id === id) || { id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), title: '新对话', updated: Date.now(), model: '', messages: [], turns: [] };
+    cur = chats.find((c) => c.id === id) || { id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), title: tChat('newChat'), updated: Date.now(), model: '', messages: [], turns: [] };
     if (!chats.includes(cur)) chats.push(cur);
     chats = chats.filter((c) => c === cur || c.turns.length);
     $('title').textContent = cur.title;
@@ -578,13 +755,13 @@ if (typeof document !== 'undefined') (function () {
     if (!cur.turns.length) chat.append(emptyState());
     for (const t of cur.turns) t.role === 'user' ? userTurn(t) : renderAnswer(answerShell(t), t);
     if (cur.model && [...$('model').options].some((o) => o.value === cur.model)) { $('model').value = cur.model; renderChip(); }
-    $('input').placeholder = cur.turns.length ? '继续提问…' : '给本机模型发送消息…';
+    $('input').placeholder = cur.turns.length ? tChat('followUp') : tChat('prompt');
     renderHist(); scrollEnd(true);
   }
   function emptyState() {
     const e = el('div', 'empty'); e.id = 'empty';
     const l = el('div'); l.style.display = 'inline-flex'; l.append(logo(44, 13));
-    e.append(l, el('h2', '', '今天想聊点什么？'), el('p', '', '配对一台电脑后，就能用它上面的模型对话'));
+    e.append(l, el('h2', '', tChat('welcome')), el('p', '', tChat('welcomeHint')));
     return e;
   }
   $('newChat').onclick = () => openChat(null);
@@ -597,7 +774,7 @@ if (typeof document !== 'undefined') (function () {
   function userTurn(t) {
     $('empty')?.remove();
     const w = el('div', 'uq turn user'), b = el('div', 'bubble', t.text);
-    if (t.img) { const i = new Image(); i.src = t.img; i.alt = '附件'; b.append(i); }
+    if (t.img) { const i = new Image(); i.src = t.img; i.alt = tChat('attachment'); b.append(i); }
     w.append(b); $('chat').append(w); scrollEnd();
   }
   function inline(parent, nodes) {
@@ -611,8 +788,8 @@ if (typeof document !== 'undefined') (function () {
   }
   function codeBlock(b) {
     const w = el('div', 'cb'), h = el('div', 'bh');
-    const cp = el('button', 'cp'); cp.type = 'button'; cp.append(icon('copy', '#4a4a47', 13), document.createTextNode('复制'));
-    cp.onclick = () => copy(b.text, '代码');
+    const cp = el('button', 'cp'); cp.type = 'button'; cp.append(icon('copy', '#4a4a47', 13), document.createTextNode(tChat('copy')));
+    cp.onclick = () => copy(b.text, tChat('codeBlock'));
     h.append(document.createTextNode(b.lang || 'text'), el('span', 'sp'), cp);
     const pre = el('pre'), code = el('code');
     for (const t of L.highlight(b.text, b.lang)) code.append(t.c ? el('span', t.c, t.v) : document.createTextNode(t.v));
@@ -662,13 +839,13 @@ if (typeof document !== 'undefined') (function () {
     const txt = el('span');
     const d = (s) => el('span', 'd', s);
     switch (r.k) {
-      case 'dispatch': txt.append(document.createTextNode(r.state === 'live' ? '正在派发到 ' : '已派发到 '), el('b', '', r.device)); break;
-      case 'first': txt.append(document.createTextNode(L.shortModel(a.modelId) + (r.state === 'live' ? ' 等待首字…' : ' 开始生成 '))); if (r.ttft != null) txt.append(d('· 首字 ' + Math.round(r.ttft) + ' ms')); break;
-      case 'tools': txt.append(document.createTextNode('模型请求调用工具 '), d('· finish: tool_calls')); break;
-      case 'gen': txt.append(document.createTextNode('正在生成…')); break;
-      case 'done': txt.append(document.createTextNode('生成完成 '), d('· finish: ' + r.finish)); break;
-      case 'stopped': txt.append(document.createTextNode('已手动停止，网关已向设备发送取消')); break;
-      case 'error': txt.append(document.createTextNode('出错 '), d('· ' + (r.code || ''))); break;
+      case 'dispatch': txt.append(document.createTextNode(r.state === 'live' ? tChat('dispatching') : tChat('dispatched')), el('b', '', r.device)); break;
+      case 'first': txt.append(document.createTextNode(L.shortModel(a.modelId) + (r.state === 'live' ? tChat('waiting') : tChat('started')))); if (r.ttft != null) txt.append(d(tChat('firstMetric') + Math.round(r.ttft) + ' ms')); break;
+      case 'tools': txt.append(document.createTextNode(tChat('callingTool')), d('· finish: tool_calls')); break;
+      case 'gen': txt.append(document.createTextNode(tChat('generating'))); break;
+      case 'done': txt.append(document.createTextNode(tChat('finished')), d('· finish: ' + r.finish)); break;
+      case 'stopped': txt.append(document.createTextNode(tChat('stopNotice'))); break;
+      case 'error': txt.append(document.createTextNode(tChat('errorPrefix')), d('· ' + (r.code || ''))); break;
     }
     row.append(n, txt);
     if (r.at != null) row.append(el('span', 'tm', L.secs(r.at)));
@@ -677,7 +854,7 @@ if (typeof document !== 'undefined') (function () {
   function toolCard(t) {
     const card = el('div', 'tool');
     const h = el('button', 'th'); h.type = 'button';
-    h.append(icon('wrench', '#5f5f5b', 14), el('span', 'fn', t.name || '(未命名工具)'), el('span', 'tag req', '模型请求'), el('span', 'sp'), el('span', 'cid', L.shortId(t.id, 8, 0).replace(/…$/, '') || ''), icon('chev', '#8a8a86', 13));
+    h.append(icon('wrench', '#5f5f5b', 14), el('span', 'fn', t.name || tChat('unknownTool')), el('span', 'tag req', tChat('requested')), el('span', 'sp'), el('span', 'cid', L.shortId(t.id, 8, 0).replace(/…$/, '') || ''), icon('chev', '#8a8a86', 13));
     h.lastChild.previousSibling.title = t.id || '';
     h.onclick = () => card.classList.toggle('fold');
     const pre = el('pre');
@@ -694,19 +871,19 @@ if (typeof document !== 'undefined') (function () {
     if (!v.foldSet) v.fold = !((a.tools || []).length || a.state === 'error');
     if (live && v.fold) {
       const pill = el('button', 'live-line'); pill.type = 'button';
-      pill.append(el('span', 'spin'), document.createTextNode('正在生成'));
-      if (a.dispatchedAt != null) pill.append(el('span', 'sep', '·'), document.createTextNode('已派发到 ' + (a.device || '设备')));
-      if (a.firstAt != null) pill.append(el('span', 'sep', '·'), document.createTextNode('首字 ' + Math.round(a.firstAt) + ' ms'));
+      pill.append(el('span', 'spin'), document.createTextNode(tChat('inProgress')));
+      if (a.dispatchedAt != null) pill.append(el('span', 'sep', '·'), document.createTextNode(tChat('dispatched') + (a.device || tChat('device'))));
+      if (a.firstAt != null) pill.append(el('span', 'sep', '·'), document.createTextNode(tChat('firstToken') + Math.round(a.firstAt) + ' ms'));
       pill.append(icon('chev', '#8a8a86', 13));
       pill.onclick = () => { v.fold = false; v.foldSet = true; renderAnswer(v, a); };
       v.stepsBox.append(pill);
     } else {
       const box = el('div', 'steps' + (v.fold ? ' fold' : ''));
       const sh = el('button', 'sh'); sh.type = 'button';
-      if (live) sh.append(el('span', 'spin'), el('b', '', '正在生成'));
-      else if (a.state === 'done') sh.append(icon('check', '#0f8f80', 15, 2.4), el('b', '', '已完成'));
-      else if (a.state === 'stopped') sh.append(icon('square', '#8a8a86', 15), el('b', '', '已停止'));
-      else sh.append(icon('alert', '#d64545', 15), el('b', '', '出错'));
+      if (live) sh.append(el('span', 'spin'), el('b', '', tChat('inProgress')));
+      else if (a.state === 'done') sh.append(icon('check', '#0f8f80', 15, 2.4), el('b', '', tChat('complete')));
+      else if (a.state === 'stopped') sh.append(icon('square', '#8a8a86', 15), el('b', '', tChat('stopped')));
+      else sh.append(icon('alert', '#d64545', 15), el('b', '', tChat('failed')));
       const sm = L.summary(a); if (sm.length) sh.append(el('span', 'm', '· ' + sm.join(' · ')));
       sh.append(el('span', 'sp'), icon(v.fold ? 'chev' : 'chevu', '#8a8a86', 15));
       sh.onclick = () => { v.fold = !v.fold; v.foldSet = true; renderAnswer(v, a); };
@@ -718,14 +895,14 @@ if (typeof document !== 'undefined') (function () {
       box.append(sh, sb); v.stepsBox.append(box);
     }
     if (a.text || live) { renderMarkdown(v.body, a.text); if (live) addCursor(v.body); }
-    else v.body.textContent = a.state === 'stopped' ? '（已停止）' : (a.tools || []).length ? '' : '（无输出）';
+    else v.body.textContent = a.state === 'stopped' ? tChat('stoppedText') : (a.tools || []).length ? '' : tChat('noOutput');
     v.tail.textContent = '';
     if (a.error && a.state === 'error') { const e = el('div', 'err'); e.append(el('b', '', a.error.code), document.createTextNode(describe(a.error.code, a.error.message))); v.tail.append(e); }
     if (!live) {
       const act = el('div', 'act');
-      const cp = el('button', 'ib'); cp.type = 'button'; cp.title = '复制回答'; cp.append(icon('copy', '#8a8a86', 15)); cp.onclick = () => copy(a.text || '', '回答');
+      const cp = el('button', 'ib'); cp.type = 'button'; cp.title = tChat('copyReply'); cp.append(icon('copy', '#8a8a86', 15)); cp.onclick = () => copy(a.text || '', tChat('reply'));
       const mt = L.metrics(a);
-      const info = el('button', 'ib'); info.type = 'button'; info.title = '显示/隐藏性能指标'; info.append(icon('info', '#5f5f5b', 15));
+      const info = el('button', 'ib'); info.type = 'button'; info.title = tChat('metrics'); info.append(icon('info', '#5f5f5b', 15));
       const ml = el('span', 'mline');
       mt.forEach((p, i) => { if (i) ml.append(el('i', '', '·')); ml.append(document.createTextNode(p)); });
       for (const id of a.taskIds || []) { if (ml.childNodes.length) ml.append(el('i', '', '·')); const s = el('span', '', L.shortId(id, 13, 8)); s.title = id; ml.append(s); }
@@ -749,8 +926,8 @@ if (typeof document !== 'undefined') (function () {
   async function send() {
     const text = $('input').value.trim(), model = $('model').value;
     if (busy || (!text && !attachment)) return;
-    if (!model) return toast('没有可用的模型：请先配对设备并确认它在线', true);
-    const shown = text || '请描述这张图片。';
+    if (!model) return toast(tChat('needsDevice'), true);
+    const shown = text || tChat('imagePrompt');
     const content = attachment ? [{ type: 'text', text: shown }, { type: 'image_url', image_url: { url: attachment.dataURL } }] : text;
     const userMsg = { role: 'user', content };
     const ut = { role: 'user', text: shown, img: attachment && attachment.dataURL };
@@ -758,7 +935,7 @@ if (typeof document !== 'undefined') (function () {
     cur.turns.push(ut); cur.model = model; cur.updated = Date.now();
     userTurn(ut);
     $('input').value = ''; grow(); attachment = null; renderAtt();
-    $('input').placeholder = '继续提问…';
+    $('input').placeholder = tChat('followUp');
     const msgs = cur.messages.concat([userMsg]);
     const a = { role: 'assistant', modelId: model, model: L.shortModel(models.find((m) => m.id === model) || model), device: deviceName(model), state: 'live', text: '', tools: [], taskIds: [] };
     cur.turns.push(a); saveChats(); renderHist();
@@ -802,7 +979,7 @@ if (typeof document !== 'undefined') (function () {
         }
       }
     } catch (e) {
-      if (e.name === 'AbortError') failed = { code: 'CANCELLED', message: '已手动停止', stopped: true };
+      if (e.name === 'AbortError') failed = { code: 'CANCELLED', message: tChat('manualStop'), stopped: true };
       else failed = new ApiError(0, 'NETWORK', e.message);
     }
     a.endAt = at();

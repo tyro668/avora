@@ -53,3 +53,16 @@ func checkCatalog(t *testing.T, s string) {
 		t.Fatalf("spec says %v checks, catalog has %d", m, len(checks))
 	}
 }
+
+func TestEnglishCatalog(t *testing.T) {
+	if len(Catalog) != len(requirementEnglish) {
+		t.Fatal("English catalog out of sync")
+	}
+	md := CatalogMarkdownFor("en")
+	for _, r := range Catalog {
+		text := requirementEnglish[r.ID]
+		if text == "" || !strings.Contains(md, "| "+text+" | "+strings.Join(r.Checks, " ")+" |") {
+			t.Errorf("missing translation/checks: %s", r.ID)
+		}
+	}
+}

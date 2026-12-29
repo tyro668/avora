@@ -78,6 +78,7 @@ func (c *countingExec) Execute(ctx context.Context, run lmbp.TaskRun, emit func(
 
 func Run(ctx context.Context, out io.Writer, dir string) (*Result, error) {
 	res := &Result{}
+	copyText := narrationFor(os.Getenv("AVORA_LANG"))
 	say := func(f string, a ...any) { fmt.Fprintf(out, f+"\n", a...) }
 	quiet := log.New(io.Discard, "", 0)
 	gwLogs := &syncBuf{}
@@ -107,7 +108,7 @@ func Run(ctx context.Context, out io.Writer, dir string) (*Result, error) {
 		Users: map[string]string{"alice": "alice-pw", "bob": "bob-pw"}}).Handler()
 	acme.Start()
 	defer acme.Close()
-	say("① 启动：假本机模型 %s，网关 %s（SQLite+加密），Mock SaaS(acme) %s", model.URL, gws.URL, acme.URL)
+	say(copyText.started, model.URL, gws.URL, acme.URL)
 
 	browser := func(user, pw string) (*http.Client, error) {
 		jar, _ := cookiejar.New(nil)
@@ -136,7 +137,7 @@ func Run(ctx context.Context, out io.Writer, dir string) (*Result, error) {
 		return nil, err
 	}
 	code := pairing.UserCode
-	say("② 桌面连接器显示配对码 %s（打开 %s 输入）", code, pairing.LinkURL)
+	say(copyText.pairCode, code, pairing.LinkURL)
 	req, _ := http.NewRequest("POST", acme.URL+"/link", strings.NewReader(url.Values{"user_code": {code}, "jkt": {pairing.JKT}}.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
@@ -147,7 +148,7 @@ func Run(ctx context.Context, out io.Writer, dir string) (*Result, error) {
 	var appr map[string]string
 	_ = json.NewDecoder(r.Body).Decode(&appr)
 	r.Body.Close()
-	say("③ alice 在已登录页面输入配对码（链接携带设备公钥指纹 jkt=%s…，SaaS 记录为 E2EE 信任锚）→ %v", pairing.JKT[:10], appr)
+	say(copyText.approval, pairing.JKT[:10], appr)
 	id, err := pairing.Wait(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("pair: %w", err)
@@ -162,7 +163,7 @@ func Run(ctx context.Context, out io.Writer, dir string) (*Result, error) {
 		return nil, err
 	}
 	res.DeviceID = conn.DeviceID()
-	say("④ 设备换到短期令牌，身份已保存（私钥只在本机）：device_id=%s", res.DeviceID)
+	say(copyText.paired, res.DeviceID)
 
 	runCtx, stopRun := context.WithCancel(ctx)
 	defer stopRun()
@@ -173,7 +174,7 @@ func Run(ctx context.Context, out io.Writer, dir string) (*Result, error) {
 	case <-time.After(10 * time.Second):
 		return nil, errors.New("connector did not connect")
 	}
-	say("⑤ WebSocket(lmbp) 握手完成：hello 带设备签名 proof、X25519 密钥声明、flow 窗口；协商能力 resume/flow/tools/multimodal/e2ee，并发 4")
+	say(copyText.handshake)
 
 	get := func(c *http.Client, p string) (int, map[string]any) {
 		r, err := c.Get(acme.URL + p)
@@ -187,7 +188,7 @@ func Run(ctx context.Context, out io.Writer, dir string) (*Result, error) {
 	}
 	_, models := get(alice, "/api/models")
 	b, _ := json.Marshal(models["data"])
-	say("⑥ alice 可见模型：%s", b)
+	say(copyText.models, b)
 
 	var lastFinish string
 	streamChat := func(c *http.Client, ctx context.Context, path string, payload map[string]any, onDelta func(string) bool) (string, string, string, error) {
@@ -266,7 +267,7 @@ func Run(ctx context.Context, out io.Writer, dir string) (*Result, error) {
 		return msg
 	}
 
-	fmt.Fprint(out, "⑦ 流式对话：")
+	fmt.Fprint(out, copyText.stream)
 	text, _, ecode, err := chat(alice, ctx, res.DeviceID+"/qwen3-8b", "帮我写一句问候", func(d string) bool { fmt.Fprint(out, d); return true })
 	fmt.Fprintf(out, "\n   └ %s\n", lastFinish)
 	if err != nil || ecode != "" {
@@ -288,7 +289,7 @@ func Run(ctx context.Context, out io.Writer, dir string) (*Result, error) {
 	})
 	res.Resumes = gw.Resumes()
 	res.ResumeLossless = err == nil && ecode == "" && text == strings.Repeat("这是一段很长的回答。", 50)
-	say("⑦a 断线续传：流式输出途中设备 WebSocket 断开 %d 次 → 重连并 resume %d 次；收到 %d 字，与预期逐字一致（无丢失/无重复）：%v", drops, res.Resumes, len([]rune(text)), res.ResumeLossless)
+	say(copyText.resume, drops, res.Resumes, len([]rune(text)), res.ResumeLossless)
 
 	// ── 流量控制 / 背压 ──
 	bpBody, _ := json.Marshal(map[string]any{"model": devModel, "stream": true, "messages": []map[string]string{{"role": "user", "content": "请给我一个超长的回答"}}})
@@ -328,7 +329,7 @@ func Run(ctx context.Context, out io.Writer, dir string) (*Result, error) {
 	}
 	bpResp.Body.Close()
 	res.BackpressureAll = chunks / 9
-	say("⑦b 流控背压：客户端暂停读取 → 网关停止 task.ack → 设备发送窗口(1 MiB)耗尽，执行器在第 %d/%d 个分片处阻塞；恢复读取后共收到 %d 个分片", res.BackpressureAt, fakemodel.VeryLongChunks, res.BackpressureAll)
+	say(copyText.flow, res.BackpressureAt, fakemodel.VeryLongChunks, res.BackpressureAll)
 
 	// ── tools 往返 ──
 	tools := []map[string]any{{"type": "function", "function": map[string]any{"name": "get_weather", "description": "查询天气", "parameters": map[string]any{"type": "object", "properties": map[string]any{"city": map[string]string{"type": "string"}}}}}}
@@ -343,7 +344,7 @@ func Run(ctx context.Context, out io.Writer, dir string) (*Result, error) {
 			map[string]any{"role": "tool", "tool_call_id": calls[0].(map[string]any)["id"], "content": "晴，22°C"}}})
 		res.ToolAnswer, _ = message(m2)["content"].(string)
 	}
-	say("⑦c tools 往返：模型流式返回 tool_call %s（finish_reason=tool_calls）→ 回传 tool 消息 → %q", res.ToolCall, res.ToolAnswer)
+	say(copyText.calls, res.ToolCall, res.ToolAnswer)
 
 	// ── 图片输入（>16 KiB，走 blob 分块）──
 	img := bytes.Repeat([]byte{0x89, 'P', 'N', 'G'}, 30<<10) // 120 KiB
@@ -354,7 +355,7 @@ func Run(ctx context.Context, out io.Writer, dir string) (*Result, error) {
 	if r := []rune(res.ImageReply); len(r) > 40 {
 		res.ImageReply = string(r[:40]) + "…"
 	}
-	say("⑦d 图片输入：120 KiB data: URI 被网关移入 blob（task.run 签入 size+sha256，随后 2 个 ≤96 KiB 的 blob.chunk）→ 设备重组后交给模型：%q", res.ImageReply)
+	say(copyText.image, res.ImageReply)
 
 	// ── 端到端加密 ──
 	secret := e2eeSecret
@@ -382,9 +383,9 @@ func Run(ctx context.Context, out io.Writer, dir string) (*Result, error) {
 		res.E2EEPlainInLogs = res.E2EEPlainInLogs || strings.Contains(gwLogs.String(), string(n))
 	}
 	res.E2EECiphertext = sealedOnly
-	say("⑦e 端到端加密：SaaS 用已钉住 jkt 校验设备 X25519 密钥声明 → JWE(ECDH-ES+X25519, A256GCM) 封装请求；设备解密执行并逐帧 AES-GCM 封装输出")
-	say("    SaaS 解密得到：%q", e2Text)
-	say("    网关存储（解密静态加密后）与日志中出现明文？存储=%v 日志=%v；网关仅转发密文帧：%v（任务 %s，%d 个事件）", res.E2EEPlainInStore, res.E2EEPlainInLogs, res.E2EECiphertext, e2Task, len(evs))
+	say(copyText.encrypted)
+	say(copyText.plaintext, e2Text)
+	say(copyText.storage, res.E2EEPlainInStore, res.E2EEPlainInLogs, res.E2EECiphertext, e2Task, len(evs))
 
 	cctx, ccancel := context.WithCancel(ctx)
 	n := 0
@@ -398,11 +399,11 @@ func Run(ctx context.Context, out io.Writer, dir string) (*Result, error) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	say("⑧ 取消：收到 %d 个分片后浏览器断开 → 网关下发 task.cancel，任务 %s 状态=%s", n, task, res.CancelState)
+	say(copyText.cancel, n, task, res.CancelState)
 
 	_, _, res.UpstreamErrCode, _ = chat(alice, ctx, "broken", "hi", nil)
 	_, _, res.NotFoundCode, _ = chat(alice, ctx, "gpt-unknown", "hi", nil)
-	say("⑨ 错误：本机模型崩溃 → %s；不存在的模型 → %s", res.UpstreamErrCode, res.NotFoundCode)
+	say(copyText.failed, res.UpstreamErrCode, res.NotFoundCode)
 
 	_, bm := get(bob, "/api/models")
 	bl, _ := bm["data"].([]any)
@@ -413,7 +414,7 @@ func Run(ctx context.Context, out io.Writer, dir string) (*Result, error) {
 		res.BobRevokeStatus = r.StatusCode
 		r.Body.Close()
 	}
-	say("⑩ 隔离：同租户的 bob 看到 %d 个模型，尝试吊销 alice 的设备 → HTTP %d", res.BobModels, res.BobRevokeStatus)
+	say(copyText.isolation, res.BobModels, res.BobRevokeStatus)
 
 	for i := 0; i < 50 && gw.TokenRefreshes() < 1; i++ {
 		time.Sleep(100 * time.Millisecond)
@@ -421,12 +422,12 @@ func Run(ctx context.Context, out io.Writer, dir string) (*Result, error) {
 	res.TokenRefreshes = gw.TokenRefreshes()
 	_, md := get(alice, "/api/models")
 	ml, _ := md["data"].([]any)
-	say("⑪ 会话内令牌续期（令牌有效期设为 3 秒演示）：已续期 %d 次，设备仍在线（可见模型 %d 个）", res.TokenRefreshes, len(ml))
+	say(copyText.renewed, res.TokenRefreshes, len(ml))
 
 	raw, _ := os.ReadFile(dbPath)
 	wal, _ := os.ReadFile(dbPath + "-wal")
 	res.PromptInDB = bytes.Contains(append(raw, wal...), []byte("帮我写一句问候"))
-	say("⑫ 静态加密：数据库文件中能否找到明文提示词？%v", res.PromptInDB)
+	say(copyText.atRest, res.PromptInDB)
 
 	rv, _ = http.NewRequest("POST", acme.URL+"/api/devices/revoke", strings.NewReader("device_id="+res.DeviceID))
 	rv.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -440,7 +441,7 @@ func Run(ctx context.Context, out io.Writer, dir string) (*Result, error) {
 		d := devs[0].(map[string]any)
 		res.RevokedRefresh = d["status"] == "revoked" && d["online"] == false
 	}
-	say("⑬ alice 吊销设备 → 状态 revoked、会话被关闭、设备离线：%v", res.RevokedRefresh)
+	say(copyText.revoked, res.RevokedRefresh)
 	return res, nil
 }
 

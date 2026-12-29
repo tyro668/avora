@@ -69,7 +69,9 @@ for (const impl of impls) {
   const t0 = Date.now(), checks = [];
   const ok = (name) => { checks.push(name); console.log(`  [${impl}] ok  ${name}`); };
   let gw, con;
-  const page = await browser.newPage({ viewport: { width: 1360, height: 900 }, locale: 'zh-CN' });
+  const locale = process.env.CHAT_LOCALE || 'zh-CN';
+  const text = (zh, en) => /^zh/i.test(locale) ? zh : en;
+  const page = await browser.newPage({ viewport: { width: 1360, height: 900 }, locale });
   const consoleErrors = [];
   page.on('pageerror', (e) => consoleErrors.push(String(e)));
   // HTTP error statuses are expected (the test provokes 401/403/503); only JS exceptions and CSP violations fail.
@@ -110,10 +112,10 @@ for (const impl of impls) {
     await page.fill('#code', code);
     if (jkt) { if (!(await page.isVisible('#jkt'))) await page.click('#advToggle'); await page.fill('#jkt', jkt); }
     await page.click('#approve');
-    await page.waitForFunction(() => document.getElementById('pairMsg').textContent.includes('已批准'));
+    await page.waitForFunction((s) => document.getElementById('pairMsg').textContent.includes(s), text('已批准', 'Approved'));
     await page.waitForSelector('#pairModal.hidden', { state: 'attached', timeout: 5000 });
     await page.waitForSelector('#devices .badge.on', { state: 'attached', timeout: 20000 });
-    await page.waitForFunction(() => document.getElementById('devTitle').textContent.includes('台设备在线'));
+    await page.waitForFunction((s) => document.getElementById('devTitle').textContent.includes(s), text('台设备在线', 'Devices online:'));
     await page.waitForFunction(() => [...document.querySelectorAll('#model option')].some((o) => o.value), null, { timeout: 15000 });
     await page.screenshot({ path: path.join(shots, `chat-${impl}-paired.png`) });
     ok(`paired (jkt ${jkt ? 'checked' : 'n/a'}); device online with models`);
@@ -133,7 +135,7 @@ for (const impl of impls) {
     }));
     let a = await send('你好');
     const sizes = await growth;
-    if (a.state !== 'done' || !a.text.includes('你说的是：你好') || !/\d+ → \d+ tokens/.test(a.meta) || !a.meta.includes('首字') || !a.steps.includes('已完成')) throw new Error('turn 1: ' + JSON.stringify(a));
+    if (a.state !== 'done' || !a.text.includes('你说的是：你好') || !/\d+ → \d+ tokens/.test(a.meta) || !a.meta.includes(text('首字', 'First token')) || !a.steps.includes(text('已完成', 'Completed'))) throw new Error('turn 1: ' + JSON.stringify(a));
     if (sizes < 4) throw new Error('reply did not stream incrementally');
     ok(`streamed reply (${sizes} intermediate lengths): "${a.text.slice(0, 40)}…" | ${a.meta}`);
     a = await send('再来一轮');
@@ -144,7 +146,7 @@ for (const impl of impls) {
     await page.click('#hist .hi');
     await page.waitForFunction(() => document.querySelectorAll('.turn.assistant[data-state=done]').length === 2);
     const hist = await page.evaluate(() => ({ title: document.querySelector('#hist .hi').textContent, steps: document.querySelector('.turn.assistant .steps').textContent }));
-    if (!hist.title.includes('你好') || !hist.steps.includes('已派发到') || !hist.steps.includes('首字')) throw new Error('history: ' + JSON.stringify(hist));
+    if (!hist.title.includes('你好') || !hist.steps.includes(text('已派发到', 'Sent to')) || !hist.steps.includes(text('首字', 'First token'))) throw new Error('history: ' + JSON.stringify(hist));
     ok('history list restored after reload: ' + hist.title + ' | ' + hist.steps);
     await page.waitForFunction(() => [...document.querySelectorAll('#model option')].some((o) => o.value), null, { timeout: 15000 });
 
@@ -179,9 +181,9 @@ for (const impl of impls) {
     await page.click('#openPairModal');
     await page.waitForSelector('#pairModal:not(.hidden)', { timeout: 10000 });
     await page.fill('#code', au.user_code); await page.click('#deny');
-    await page.waitForFunction(() => document.getElementById('pairMsg').textContent.includes('已拒绝'));
+    await page.waitForFunction((s) => document.getElementById('pairMsg').textContent.includes(s), text('已拒绝', 'Pairing denied'));
     await page.fill('#code', au.user_code); await page.click('#approve');
-    await page.waitForFunction(() => document.getElementById('pairMsg').textContent.includes('配对未获同意'));
+    await page.waitForFunction((s) => document.getElementById('pairMsg').textContent.includes(s), text('配对未获同意', 'Start a new request'));
     ok('CONSENT_DENIED shown: ' + (await page.textContent('#pairMsg')));
     await page.click('#closePairModal');
 

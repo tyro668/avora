@@ -1,5 +1,6 @@
 // Unit tests for the pure helpers in chat.js: node --test mock/web/test
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const C = createRequire(import.meta.url)('../chat.js');
@@ -65,4 +66,19 @@ test('labels, ids, titles, history grouping, image stripping, pairing code', () 
   assert.equal(JSON.stringify(s).includes('data:x'), false);
   assert.equal(C.codeChars('k7qf-3h9x'), 'K7QF3H9X');
   assert.equal(C.brandOf('acme'), 'Acme');
+});
+
+test('chat language selection and every UI key/placeholder are bilingual', () => {
+  for (const tag of ['zh', 'zh-CN', 'zh_TW', 'ZH-Hans']) assert.equal(C.chatLocale(tag), 'zh');
+  for (const tag of ['en-GB', 'fr', '', 'zzz']) assert.equal(C.chatLocale(tag), 'en');
+  const code = readFileSync(new URL('../chat.js', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../chat.html', import.meta.url), 'utf8');
+  const keys = [...code.matchAll(/tChat\('([a-zA-Z]+)'/g), ...html.matchAll(/data-i18n[-a-z]*="([a-zA-Z]+)"/g)];
+  for (const [, k] of keys) assert.ok(Object.hasOwn(C.chatMessages, k), k);
+  const placeholders = s => (s.match(/\{\w+\}/g) || []).sort();
+  for (const [k, { zh, en }] of Object.entries(C.chatMessages)) {
+    assert.ok(zh && en, k);
+    assert.doesNotMatch(en, /\p{Script=Han}/u, k);
+    assert.deepEqual(placeholders(zh), placeholders(en), k);
+  }
 });

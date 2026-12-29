@@ -24,11 +24,16 @@ func main() {
 	timeout := flag.Duration("timeout", 10*time.Second, "per-step timeout")
 	issuer := flag.String("issuer", "", "expected gateway issuer origin (default: origin of -gateway)")
 	asJSON := flag.Bool("json", false, "print results as JSON")
+	lang := flag.String("list-lang", "zh", "language of the -list table (zh or en)")
 	list := flag.Bool("list", false, "print the requirement ↔ check table (spec §13.2) and exit")
 	retention := flag.Duration("retention", 0, "the gateway's retention period; when set, check that finished tasks and idempotency records are purged after it (E6)")
 	flag.Parse()
 	if *list {
-		fmt.Print(conformance.CatalogMarkdown())
+		if *lang != "zh" && *lang != "en" {
+			fmt.Fprintln(os.Stderr, "-list-lang must be zh or en")
+			os.Exit(2)
+		}
+		fmt.Print(conformance.CatalogMarkdownFor(*lang))
 		return
 	}
 	key := os.Getenv("LMBP_TENANT_KEY")

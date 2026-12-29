@@ -48,7 +48,9 @@ for _ in range(150):
     st = call(action='status')
     if st['connections_online'] == 2: break
     time.sleep(0.2)
-print('status: 已连接 %d/%d' % (st['connections_online'], st['connections_total']))
+language = os.getenv('AVORA_LANG', 'zh').strip().lower().replace('_', '-').split('-', 1)[0]
+status = '已连接' if language in ('zh', '') else 'connected'
+print('status: %s %d/%d' % (status, st['connections_online'], st['connections_total']))
 assert st['connections_online'] == 2 and st['connections_total'] == 2, st['connections']
 for tenant, gw, key in saas:
     ms = http(gw, key, 'GET', '/v1/models')

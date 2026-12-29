@@ -10,7 +10,6 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
-	"html/template"
 	"io"
 	"net/http"
 	"net/url"
@@ -71,14 +70,14 @@ func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		page.ExecuteTemplate(w, "login", map[string]string{"Next": r.URL.Query().Get("next")})
+		forRequest(r).page.ExecuteTemplate(w, "login", map[string]string{"Next": r.URL.Query().Get("next")})
 		return
 	}
 	u, p := r.FormValue("user"), r.FormValue("password")
 	want, ok := s.cfg.Users[u]
 	if !ok || subtle.ConstantTimeCompare([]byte(want), []byte(p)) != 1 {
 		w.WriteHeader(401)
-		page.ExecuteTemplate(w, "login", map[string]string{"Error": "用户名或密码错误"})
+		forRequest(r).page.ExecuteTemplate(w, "login", map[string]string{"Error": forRequest(r).loginError})
 		return
 	}
 	b := make([]byte, 24)
@@ -198,7 +197,7 @@ func (s *Server) link(w http.ResponseWriter, r *http.Request, user string) {
 		b, _ := json.Marshal(map[string]any{"user_code": r.FormValue("user_code"), "deny": r.FormValue("deny") == "1", "jkt": jkt})
 		resp, err := s.gw(r, "POST", "/lmbp/v1/tenant/devices/approvals", strings.NewReader(string(b)), user)
 		if err != nil {
-			data["Error"] = "网关不可达"
+			data["Error"] = forRequest(r).gatewayError
 		} else {
 			var out map[string]any
 			_ = json.NewDecoder(resp.Body).Decode(&out)
@@ -225,7 +224,7 @@ func (s *Server) link(w http.ResponseWriter, r *http.Request, user string) {
 			}
 		}
 	}
-	page.ExecuteTemplate(w, "link", data)
+	forRequest(r).page.ExecuteTemplate(w, "link", data)
 }
 
 func (s *Server) revoke(w http.ResponseWriter, r *http.Request, user string) {
@@ -242,15 +241,15 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request, user string) {
 		http.NotFound(w, r)
 		return
 	}
-	page.ExecuteTemplate(w, "home", map[string]string{"User": user, "Tenant": s.cfg.TenantID, "Public": s.cfg.PublicURL})
+	forRequest(r).page.ExecuteTemplate(w, "home", map[string]string{"User": user, "Tenant": s.cfg.TenantID, "Public": s.cfg.PublicURL})
 }
 
 func wantsJSON(r *http.Request) bool {
 	return strings.Contains(r.Header.Get("Accept"), "application/json")
 }
 
-var page = template.Must(template.New("").Parse(`
-{{define "head"}}<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mock SaaS · 本机模型对话</title>
+const pageSource = `
+{{define "head"}}<!doctype html><html lang="{{t "lang"}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mock SaaS · {{t "chat"}}</title>
 <style>
 :root{--brand:#4d25d8;--brand-hover:#3f1db8;--brand-soft:#f2effe;--bg:#f8f9fb;--card:#fff;--bd:#e5e7eb;--txt:#111827;--mut:#6b7280;--ok:#059669;--err:#dc2626}
 *{box-sizing:border-box}body{margin:0;font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;color:var(--txt);background:var(--bg)}
@@ -281,31 +280,31 @@ button:hover{background:var(--brand-hover)}button.sec{background:#fff;color:var(
 .composer{padding:12px 16px;border-top:1px solid var(--bd);background:#fafafa;display:flex;gap:10px;align-items:flex-end}
 .composer textarea{flex:1;resize:none;background:#fff}
 </style></head><body>{{end}}
-{{define "login"}}{{template "head"}}<div class="auth-box"><h2 style="margin-top:0">登录 Mock SaaS</h2>{{if .Error}}<p class="err">{{.Error}}</p>{{end}}
-<form method="post" action="/login"><input type="hidden" name="next" value="{{.Next}}"><p><input name="user" placeholder="用户名" style="width:100%"></p>
-<p><input name="password" type="password" placeholder="密码" style="width:100%"></p><button style="width:100%">登录</button></form></div></body></html>{{end}}
-{{define "link"}}{{template "head"}}<header><h1>Mock SaaS · 设备授权</h1><span class="sp"></span><span>当前用户：<b>{{.User}}</b></span><a href="/">返回对话</a></header>
-<div class="auth-box" style="max-width:480px"><h3>连接本机设备</h3><p style="color:var(--mut)">在桌面连接器上会显示一个 8 位配对码（如 <span class="code" style="font-size:16px">BCDF-GHJK</span>），请在这里输入并确认。</p>
-{{if .Result}}<p class="ok">已{{if eq (index .Result "status") "approved"}}连接{{else}}拒绝{{end}}设备（设备自报名称：{{index .Result "device_name"}}，设备 ID：{{index .Result "device_id"}}）</p>{{end}}
+{{define "login"}}{{template "head"}}<div class="auth-box"><h2 style="margin-top:0">{{t "signIn"}}</h2>{{if .Error}}<p class="err">{{.Error}}</p>{{end}}
+<form method="post" action="/login"><input type="hidden" name="next" value="{{.Next}}"><p><input name="user" placeholder="{{t "username"}}" style="width:100%"></p>
+<p><input name="password" type="password" placeholder="{{t "password"}}" style="width:100%"></p><button style="width:100%">{{t "login"}}</button></form></div></body></html>{{end}}
+{{define "link"}}{{template "head"}}<header><h1>Mock SaaS · {{t "authorize"}}</h1><span class="sp"></span><span>{{t "user"}}<b>{{.User}}</b></span><a href="/">{{t "back"}}</a></header>
+<div class="auth-box" style="max-width:480px"><h3>{{t "link"}}</h3><p style="color:var(--mut)">{{t "codeIntro"}}<span class="code" style="font-size:16px">BCDF-GHJK</span>{{t "codeHelp"}}</p>
+{{if .Result}}<p class="ok">{{if eq (index .Result "status") "approved"}}{{t "approved"}}{{else}}{{t "denied"}}{{end}}{{t "name"}}{{index .Result "device_name"}}{{t "id"}}{{index .Result "device_id"}}{{t "endParen"}}</p>{{end}}
 {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
 <form method="post" action="/link"><input type="hidden" name="jkt" value="{{.JKT}}"><p><input name="user_code" value="{{.Code}}" placeholder="XXXX-XXXX" class="code" style="width:100%" autocomplete="off"></p>
-<div style="display:flex;gap:8px"><button style="flex:1">确认连接</button> <button name="deny" value="1" class="sec">拒绝</button></div></form></div></body></html>{{end}}
-{{define "home"}}{{template "head"}}<header><h1>Mock SaaS · 本机模型对话</h1><span class="sp"></span><span><b>{{.User}}</b>（租户 {{.Tenant}}）</span><a href="/link">连接新设备</a><form style="display:inline" method="post" action="/logout"><button class="sec">退出</button></form></header>
+<div style="display:flex;gap:8px"><button style="flex:1">{{t "allow"}}</button> <button name="deny" value="1" class="sec">{{t "deny"}}</button></div></form></div></body></html>{{end}}
+{{define "home"}}{{template "head"}}<header><h1>Mock SaaS · {{t "chat"}}</h1><span class="sp"></span><span><b>{{.User}}</b>{{t "tenant"}}{{.Tenant}}{{t "endParen"}}</span><a href="/link">{{t "pair"}}</a><form style="display:inline" method="post" action="/logout"><button class="sec">{{t "logout"}}</button></form></header>
 <div class="wrap"><div class="workspace">
-<div><div class="card"><h3>我的设备</h3><div id="devices">加载中…</div>
-<p style="color:var(--mut);font-size:12.5px;margin-bottom:0">桌面连接器里填写服务地址 <code>{{.Public}}</code> 即可开始配对。</p></div></div>
-<div class="chat-panel"><div class="chat-bar"><span style="font-weight:600;font-size:13px;color:var(--mut)">模型</span><select id="model"></select><span style="flex:1"></span><button class="sec" id="clear" type="button">清空对话</button></div>
+<div><div class="card"><h3>{{t "devices"}}</h3><div id="devices">{{t "loading"}}</div>
+<p style="color:var(--mut);font-size:12.5px;margin-bottom:0">{{t "paste"}}<code>{{.Public}}</code>{{t "start"}}</p></div></div>
+<div class="chat-panel"><div class="chat-bar"><span style="font-weight:600;font-size:13px;color:var(--mut)">{{t "model"}}</span><select id="model"></select><span style="flex:1"></span><button class="sec" id="clear" type="button">{{t "clear"}}</button></div>
 <div id="chat"></div>
-<div class="composer"><textarea id="prompt" rows="2" placeholder="输入消息，Enter 发送，Shift+Enter 换行">你好，请介绍一下你自己</textarea><button id="send">发送</button><button id="stop" class="sec" style="display:none">停止</button></div>
+<div class="composer"><textarea id="prompt" rows="2" placeholder="{{t "placeholder"}}">{{t "example"}}</textarea><button id="send">{{t "send"}}</button><button id="stop" class="sec" style="display:none">{{t "stop"}}</button></div>
 </div></div></div>
 <script>
 const chatEl=document.getElementById('chat');let history=[];
-function addTurn(role,text){const t=document.createElement('div');t.className='turn '+role;const w=document.createElement('div');w.className='who';w.textContent=role==='user'?'我':'AI 助手';const b=document.createElement('div');b.className='bubble';b.textContent=text;t.append(w,b);chatEl.append(t);chatEl.scrollTop=chatEl.scrollHeight;return b;}
+function addTurn(role,text){const t=document.createElement('div');t.className='turn '+role;const w=document.createElement('div');w.className='who';w.textContent=role==='user'?'{{t "me"}}':'{{t "assistant"}}';const b=document.createElement('div');b.className='bubble';b.textContent=text;t.append(w,b);chatEl.append(t);chatEl.scrollTop=chatEl.scrollHeight;return b;}
 function node(tag,text,css){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(css)n.style.cssText=css;return n;}
 // Device names and model ids are reported by the device: always plain text, never HTML.
 async function load(){const d=await (await fetch('/api/devices')).json();const el=document.getElementById('devices');
-el.replaceChildren(...(d.devices||[]).map(x=>{const r=node('div',undefined,'padding:6px 0;border-top:1px solid #f1f3f5');const b=node('b',x.name||'未命名设备');b.title='设备自报名称（由设备提供，仅供参考）';
-r.append((x.online?'🟢':'⚪')+' ',b,node('br'),node('code',x.device_id,'font-size:11px;color:#6b7280'),' · '+(x.models||[]).join(', '));return r;}));if(!(d.devices||[]).length)el.textContent='还没有设备';
+el.replaceChildren(...(d.devices||[]).map(x=>{const r=node('div',undefined,'padding:6px 0;border-top:1px solid #f1f3f5');const b=node('b',x.name||'{{t "unnamed"}}');b.title='{{t "label"}}';
+r.append((x.online?'🟢':'⚪')+' ',b,node('br'),node('code',x.device_id,'font-size:11px;color:#6b7280'),' · '+(x.models||[]).join(', '));return r;}));if(!(d.devices||[]).length)el.textContent='{{t "empty"}}';
 const m=await (await fetch('/api/models')).json();const sel=document.getElementById('model'),prev=sel.value;sel.replaceChildren(...(m.data||[]).map(x=>node('option',x.id)));if(prev)sel.value=prev;}
 let ctl;const sendBtn=document.getElementById('send'),stopBtn=document.getElementById('stop'),promptEl=document.getElementById('prompt');
 document.getElementById('clear').onclick=()=>{if(ctl)ctl.abort();history=[];chatEl.textContent='';};
@@ -314,10 +313,10 @@ sendBtn.onclick=async()=>{const text=promptEl.value.trim(),model=document.getEle
 promptEl.value='';addTurn('user',text);const msgs=history.concat([{role:'user',content:text}]);const out=addTurn('assistant','');
 ctl=new AbortController();sendBtn.style.display='none';stopBtn.style.display='';let acc='';
 try{const r=await fetch('/api/chat',{method:'POST',signal:ctl.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({model,stream:true,messages:msgs})});
-if(!r.ok){out.textContent='错误: '+await r.text();return}const rd=r.body.getReader();const dec=new TextDecoder();let buf='';
+if(!r.ok){out.textContent='{{t "error"}}: '+await r.text();return}const rd=r.body.getReader();const dec=new TextDecoder();let buf='';
 for(;;){const {value,done}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let i;while((i=buf.indexOf('\n\n'))>=0){const ev=buf.slice(0,i);buf=buf.slice(i+2);
-if(!ev.startsWith('data: '))continue;const p=ev.slice(6);if(p==='[DONE]')break;const j=JSON.parse(p);if(j.error){out.textContent+='\n[错误 '+j.error.code+'] '+j.error.message;break}
+if(!ev.startsWith('data: '))continue;const p=ev.slice(6);if(p==='[DONE]')break;const j=JSON.parse(p);if(j.error){out.textContent+='\n[{{t "error"}} '+j.error.code+'] '+j.error.message;break}
 acc+=(j.choices[0].delta.content||'');out.textContent=acc;chatEl.scrollTop=chatEl.scrollHeight;}}
 if(acc)history=msgs.concat([{role:'assistant',content:acc}]);}finally{sendBtn.style.display='';stopBtn.style.display='none';ctl=null;}};
 stopBtn.onclick=()=>ctl&&ctl.abort();load();setInterval(load,5000);
-</script></body></html>{{end}}`))
+</script></body></html>{{end}}`

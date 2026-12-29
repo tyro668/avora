@@ -2,6 +2,7 @@ package saas
 
 import (
 	"bytes"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,7 +21,7 @@ func TestHomeRendersDeviceNamesAsText(t *testing.T) {
 		t.Skip("node not installed")
 	}
 	var buf bytes.Buffer
-	if err := page.ExecuteTemplate(&buf, "home", map[string]string{"User": "alice", "Tenant": "acme", "Public": "http://127.0.0.1"}); err != nil {
+	if err := zhUI.page.ExecuteTemplate(&buf, "home", map[string]string{"User": "alice", "Tenant": "acme", "Public": "http://127.0.0.1"}); err != nil {
 		t.Fatal(err)
 	}
 	m := regexp.MustCompile(`(?s)<script>(.*)</script>`).FindStringSubmatch(buf.String())
@@ -69,11 +70,32 @@ setTimeout(() => {
 func TestLinkResultLabelsDeviceName(t *testing.T) {
 	var buf bytes.Buffer
 	data := map[string]any{"User": "alice", "Result": map[string]any{"status": "approved", "device_name": `<b>x</b>`, "device_id": "dev_1"}}
-	if err := page.ExecuteTemplate(&buf, "link", data); err != nil {
+	if err := zhUI.page.ExecuteTemplate(&buf, "link", data); err != nil {
 		t.Fatal(err)
 	}
 	s := buf.String()
 	if !strings.Contains(s, "设备自报名称：&lt;b&gt;x&lt;/b&gt;") {
 		t.Fatalf("link result does not label/escape the device name:\n%s", s)
+	}
+}
+
+func TestPageLanguage(t *testing.T) {
+	for _, tc := range []struct{ header, lang, login, link, home string }{
+		{"en-GB,zh;q=0.3", "en", "Sign in to Mock SaaS", "Device authorization", "Clear chat"},
+		{"fr-FR", "en", "Sign in to Mock SaaS", "Device authorization", "Clear chat"},
+		{"zh-TW,en;q=0.8", "zh-CN", "登录 Mock SaaS", "设备授权", "清空对话"},
+		{"", "zh-CN", "登录 Mock SaaS", "设备授权", "清空对话"},
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Accept-Language", tc.header)
+		for name, want := range map[string]string{"login": tc.login, "link": tc.link, "home": tc.home} {
+			var buf bytes.Buffer
+			if err := forRequest(r).page.ExecuteTemplate(&buf, name, map[string]string{}); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(buf.String(), want) || !strings.Contains(buf.String(), `lang="`+tc.lang+`"`) {
+				t.Errorf("%s: %q missing %q or %q", name, tc.header, want, tc.lang)
+			}
+		}
 	}
 }

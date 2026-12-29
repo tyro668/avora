@@ -64,3 +64,10 @@ bin/lmbpmock connector -saas http://127.0.0.1:3000 -model-url http://127.0.0.1:1
 - 网关和 SaaS 前面需要加 HTTPS 反向代理；`/lmbp/v1/connect` 要允许 WebSocket 升级，SSE 路径要关闭缓冲。
 - mock SaaS 的用户名和密码直接写在命令行参数里，仅供演示。
 - 会话保存在网关进程的内存中，部署多个网关实例时需要做粘性路由。
+
+## 界面语言
+
+- 各网关共享的 `/chat` 按浏览器语言显示中文或英文，词条在 `web/chat.js`。Go 模拟业务页（`saas/`）按请求的 `Accept-Language` 选择，未提供该头时沿用中文。用户输入、设备名称与模型回复不翻译。
+- 从仓库根目录运行 `CHAT_LOCALE=en-US bash scripts/chat-ui-e2e.sh go` 可验英文网页；改为 `zh-CN` 验中文。单元测试用 `node --test mock/web/test`。
+- `AVORA_LANG=en` 可切换 `lmbpmock demo` 的解说与 `connector` 的配对提示，默认保留中文。演示所用的中文消息是多字节传输测试数据，原样保留。
+- `go run ./cmd/lmbp-conformance -list -list-lang en` 输出英文验收表。省略 `-list-lang` 仍输出与规范 §13.2 一致的中文表，检查 ID 不变。

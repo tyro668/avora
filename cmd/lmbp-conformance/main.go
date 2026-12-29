@@ -12,25 +12,27 @@ import (
 	"os"
 	"time"
 
+	"github.com/tyro668/avora/internal/i18n"
 	"github.com/tyro668/avora/internal/lmbp"
 	"github.com/tyro668/avora/internal/lmbp/conformance"
 )
 
 func main() {
-	gw := flag.String("gateway", "http://127.0.0.1:8787", "gateway base URL")
-	tenant := flag.String("tenant", "default", "tenant id")
-	user := flag.String("end-user", "conformance-user", "X-End-User for tenant calls")
-	schemas := flag.String("schemas", "spec/schemas", "JSON Schema directory (empty to skip frame validation)")
-	timeout := flag.Duration("timeout", 10*time.Second, "per-step timeout")
-	issuer := flag.String("issuer", "", "expected gateway issuer origin (default: origin of -gateway)")
-	asJSON := flag.Bool("json", false, "print results as JSON")
-	lang := flag.String("list-lang", "zh", "language of the -list table (zh or en)")
-	list := flag.Bool("list", false, "print the requirement ↔ check table (spec §13.2) and exit")
-	retention := flag.Duration("retention", 0, "the gateway's retention period; when set, check that finished tasks and idempotency records are purged after it (E6)")
+	gw := flag.String("gateway", "http://127.0.0.1:8787", gatewayHelp.Text())
+	tenant := flag.String("tenant", "default", tenantHelp.Text())
+	user := flag.String("end-user", "conformance-user", endUserHelp.Text())
+	schemas := flag.String("schemas", "spec/schemas", schemaHelp.Text())
+	timeout := flag.Duration("timeout", 10*time.Second, timeoutHelp.Text())
+	issuer := flag.String("issuer", "", issuerHelp.Text())
+	asJSON := flag.Bool("json", false, jsonHelp.Text())
+	lang := flag.String("list-lang", "zh", listLangHelp.Text())
+	list := flag.Bool("list", false, listHelp.Text())
+	retention := flag.Duration("retention", 0, retentionHelp.Text())
+	i18n.LocalizeHelp(flag.CommandLine)
 	flag.Parse()
 	if *list {
 		if *lang != "zh" && *lang != "en" {
-			fmt.Fprintln(os.Stderr, "-list-lang must be zh or en")
+			fmt.Fprintln(os.Stderr, invalidListLang.Text())
 			os.Exit(2)
 		}
 		fmt.Print(conformance.CatalogMarkdownFor(*lang))
@@ -38,7 +40,7 @@ func main() {
 	}
 	key := os.Getenv("LMBP_TENANT_KEY")
 	if key == "" {
-		fmt.Fprintln(os.Stderr, "LMBP_TENANT_KEY must hold the tenant API key")
+		fmt.Fprintln(os.Stderr, missingTenantKey.Text())
 		os.Exit(2)
 	}
 	cfg := conformance.Config{GatewayURL: *gw, Issuer: *issuer, Tenant: *tenant, TenantKey: key, EndUser: *user, SchemaDir: *schemas, Timeout: *timeout, Retention: *retention}
@@ -71,18 +73,18 @@ func main() {
 		for _, p := range append(lmbp.Profiles, "") {
 			if t := byProfile[p]; t != nil {
 				if p == "" {
-					p = "(unmapped)"
+					p = unmapped.Text()
 				}
-				fmt.Printf("profile %-10s %3d passed, %d failed, %d skipped\n", p, t.pass, t.fail, t.skip)
+				fmt.Printf(profileSummary.Text(), p, t.pass, t.fail, t.skip)
 			}
 		}
 	}
 	if *asJSON {
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"results": res, "failed": fail, "skipped": skipped})
 	} else if skipped > 0 {
-		fmt.Printf("\n%d checks, %d failed, %d skipped\n", len(res), fail, skipped)
+		fmt.Printf(summarySkipped.Text(), len(res), fail, skipped)
 	} else {
-		fmt.Printf("\n%d checks, %d failed\n", len(res), fail)
+		fmt.Printf(summary.Text(), len(res), fail)
 	}
 	if fail > 0 {
 		os.Exit(1)

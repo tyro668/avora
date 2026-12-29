@@ -34,8 +34,12 @@ func TestAPIKeyNeverOnArgv(t *testing.T) {
 	if err := rejectKeyArgs([]string{"--api-key-env", "K", "--api-key-stdin"}); err != nil {
 		t.Error(err)
 	}
-	if err := schemeCmd([]string{"add", "--type", "openai", "--api-key", "sk"}); err == nil || !strings.Contains(err.Error(), "never accepted") {
-		t.Fatal(err)
+	for _, tc := range []struct{ lang, want string }{{"en", "never accepted"}, {"zh", "禁止在命令行参数中传入"}} {
+		t.Setenv("AVORA_LANG", tc.lang)
+		err := schemeCmd([]string{"add", "--type", "openai", "--api-key", "sk"})
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatal(err)
+		}
 	}
 }
 

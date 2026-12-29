@@ -19,6 +19,7 @@ import (
 	"github.com/tyro668/avora/internal/audit"
 	"github.com/tyro668/avora/internal/backend/codex"
 	"github.com/tyro668/avora/internal/connector"
+	"github.com/tyro668/avora/internal/i18n"
 	"github.com/tyro668/avora/internal/lmbp/client"
 	"github.com/tyro668/avora/internal/lmbp/gateway"
 	"github.com/tyro668/avora/internal/native"
@@ -34,8 +35,8 @@ func main() {
 	var err error
 	switch os.Args[1] {
 	case "codex-models":
-		f := flag.NewFlagSet("codex-models", flag.ExitOnError)
-		bin := f.String("codex-bin", "codex", "locally installed official Codex CLI executable")
+		f := i18n.CommandFlags("codex-models", flag.ExitOnError)
+		bin := f.String("codex-bin", "codex", codexHelp.Text())
 		_ = f.Parse(os.Args[2:])
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -47,15 +48,15 @@ func main() {
 			}
 		}
 	case "server":
-		f := flag.NewFlagSet("server", flag.ExitOnError)
-		listen := f.String("listen", "127.0.0.1:8080", "HTTP listen address; use a TLS reverse proxy for remote access")
-		db := f.String("db", "./data/gateway.db", "SQLite database file")
-		tenants := f.String("tenants", "default:LMBP_TENANT_KEY_DEFAULT", "comma list of tenant:ENV_VAR_WITH_API_KEY")
-		retention := f.Duration("retention", 7*24*time.Hour, "delete finished tasks older than this (negative disables)")
-		issuer := f.String("issuer", "", "public https origin of this gateway, e.g. https://gw.example.com (required)")
-		profiles := f.String("tenant-profiles", "", "optional JSON file with per-tenant SaaS display identity (name, logo_uri, homepage_uri, policy_uri, requested_models, requested_scopes)")
-		coreOnly := f.Bool("core-only", false, "Core-only gateway: negotiate only session.token and models.update, advertise profiles core and openai, no /v1/messages (conformance testing)")
-		chatUI := f.Bool("chat-ui", false, "serve the mock SaaS chat page (mock/web) at / and /chat; development only, sign-in needs a tenant API key")
+		f := i18n.CommandFlags("server", flag.ExitOnError)
+		listen := f.String("listen", "127.0.0.1:8080", listenHelp.Text())
+		db := f.String("db", "./data/gateway.db", dbHelp.Text())
+		tenants := f.String("tenants", "default:LMBP_TENANT_KEY_DEFAULT", tenantsHelp.Text())
+		retention := f.Duration("retention", 7*24*time.Hour, retentionHelp.Text())
+		issuer := f.String("issuer", "", issuerHelp.Text())
+		profiles := f.String("tenant-profiles", "", profilesHelp.Text())
+		coreOnly := f.Bool("core-only", false, coreHelp.Text())
+		chatUI := f.Bool("chat-ui", false, chatHelp.Text())
 		_ = f.Parse(os.Args[2:])
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -65,22 +66,22 @@ func main() {
 		}
 		err = gateway.Serve(ctx, o)
 	case "connector":
-		f := flag.NewFlagSet("connector", flag.ExitOnError)
+		f := i18n.CommandFlags("connector", flag.ExitOnError)
 		localDir, _ := native.DefaultDataDir()
-		remoteURL := f.String("remote-url", "", "remote service origin that serves /.well-known/avora (first run)")
-		pairLink := f.String("pair-link", "", "lmbp://pair?v=2&gateway=...&tenant=... deep link (first run, alternative to -remote-url)")
-		yes := f.Bool("yes", false, "approve the pairing consent without prompting (automation only)")
-		identity := f.String("identity", filepath.Join(localDir, "lmbp-identity.json"), "device identity file (0600; holds the device private keys)")
-		adapter := f.String("adapter-id", "", "optional initial adapter ID")
-		adapterType := f.String("adapter-type", "ollama_http", "initial adapter type: "+typeNames())
-		ollama := f.String("ollama-url", "http://127.0.0.1:11434", "locally approved Ollama base URL")
-		codexBin := f.String("codex-bin", "codex", "locally installed official Codex CLI executable")
-		models := f.String("models", "", "comma separated allowed model IDs")
-		caps := f.String("capabilities", "", "comma separated model capability flags for the initial adapter (tools,vision,audio)")
-		conc := f.Int("max-concurrency", 4, "tasks served in parallel")
-		adapterFile := f.String("adapter-file", filepath.Join(localDir, "adapters.enc"), "encrypted adapter configuration")
-		auditDB := f.String("audit-db", filepath.Join(localDir, "audit.db"), "local per-request audit log (empty disables)")
-		auditKeep := f.Duration("audit-retention", audit.DefaultRetention, "delete audit rows older than this")
+		remoteURL := f.String("remote-url", "", remoteHelp.Text())
+		pairLink := f.String("pair-link", "", pairLinkHelp.Text())
+		yes := f.Bool("yes", false, approveHelp.Text())
+		identity := f.String("identity", filepath.Join(localDir, "lmbp-identity.json"), identityHelp.Text())
+		adapter := f.String("adapter-id", "", adapterHelp.Text())
+		adapterType := f.String("adapter-type", "ollama_http", adapterTypeHelp.Text()+typeNames())
+		ollama := f.String("ollama-url", "http://127.0.0.1:11434", ollamaHelp.Text())
+		codexBin := f.String("codex-bin", "codex", codexHelp.Text())
+		models := f.String("models", "", modelsHelp.Text())
+		caps := f.String("capabilities", "", capsHelp.Text())
+		conc := f.Int("max-concurrency", 4, parallelHelp.Text())
+		adapterFile := f.String("adapter-file", filepath.Join(localDir, "adapters.enc"), fileHelp.Text())
+		auditDB := f.String("audit-db", filepath.Join(localDir, "audit.db"), auditHelp.Text())
+		auditKeep := f.Duration("audit-retention", audit.DefaultRetention, auditRetentionHelp.Text())
 		_ = f.Parse(os.Args[2:])
 		release, lockErr := native.LockConnectorFiles(*identity, *adapterFile, *auditDB)
 		if lockErr != nil {
@@ -133,7 +134,7 @@ func main() {
 	default:
 		cmd, ok := headlessCommands[os.Args[1]]
 		if !ok {
-			fmt.Fprintf(os.Stderr, "unknown command %q\n", os.Args[1])
+			fmt.Fprintf(os.Stderr, unknownCommand.Text(), os.Args[1])
 			usage()
 			os.Exit(2)
 		}
@@ -143,7 +144,7 @@ func main() {
 		}
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
+		fmt.Fprintln(os.Stderr, errPrefix.Text(), diagnostic(err.Error()))
 		os.Exit(1)
 	}
 }
@@ -159,25 +160,7 @@ func split(s string) []string {
 }
 
 func usage() {
-	fmt.Fprint(os.Stderr, `usage: avora <command> [flags]
-
-Headless device (same data directory as the desktop app; --data-dir overrides):
-  serve                              run the kernel in the foreground
-  pair <url|lmbp://pair?...>         pair a SaaS [--allow m,..|*] [--yes] [--max-concurrency n]
-  scheme add --type ollama|openai|anthropic|codex|grok|antigravity [--id] [--name] [--base-url] [--models]
-             [--api-key-env VAR | --api-key-stdin] [--codex-bin] [--capabilities]
-  scheme list | update <id> [flags] | rm <id> | test <id>
-  status | connections
-  revoke <connection-id>
-  models set <connection-id> <scheme/model,...|*|none>
-  usage | audit                      local usage statistics and audit log
-  (all client commands accept --json and --data-dir)
-
-Other:
-  server [flags]                     LMBP gateway (SaaS side)
-  codex-models [flags]               list models of the local Codex CLI
-  connector [flags]                  legacy single-connection device (own identity file; use serve)
-`)
+	fmt.Fprint(os.Stderr, commandUsage.Text())
 }
 
 // runConnector pairs (first run) and then serves tasks over lmbp using the same core as the desktop app.
@@ -194,20 +177,20 @@ func runConnector(ctx context.Context, remoteURL, pairLink string, yes bool, ide
 		case remoteURL != "":
 			req, err = client.Prepare(ctx, nil, remoteURL)
 		default:
-			return errors.New("first run: -remote-url or -pair-link is required to pair this device")
+			return errors.New(firstRun.Text())
 		}
 		if err != nil {
 			return err
 		}
 		printConsent(req.Consent)
-		if !yes && !confirm("Allow this service to use the models on this computer? [y/N] ") {
+		if !yes && !confirm(consentPrompt.Text()) {
 			return req.Deny()
 		}
 		p, err := req.Approve(ctx, connector.DeviceName())
 		if err != nil {
 			return err
 		}
-		fmt.Printf("\n  pairing code: %s\n  open %s while signed in and confirm\n\n", p.UserCode, p.LinkURL)
+		fmt.Printf(pairingCode.Text(), p.UserCode, p.LinkURL)
 		if id, err = p.Wait(ctx); err != nil {
 			return err
 		}
@@ -217,7 +200,7 @@ func runConnector(ctx context.Context, remoteURL, pairLink string, yes bool, ide
 		if err := client.SaveIdentityFile(identityFile, id); err != nil {
 			return err
 		}
-		log.Printf("paired as %s", id.DeviceID)
+		log.Printf(pairedAs.Text(), id.DeviceID)
 	}
 	cfg.Identity, cfg.RemoteURL = &id, id.RemoteURL
 	c, err := connector.New(cfg)
@@ -229,14 +212,19 @@ func runConnector(ctx context.Context, remoteURL, pairLink string, yes bool, ide
 }
 
 func printConsent(c client.Consent) {
-	fmt.Printf("\n  %s wants to use models on this computer\n", c.SaaS.Name)
-	fmt.Printf("    gateway:     %s (verified signature, key %s)\n    tenant:      %s\n", c.Gateway, c.GatewayKeyID, c.Tenant)
-	for _, kv := range [][2]string{{"homepage", c.SaaS.HomepageURI}, {"privacy", c.SaaS.PolicyURI}, {"terms", c.SaaS.TosURI}, {"logo", c.SaaS.LogoURI}} {
+	fmt.Printf(consentTitle.Text(), c.SaaS.Name)
+	fmt.Printf(consentGateway.Text(), c.Gateway, c.GatewayKeyID, c.Tenant)
+	for _, kv := range [][2]string{
+		{consentHomepage.Text(), c.SaaS.HomepageURI},
+		{consentPrivacy.Text(), c.SaaS.PolicyURI},
+		{consentTerms.Text(), c.SaaS.TosURI},
+		{consentLogo.Text(), c.SaaS.LogoURI},
+	} {
 		if kv[1] != "" {
 			fmt.Printf("    %-12s %s\n", kv[0]+":", kv[1])
 		}
 	}
-	fmt.Printf("    models:      %s\n    scopes:      %s\n\n", strings.Join(c.RequestedModels, ", "), strings.Join(c.RequestedScopes, ", "))
+	fmt.Printf(consentModels.Text(), strings.Join(c.RequestedModels, ", "), strings.Join(c.RequestedScopes, ", "))
 }
 
 func confirm(prompt string) bool {
@@ -250,21 +238,21 @@ func confirm(prompt string) bool {
 // auditCmd prints the local audit log ("audit") or aggregated token usage ("usage").
 func auditCmd(name string, args []string) error {
 	defaultDir, dirErr := native.DefaultDataDir()
-	f := flag.NewFlagSet(name, flag.ExitOnError)
-	dataDir := f.String("data-dir", defaultDir, "Avora data directory (contains audit.db)")
-	db := f.String("audit-db", "", "explicit audit database instead of --data-dir")
-	since := f.Duration("since", 7*24*time.Hour, "only rows newer than this")
-	saas := f.String("saas", "", "filter by SaaS (tenant) id")
-	model := f.String("model", "", "filter by model")
-	group := f.String("group", "saas,model,day", "usage: comma list of saas,model,adapter,day,hour,status,connection")
-	local := f.Bool("local-time", false, "usage: bucket days/hours in local time instead of UTC")
-	limit := f.Int("limit", 50, "audit: max rows")
-	asJSON := f.Bool("json", false, "print JSON")
-	purge := f.Duration("purge-older-than", 0, "audit: delete matching older rows (minimum 1s); --since only if explicitly set")
-	confirmAll := f.Bool("confirm-all", false, "audit: allow purge without --saas or --model")
+	f := i18n.CommandFlags(name, flag.ExitOnError)
+	dataDir := f.String("data-dir", defaultDir, auditDirHelp.Text())
+	db := f.String("audit-db", "", auditFileHelp.Text())
+	since := f.Duration("since", 7*24*time.Hour, sinceHelp.Text())
+	saas := f.String("saas", "", saasHelp.Text())
+	model := f.String("model", "", modelHelp.Text())
+	group := f.String("group", "saas,model,day", groupHelp.Text())
+	local := f.Bool("local-time", false, localHelp.Text())
+	limit := f.Int("limit", 50, limitHelp.Text())
+	asJSON := f.Bool("json", false, jsonHelp.Text())
+	purge := f.Duration("purge-older-than", 0, purgeHelp.Text())
+	confirmAll := f.Bool("confirm-all", false, confirmHelp.Text())
 	_ = f.Parse(args)
 	if f.NArg() != 0 {
-		return fmt.Errorf("unexpected argument %q", f.Arg(0))
+		return fmt.Errorf(unexpectedArg.Text(), f.Arg(0))
 	}
 	var dirSet, dbSet bool
 	set := make(map[string]bool)
@@ -279,27 +267,27 @@ func auditCmd(name string, args []string) error {
 	})
 	if set["purge-older-than"] {
 		if name != "audit" || *purge < time.Second || set["limit"] || set["local-time"] || set["group"] || (set["since"] && *since <= 0) {
-			return errors.New("audit purge requires a positive age >= 1s and does not support --limit, --local-time or --group")
+			return errors.New(purgeOptions.Text())
 		}
 		if (set["saas"] && *saas == "") || (set["model"] && *model == "") || (*saas == "" && *model == "" && !*confirmAll) {
-			return errors.New("specify --saas or --model, or explicitly pass --confirm-all")
+			return errors.New(requireFilter.Text())
 		}
 	} else if set["confirm-all"] {
-		return errors.New("--confirm-all requires --purge-older-than")
+		return errors.New(requirePurge.Text())
 	}
 	if dirSet && dbSet {
-		return errors.New("use either --data-dir or --audit-db")
+		return errors.New(exclusiveAudit.Text())
 	}
 	if !dbSet {
 		if !dirSet && dirErr != nil {
 			return dirErr
 		}
 		if *dataDir == "" {
-			return errors.New("empty --data-dir")
+			return errors.New(emptyDir.Text())
 		}
 		*db = filepath.Join(*dataDir, "audit.db")
 	} else if *db == "" {
-		return errors.New("empty --audit-db")
+		return errors.New(emptyDB.Text())
 	}
 	if filepath.Base(*db) == "audit.db" {
 		if err := native.MigrateDefaultDataDir(filepath.Dir(*db)); err != nil {
@@ -326,7 +314,7 @@ func auditCmd(name string, args []string) error {
 		if *asJSON {
 			return enc.Encode(map[string]int64{"removed": n})
 		}
-		_, err = fmt.Fprintf(stdout, "removed %d rows\n", n)
+		_, err = fmt.Fprintf(stdout, removedRows.Text(), n)
 		return err
 	}
 	flt.Since, flt.Limit = now.Add(-*since), *limit
@@ -340,9 +328,10 @@ func auditCmd(name string, args []string) error {
 			return enc.Encode(rows)
 		}
 		w := tabwriter.NewWriter(stdout, 0, 2, 2, ' ', 0)
-		fmt.Fprintln(w, "TIME\tSAAS\tMODEL\tSTATUS\tERROR\tPROMPT\tCOMPL\tLATENCY")
+		fmt.Fprintln(w, auditColumns.Text())
 		for _, r := range rows {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%d\t%dms\n", r.At.Local().Format("2006-01-02 15:04:05"), r.Tenant, r.Model, r.Status, r.ErrorCode, r.PromptTokens, r.CompletionTokens, r.LatencyMS)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%d\t%dms\n", r.At.Local().Format("2006-01-02 15:04:05"), r.Tenant, r.Model,
+				r.Status, r.ErrorCode, r.PromptTokens, r.CompletionTokens, r.LatencyMS)
 		}
 		return w.Flush()
 	}
@@ -367,7 +356,7 @@ func printUsage(dims []string, buckets []audit.Bucket) error {
 		if !seen[col] {
 			cols = append(cols, col)
 			seen[col] = true
-			fmt.Fprintf(w, "%s\t", strings.ToUpper(col))
+			fmt.Fprintf(w, "%s\t", columnLabel(col))
 		}
 	}
 	for _, d := range dims {
@@ -377,7 +366,7 @@ func printUsage(dims []string, buckets []audit.Bucket) error {
 		add("gateway")
 		add(audit.BySaaS)
 	}
-	fmt.Fprintln(w, "REQUESTS\tERRORS\tPROMPT\tCOMPLETION\tTOTAL\tAVG LATENCY")
+	fmt.Fprintln(w, usageColumns.Text())
 	for _, x := range buckets {
 		fields := map[string]string{
 			audit.BySaaS: x.SaaS, "gateway": x.Gateway, audit.ByConn: x.Connection,

@@ -12,6 +12,18 @@ import (
 )
 
 func TestAuditDirectoryAndUsageLabels(t *testing.T) {
+	for _, tc := range []struct{ lang, header string }{
+		{"zh", "连接 状态 方案 模型 网关 SaaS 请求数"},
+		{"en", "CONNECTION STATUS ADAPTER MODEL GATEWAY SAAS REQUESTS"},
+	} {
+		t.Run(tc.lang, func(t *testing.T) {
+			t.Setenv("AVORA_LANG", tc.lang)
+			checkUsageLabels(t, tc.header)
+		})
+	}
+}
+
+func checkUsageLabels(t *testing.T, header string) {
 	dir := t.TempDir()
 	db := filepath.Join(dir, "audit.db")
 	l, err := audit.Open(db)
@@ -48,7 +60,7 @@ func TestAuditDirectoryAndUsageLabels(t *testing.T) {
 			if len(rows) != 3 {
 				t.Fatalf("expected one row per gateway: %s", text)
 			}
-			for i, want := range []string{"CONNECTION STATUS ADAPTER MODEL GATEWAY SAAS REQUESTS", "same ok scheme1 model1 https://a.example tenant1 1", "same ok scheme1 model1 https://b.example tenant1 1"} {
+			for i, want := range []string{header, "same ok scheme1 model1 https://a.example tenant1 1", "same ok scheme1 model1 https://b.example tenant1 1"} {
 				if !strings.HasPrefix(strings.Join(strings.Fields(rows[i]), " "), want) {
 					t.Errorf("%q missing %q", rows[i], want)
 				}

@@ -95,6 +95,8 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 }
 
 func TestHeadlessEndToEnd(t *testing.T) {
+	// This transcript verifies the English CLI regardless of the build host.
+	t.Setenv("AVORA_LANG", "en")
 	if testing.Short() {
 		t.Skip("e2e builds binaries and runs a mock gateway")
 	}

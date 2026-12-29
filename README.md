@@ -14,6 +14,8 @@ API 密钥与订阅凭据始终留在本机，本机无需开放端口，SaaS �
 
 桌面端启动时跟随系统语言：中文环境显示简体中文，其他语言默认显示英文。如需指定语言，启动前设置 `AVORA_LANG=zh` 或 `AVORA_LANG=en`，完全退出托盘应用后重新启动即可。
 
+`avora` 和 `lmbp-conformance` 的命令帮助与应用提示按 `AVORA_LANG`、`LC_ALL`、`LC_MESSAGES`、`LANG` 的顺序选择语言。`-list-lang zh|en` 单独控制协议检查清单的语言。命令名、参数、JSON 字段和模型原文不翻译。
+
 1. **安装**：从 [Releases](https://github.com/tyro668/avora/releases) 下载对应安装包（macOS `.dmg` / Windows `setup.exe`）。首次打开如遇未签名拦截，见 [未签名构建处理方式](docs/release.md#未签名构建的注意事项)。
 2. **添加方案**：点击「添加方案」，选择模型服务并填写配置，点击「测试连接」通过后保存。
    - **ChatGPT 订阅**：先在本机安装 Codex CLI，点击「连接订阅」并在浏览器中登录 ChatGPT。

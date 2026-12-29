@@ -28,6 +28,7 @@ import (
 	"github.com/tyro668/avora/internal/backend/builtin"
 	"github.com/tyro668/avora/internal/connector"
 	"github.com/tyro668/avora/internal/control"
+	"github.com/tyro668/avora/internal/i18n"
 	"github.com/tyro668/avora/internal/native"
 )
 
@@ -61,11 +62,11 @@ type common struct {
 }
 
 func newFlags(name string) (*flag.FlagSet, common) {
-	f := flag.NewFlagSet(name, flag.ContinueOnError)
+	f := i18n.CommandFlags(name, flag.ContinueOnError)
 	f.SetOutput(os.Stderr)
 	return f, common{
-		dataDir: f.String("data-dir", defaultDataDir(), "data directory (the desktop app's by default)"),
-		json:    f.Bool("json", false, "print the kernel's JSON reply"),
+		dataDir: f.String("data-dir", defaultDataDir(), dataDirHelp.Text()),
+		json:    f.Bool("json", false, replyHelp.Text()),
 	}
 }
 
@@ -118,14 +119,14 @@ func printJSON(v json.RawMessage) error {
 
 func serveCmd(args []string) error {
 	f, c := newFlags("serve")
-	quiet := f.Bool("quiet", false, "do not log connection state changes")
+	quiet := f.Bool("quiet", false, quietHelp.Text())
 	if pos, err := parse(f, args); err != nil {
 		return err
 	} else if len(pos) > 0 {
-		return fmt.Errorf("serve takes no arguments (got %q)", pos[0])
+		return fmt.Errorf(serveNoArgs.Text(), pos[0])
 	}
 	if *c.json {
-		return errors.New("serve does not support --json")
+		return errors.New(serveNoJSON.Text())
 	}
 	dir, err := filepath.Abs(*c.dataDir)
 	if err != nil {
@@ -133,20 +134,20 @@ func serveCmd(args []string) error {
 	}
 	dir, err = control.PrepareDir(dir)
 	if err != nil {
-		return fmt.Errorf("control channel: %w", err)
+		return fmt.Errorf(controlError.Text(), err)
 	}
 	if _, err := envelope(native.Start(mustJSON(map[string]any{"data_dir": dir}))); err != nil {
-		return fmt.Errorf("start kernel: %w", err)
+		return fmt.Errorf(kernelError.Text(), err)
 	}
 	stop := func() { _, _ = envelope(native.Call(`{"action":"stop"}`)) }
 	l, err := control.Listen(dir)
 	if err != nil {
 		stop()
-		return fmt.Errorf("control channel: %w", err)
+		return fmt.Errorf(controlError.Text(), err)
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	log.Printf("avora serve: data dir %s, control %s", dir, control.Address(dir))
+	log.Printf(serveStart.Text(), dir, control.Address(dir))
 	done := make(chan error, 1)
 	go func() { done <- control.Serve(ctx, l, native.Call) }()
 	if !*quiet {
@@ -159,7 +160,7 @@ func serveCmd(args []string) error {
 	}
 	cancel()
 	stop()
-	log.Printf("avora serve: stopped")
+	log.Printf(serveStop.Text())
 	return err
 }
 
@@ -176,18 +177,18 @@ func watch(ctx context.Context) {
 			seen := map[string]bool{}
 			for _, cn := range s.Connections {
 				seen[cn.ID] = true
-				line := cn.label()
+				line := stateLabel(cn.label())
 				if cn.LastError != "" && !cn.Connected {
-					line += " (" + cn.LastError + ")"
+					line += " (" + diagnostic(cn.LastError) + ")"
 				}
 				if last[cn.ID] != line {
-					log.Printf("connection %s %s: %s", cn.ID, cn.SaaSName, line)
+					log.Printf(connChange.Text(), cn.ID, cn.SaaSName, line)
 					last[cn.ID] = line
 				}
 			}
 			for id := range last {
 				if !seen[id] {
-					log.Printf("connection %s: removed", id)
+					log.Printf(connRemoved.Text(), id)
 					delete(last, id)
 				}
 			}
@@ -263,7 +264,7 @@ func statusCmd(args []string) error {
 	if pos, err := parse(f, args); err != nil {
 		return err
 	} else if len(pos) > 0 {
-		return fmt.Errorf("status takes no arguments (got %q)", pos[0])
+		return fmt.Errorf(statusNoArgs.Text(), pos[0])
 	}
 	raw, err := call(c, map[string]any{"action": "status"})
 	if err != nil {
@@ -296,15 +297,15 @@ func statusCmd(args []string) error {
 			healthy++
 		}
 	}
-	fmt.Fprintf(stdout, "kernel:       running (data dir %s)\n", *c.dataDir)
-	fmt.Fprintf(stdout, "connections:  %d (%d online)\n", len(s.Connections), online)
-	fmt.Fprintf(stdout, "schemes:      %d (%d healthy)\n", len(al.Adapters), healthy)
+	fmt.Fprintf(stdout, kernelLine.Text(), *c.dataDir)
+	fmt.Fprintf(stdout, connLine.Text(), len(s.Connections), online)
+	fmt.Fprintf(stdout, schemeLine.Text(), len(al.Adapters), healthy)
 	if s.PairingState == "consent" || s.PairingState == "approving" || s.PairingState == "pending" {
-		fmt.Fprintf(stdout, "pairing:      %s\n", s.PairingState)
+		fmt.Fprintf(stdout, pairStateLine.Text(), stateLabel(s.PairingState))
 	}
 	for _, w := range []string{s.Warning, s.StorageWarn} {
 		if w != "" {
-			fmt.Fprintf(stdout, "warning:      %s\n", w)
+			fmt.Fprintf(stdout, warningLine.Text(), diagnostic(w))
 		}
 	}
 	if len(s.Connections) > 0 {
@@ -316,13 +317,13 @@ func statusCmd(args []string) error {
 
 func printConns(cs []connView) {
 	w := tabwriter.NewWriter(stdout, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tSAAS\tSTATUS\tTASKS\tMODELS\tURL")
+	fmt.Fprintln(w, connColumns.Text())
 	for _, c := range cs {
 		models := strings.Join(c.Allow, ",")
 		if models == "" {
-			models = "(none)"
+			models = noneLabel.Text()
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\n", c.ID, c.SaaSName, c.label(), c.RunningTasks, models, c.DisplayURL)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\n", c.ID, c.SaaSName, stateLabel(c.label()), c.RunningTasks, models, c.DisplayURL)
 	}
 	_ = w.Flush()
 }
@@ -332,7 +333,7 @@ func connectionsCmd(args []string) error {
 	if pos, err := parse(f, args); err != nil {
 		return err
 	} else if len(pos) > 0 {
-		return fmt.Errorf("connections takes no arguments (got %q)", pos[0])
+		return fmt.Errorf(connNoArgs.Text(), pos[0])
 	}
 	raw, err := call(c, map[string]any{"action": "connections_list"})
 	if err != nil {
@@ -346,7 +347,7 @@ func connectionsCmd(args []string) error {
 		return err
 	}
 	if len(s.Connections) == 0 {
-		fmt.Fprintln(stdout, "no connections (pair one with: avora pair <url>)")
+		fmt.Fprintln(stdout, noConnections.Text())
 		return nil
 	}
 	printConns(s.Connections)
@@ -362,7 +363,7 @@ func revokeCmd(args []string) error {
 		return err
 	}
 	if len(pos) != 1 {
-		return errors.New("usage: avora revoke <connection-id>")
+		return errors.New(revokeUsage.Text())
 	}
 	raw, err := call(c, map[string]any{"action": "connection_revoke", "connection_id": pos[0]})
 	if err != nil {
@@ -371,19 +372,19 @@ func revokeCmd(args []string) error {
 	if *c.json {
 		return printJSON(raw)
 	}
-	fmt.Fprintf(stdout, "revoked %s (device keys deleted; pair again to reconnect)\n", pos[0])
+	fmt.Fprintf(stdout, revokedLine.Text(), pos[0])
 	var w struct {
 		Warning string `json:"warning"`
 	}
 	if json.Unmarshal(raw, &w) == nil && w.Warning != "" {
-		fmt.Fprintf(stdout, "warning: %s\n", w.Warning)
+		fmt.Fprintf(stdout, warningText.Text(), diagnostic(w.Warning))
 	}
 	return nil
 }
 
 func modelsCmd(args []string) error {
 	if len(args) == 0 || args[0] != "set" {
-		return errors.New("usage: avora models set <connection-id> <scheme/model,...|*|none>")
+		return errors.New(modelsUsage.Text())
 	}
 	f, c := newFlags("models set")
 	pos, err := parse(f, args[1:])
@@ -391,7 +392,7 @@ func modelsCmd(args []string) error {
 		return err
 	}
 	if len(pos) != 2 {
-		return errors.New("usage: avora models set <connection-id> <scheme/model,...|*|none>")
+		return errors.New(modelsUsage.Text())
 	}
 	allow := []string{}
 	if pos[1] != "none" {
@@ -405,9 +406,9 @@ func modelsCmd(args []string) error {
 		return printJSON(raw)
 	}
 	if len(allow) == 0 {
-		fmt.Fprintf(stdout, "%s: no models allowed\n", pos[0])
+		fmt.Fprintf(stdout, deniedModels.Text(), pos[0])
 	} else {
-		fmt.Fprintf(stdout, "%s: allowed %s\n", pos[0], strings.Join(allow, ","))
+		fmt.Fprintf(stdout, allowedModels.Text(), pos[0], strings.Join(allow, ","))
 	}
 	return nil
 }
@@ -416,16 +417,16 @@ func modelsCmd(args []string) error {
 
 func pairCmd(args []string) error {
 	f, c := newFlags("pair")
-	allowFlag := f.String("allow", "", "models this SaaS may use: scheme/model,... or * (asked interactively if omitted)")
-	yes := f.Bool("yes", false, "approve the consent without prompting (automation)")
-	conc := f.Int("max-concurrency", 0, "tasks served in parallel for this SaaS (0 = default)")
-	timeout := f.Duration("timeout", 15*time.Minute, "give up waiting for the SaaS-side confirmation after this")
+	allowFlag := f.String("allow", "", allowHelp.Text())
+	yes := f.Bool("yes", false, yesHelp.Text())
+	conc := f.Int("max-concurrency", 0, concurrencyHelp.Text())
+	timeout := f.Duration("timeout", 15*time.Minute, waitHelp.Text())
 	pos, err := parse(f, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 1 {
-		return errors.New("usage: avora pair <https://saas.example | lmbp://pair?...> [--allow ...] [--yes]")
+		return errors.New(pairUsage.Text())
 	}
 	target := pos[0]
 	req := map[string]any{"action": "pair_prepare"}
@@ -435,7 +436,7 @@ func pairCmd(args []string) error {
 	case strings.HasPrefix(target, "https://") || strings.HasPrefix(target, "http://"):
 		req["remote_url"] = target
 	default:
-		return fmt.Errorf("unsupported pairing target %q: use an https:// SaaS URL or an lmbp://pair link", target)
+		return fmt.Errorf(invalidTarget.Text(), target)
 	}
 	// Never keep a socket across a human prompt. The pair ID, not the
 	// connection, identifies the pending consent. Do not retry mutations.
@@ -452,20 +453,20 @@ func pairCmd(args []string) error {
 		return err
 	}
 	if prep.PairID == "" {
-		return errors.New("pair_prepare returned no pair ID")
+		return errors.New(missingPairID.Text())
 	}
 	in := bufio.NewReader(stdin)
 	if !*c.json {
 		prep.Consent.print()
-		fmt.Fprintf(stdout, "Local models:    %s\n", orNone(prep.Available))
+		fmt.Fprintf(stdout, localModels.Text(), orNone(prep.Available))
 	}
-	if !*yes && !confirmFrom(in, "Approve this SaaS? [y/N] ") {
+	if !*yes && !confirmFrom(in, approvePrompt.Text()) {
 		_, _ = call(c, map[string]any{"action": "pair_deny", "pair_id": prep.PairID})
-		return errors.New("pairing denied")
+		return errors.New(pairDenied.Text())
 	}
 	allowS := *allowFlag
 	if allowS == "" && !*yes {
-		fmt.Fprint(stdout, "Models to allow (comma separated, * for all, empty for none): ")
+		fmt.Fprint(stdout, modelsPrompt.Text())
 		line, _ := in.ReadString('\n')
 		allowS = strings.TrimSpace(line)
 	}
@@ -486,11 +487,11 @@ func pairCmd(args []string) error {
 	if *c.json {
 		_ = printJSON(ap)
 	} else {
-		fmt.Fprintf(stdout, "\nConfirm on the SaaS side:\n  code: %s\n", code.UserCode)
+		fmt.Fprintf(stdout, confirmCode.Text(), code.UserCode)
 		if code.LinkURL != "" {
-			fmt.Fprintf(stdout, "  link: %s\n", code.LinkURL)
+			fmt.Fprintf(stdout, confirmURL.Text(), code.LinkURL)
 		}
-		fmt.Fprintln(stdout, "Waiting for confirmation (Ctrl-C cancels)...")
+		fmt.Fprintln(stdout, confirmWait.Text())
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -512,18 +513,18 @@ func pairCmd(args []string) error {
 			if *c.json {
 				return printJSON(st)
 			}
-			fmt.Fprintf(stdout, "paired: connection %s (%s)\n", ps.ConnectionID, prep.Consent.SaaS.Name)
+			fmt.Fprintf(stdout, pairedLine.Text(), ps.ConnectionID, prep.Consent.SaaS.Name)
 			return nil
 		case "failed", "denied", "cancelled", "idle":
 			if ps.Error == "" {
 				ps.Error = ps.State
 			}
-			return fmt.Errorf("pairing %s: %s", ps.State, ps.Error)
+			return fmt.Errorf(pairFailure.Text(), stateLabel(ps.State), diagnostic(ps.Error))
 		}
 		select {
 		case <-ctx.Done():
 			_, _ = call(c, map[string]any{"action": "pair_cancel", "pair_id": prep.PairID})
-			return errors.New("pairing cancelled")
+			return errors.New(pairCancelled.Text())
 		case <-time.After(time.Second):
 		}
 	}
@@ -554,22 +555,22 @@ func cleanTerm(s string) string {
 }
 
 func (c clientConsent) print() {
-	fmt.Fprintf(stdout, "SaaS:            %s\n", cleanTerm(c.SaaS.Name))
+	fmt.Fprintf(stdout, consentName.Text(), cleanTerm(c.SaaS.Name))
 	if c.SaaS.HomepageURI != "" {
-		fmt.Fprintf(stdout, "Homepage:        %s\n", cleanTerm(c.SaaS.HomepageURI))
+		fmt.Fprintf(stdout, homepageLine.Text(), cleanTerm(c.SaaS.HomepageURI))
 	}
-	fmt.Fprintf(stdout, "Gateway:         %s (tenant %s)\n", cleanTerm(c.Gateway), cleanTerm(c.Tenant))
-	fmt.Fprintf(stdout, "Signed metadata: %v\n", c.Verified)
+	fmt.Fprintf(stdout, gatewayLine.Text(), cleanTerm(c.Gateway), cleanTerm(c.Tenant))
+	fmt.Fprintf(stdout, signedLine.Text(), c.Verified)
 	cleaned := make([]string, len(c.RequestedModels))
 	for i, m := range c.RequestedModels {
 		cleaned[i] = cleanTerm(m)
 	}
-	fmt.Fprintf(stdout, "Requests models: %s\n", orNone(cleaned))
+	fmt.Fprintf(stdout, requestedLine.Text(), orNone(cleaned))
 }
 
 func orNone(s []string) string {
 	if len(s) == 0 {
-		return "(none)"
+		return noneLabel.Text()
 	}
 	return strings.Join(s, ", ")
 }
@@ -612,7 +613,7 @@ func schemeType(t string) (backend.Definition, error) {
 	if d, ok := backends.Find(t); ok {
 		return d, nil
 	}
-	return backend.Definition{}, fmt.Errorf("unsupported scheme type %q (%s)", t, typeNames())
+	return backend.Definition{}, fmt.Errorf(unknownType.Text(), t, typeNames())
 }
 
 // rejectKeyArgs refuses an API key on the command line (visible in ps and
@@ -621,7 +622,7 @@ func rejectKeyArgs(args []string) error {
 	for _, a := range args {
 		n := strings.TrimLeft(a, "-")
 		if strings.HasPrefix(a, "-") && (n == "api-key" || strings.HasPrefix(n, "api-key=") || n == "key" || strings.HasPrefix(n, "key=")) {
-			return errors.New("API keys are never accepted as arguments: use --api-key-env VAR or --api-key-stdin")
+			return errors.New(rejectKeys.Text())
 		}
 	}
 	return nil
@@ -635,46 +636,46 @@ type schemeFlags struct {
 
 func addSchemeFlags(f *flag.FlagSet, add bool) schemeFlags {
 	s := schemeFlags{
-		id:         f.String("id", "", "scheme ID (letters, digits, - or _; default derived from --type)"),
-		name:       f.String("name", "", fmt.Sprintf("display name (at most %d bytes; default from the first model)", connector.MaxSchemeNameBytes)),
-		baseURL:    f.String("base-url", "", "API base URL (HTTP scheme types)"),
-		models:     f.String("models", "", "comma separated model IDs"),
-		executable: f.String("executable", "", "CLI executable path (default: the CLI's command on PATH)"),
-		codexBin:   f.String("codex-bin", "", "Codex CLI executable (codex)"),
-		caps:       f.String("capabilities", "", "comma separated capability flags: tools,vision,audio"),
-		keyEnv:     f.String("api-key-env", "", "read the API key from this environment variable"),
-		keyStdin:   f.Bool("api-key-stdin", false, "read the API key from the first line of stdin"),
-		provider:   f.String("provider", "", "provider label (optional)"),
-		effort:     f.String("reasoning-effort", "", "reasoning effort, model-dependent: "+effortHelp()),
-		conc:       f.Int("concurrency", 0, "parallel tasks on this scheme"),
-		ctxWin:     f.Int("context-window", 0, "context window tokens (HTTP backends; checked before execution by estimate)"),
-		maxOut:     f.Int("max-output-tokens", 0, "maximum output tokens (HTTP backends and grok)"),
-		def:        f.Bool("default", false, "make this the default scheme"),
+		id:         f.String("id", "", idHelp.Text()),
+		name:       f.String("name", "", fmt.Sprintf(nameHelp.Text(), connector.MaxSchemeNameBytes)),
+		baseURL:    f.String("base-url", "", baseURLHelp.Text()),
+		models:     f.String("models", "", modelIDsHelp.Text()),
+		executable: f.String("executable", "", executableHelp.Text()),
+		codexBin:   f.String("codex-bin", "", codexBinHelp.Text()),
+		caps:       f.String("capabilities", "", capabilitiesHelp.Text()),
+		keyEnv:     f.String("api-key-env", "", envHelp.Text()),
+		keyStdin:   f.Bool("api-key-stdin", false, stdinHelp.Text()),
+		provider:   f.String("provider", "", providerHelp.Text()),
+		effort:     f.String("reasoning-effort", "", effortHint.Text()+effortHelp()),
+		conc:       f.Int("concurrency", 0, schemeParallelHelp.Text()),
+		ctxWin:     f.Int("context-window", 0, contextHelp.Text()),
+		maxOut:     f.Int("max-output-tokens", 0, outputHelp.Text()),
+		def:        f.Bool("default", false, defaultHelp.Text()),
 	}
 	if add {
-		s.typ = f.String("type", "", typeNames()+" (required)")
+		s.typ = f.String("type", "", typeNames()+requiredHelp.Text())
 	} else {
-		s.enable = f.Bool("enable", false, "enable the scheme")
-		s.disable = f.Bool("disable", false, "disable the scheme")
+		s.enable = f.Bool("enable", false, enableHelp.Text())
+		s.disable = f.Bool("disable", false, disableHelp.Text())
 	}
 	return s
 }
 
 func (s schemeFlags) apiKey() (string, bool, error) {
 	if *s.keyEnv != "" && *s.keyStdin {
-		return "", false, errors.New("use either --api-key-env or --api-key-stdin")
+		return "", false, errors.New(exclusiveKeys.Text())
 	}
 	if *s.keyEnv != "" {
 		v, ok := os.LookupEnv(*s.keyEnv)
 		if !ok || v == "" {
-			return "", false, fmt.Errorf("environment variable %s is not set", *s.keyEnv)
+			return "", false, fmt.Errorf(missingEnv.Text(), *s.keyEnv)
 		}
 		return v, true, nil
 	}
 	if *s.keyStdin {
 		line, err := bufio.NewReader(stdin).ReadString('\n')
 		if err != nil && line == "" {
-			return "", false, errors.New("no API key on stdin")
+			return "", false, errors.New(emptyKey.Text())
 		}
 		return strings.TrimSpace(line), true, nil
 	}
@@ -683,17 +684,17 @@ func (s schemeFlags) apiKey() (string, bool, error) {
 
 func checkName(n string) error {
 	if len(strings.TrimSpace(n)) > connector.MaxSchemeNameBytes {
-		return fmt.Errorf("scheme name is %d bytes; the maximum is %d", len(strings.TrimSpace(n)), connector.MaxSchemeNameBytes)
+		return fmt.Errorf(longName.Text(), len(strings.TrimSpace(n)), connector.MaxSchemeNameBytes)
 	}
 	if !utf8.ValidString(n) {
-		return errors.New("scheme name is not valid UTF-8")
+		return errors.New(invalidName.Text())
 	}
 	return nil
 }
 
 func schemeCmd(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: avora scheme add|list|update|rm|test ...")
+		return errors.New(schemeUsage.Text())
 	}
 	sub, rest := args[0], args[1:]
 	if err := rejectKeyArgs(rest); err != nil {
@@ -711,7 +712,7 @@ func schemeCmd(args []string) error {
 	case "test":
 		return schemeTest(rest)
 	}
-	return fmt.Errorf("unsupported scheme subcommand %q (add, list, update, rm, test)", sub)
+	return fmt.Errorf(badSubcommand.Text(), sub)
 }
 
 func listAdapters(c common) ([]connector.AdapterView, error) {
@@ -732,7 +733,7 @@ func schemeAdd(args []string) error {
 	if pos, err := parse(f, args); err != nil {
 		return err
 	} else if len(pos) > 0 {
-		return fmt.Errorf("unexpected argument %q", pos[0])
+		return fmt.Errorf(unexpectedArg.Text(), pos[0])
 	}
 	d, err := schemeType(*s.typ)
 	if err != nil {
@@ -750,10 +751,10 @@ func schemeAdd(args []string) error {
 		return err
 	}
 	if d.NeedsAPIKey && !hasKey {
-		return errors.New("this scheme type needs an API key: --api-key-env VAR or --api-key-stdin")
+		return errors.New(needsKey.Text())
 	}
 	if !d.NeedsAPIKey && hasKey {
-		return fmt.Errorf("%s schemes do not take an API key", *s.typ)
+		return fmt.Errorf(noKeyType.Text(), *s.typ)
 	}
 	a.APIKey = key
 	if a.BaseURL == "" {
@@ -769,7 +770,7 @@ func schemeAdd(args []string) error {
 	}
 	var v connector.AdapterView
 	_ = json.Unmarshal(raw, &v)
-	fmt.Fprintf(stdout, "added scheme %s (%s, %s): models %s\n", v.ID, v.Name, v.Type, strings.Join(v.Models, ","))
+	fmt.Fprintf(stdout, addedLine.Text(), v.ID, v.Name, v.Type, strings.Join(v.Models, ","))
 	return nil
 }
 
@@ -778,7 +779,7 @@ func schemeList(args []string) error {
 	if pos, err := parse(f, args); err != nil {
 		return err
 	} else if len(pos) > 0 {
-		return fmt.Errorf("unexpected argument %q", pos[0])
+		return fmt.Errorf(unexpectedArg.Text(), pos[0])
 	}
 	if *c.json {
 		raw, err := call(c, map[string]any{"action": "list_adapters"})
@@ -792,12 +793,12 @@ func schemeList(args []string) error {
 		return err
 	}
 	if len(as) == 0 {
-		fmt.Fprintln(stdout, "no schemes (add one with: avora scheme add --type ...)")
+		fmt.Fprintln(stdout, noSchemes.Text())
 		return nil
 	}
 	sort.Slice(as, func(i, j int) bool { return as[i].ID < as[j].ID })
 	w := tabwriter.NewWriter(stdout, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tNAME\tTYPE\tMODELS\tENABLED\tHEALTH")
+	fmt.Fprintln(w, schemeColumns.Text())
 	for _, a := range as {
 		h := a.Health
 		if h == "" {
@@ -810,7 +811,7 @@ func schemeList(args []string) error {
 		if a.IsDefault {
 			id += "*"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%v\t%s\n", id, a.Name, a.Type, strings.Join(a.Models, ","), a.Enabled, h)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%v\t%s\n", id, a.Name, a.Type, strings.Join(a.Models, ","), a.Enabled, stateLabel(h))
 	}
 	return w.Flush()
 }
@@ -823,13 +824,13 @@ func schemeUpdate(args []string) error {
 		return err
 	}
 	if len(pos) != 1 {
-		return errors.New("usage: avora scheme update <id> [--name ...] [--models ...] ...")
+		return errors.New(updateUsage.Text())
 	}
 	set := map[string]bool{}
 	f.Visit(func(fl *flag.Flag) { set[fl.Name] = true })
 	patch := map[string]any{"id": pos[0]}
 	if set["id"] {
-		return errors.New("a scheme ID cannot be changed; add a new scheme and remove the old one")
+		return errors.New(immutableID.Text())
 	}
 	if set["name"] {
 		if err := checkName(*s.name); err != nil {
@@ -856,7 +857,7 @@ func schemeUpdate(args []string) error {
 		}
 	}
 	if *s.enable && *s.disable {
-		return errors.New("use either --enable or --disable")
+		return errors.New(exclusiveEnable.Text())
 	}
 	if *s.enable || *s.disable {
 		patch["enabled"] = *s.enable
@@ -872,7 +873,7 @@ func schemeUpdate(args []string) error {
 		patch["api_key"] = key
 	}
 	if len(patch) == 1 {
-		return errors.New("nothing to update")
+		return errors.New(noUpdates.Text())
 	}
 	raw, err := call(c, map[string]any{"action": "update_adapter", "adapter": patch})
 	if err != nil {
@@ -883,7 +884,7 @@ func schemeUpdate(args []string) error {
 	}
 	var v connector.AdapterView
 	_ = json.Unmarshal(raw, &v)
-	fmt.Fprintf(stdout, "updated scheme %s (%s): models %s, enabled %v\n", v.ID, v.Name, strings.Join(v.Models, ","), v.Enabled)
+	fmt.Fprintf(stdout, updatedLine.Text(), v.ID, v.Name, strings.Join(v.Models, ","), v.Enabled)
 	return nil
 }
 
@@ -894,7 +895,7 @@ func schemeRm(args []string) error {
 		return err
 	}
 	if len(pos) != 1 {
-		return errors.New("usage: avora scheme rm <id>")
+		return errors.New(removeUsage.Text())
 	}
 	raw, err := call(c, map[string]any{"action": "delete_adapter", "id": pos[0]})
 	if err != nil {
@@ -903,7 +904,7 @@ func schemeRm(args []string) error {
 	if *c.json {
 		return printJSON(raw)
 	}
-	fmt.Fprintf(stdout, "removed scheme %s\n", pos[0])
+	fmt.Fprintf(stdout, removedLine.Text(), pos[0])
 	return nil
 }
 
@@ -914,7 +915,7 @@ func schemeTest(args []string) error {
 		return err
 	}
 	if len(pos) != 1 {
-		return errors.New("usage: avora scheme test <id>")
+		return errors.New(testUsage.Text())
 	}
 	as, err := listAdapters(c)
 	if err != nil {
@@ -927,10 +928,10 @@ func schemeTest(args []string) error {
 		}
 	}
 	if a == nil {
-		return fmt.Errorf("scheme %q not found", pos[0])
+		return fmt.Errorf(missingScheme.Text(), pos[0])
 	}
 	if a.HealthError != "" && a.Health == "unavailable" && strings.HasPrefix(a.HealthError, "invalid configuration") {
-		return fmt.Errorf("scheme %s cannot be tested: %s (fix it with scheme update)", a.ID, a.HealthError)
+		return fmt.Errorf(cannotTest.Text(), a.ID, a.HealthError)
 	}
 	cfg := connector.AdapterConfig{ID: a.ID, Type: a.Type, Name: a.Name, Provider: a.Provider, BaseURL: a.BaseURL, CodexBin: a.CodexBin, Executable: a.Executable,
 		Models: a.Models, ContextWindow: a.ContextWindow, MaxOutputTokens: a.MaxOutputTokens, ReasoningEffort: a.ReasoningEffort,
@@ -948,13 +949,13 @@ func schemeTest(args []string) error {
 			return err
 		}
 	} else {
-		fmt.Fprintf(stdout, "%s: health %s, auth %s, models %s\n", a.ID, h.Health, h.AuthState, orNone(h.Models))
+		fmt.Fprintf(stdout, healthLine.Text(), a.ID, stateLabel(h.Health), stateLabel(h.AuthState), orNone(h.Models))
 		if h.Error != "" {
-			fmt.Fprintf(stdout, "error: %s\n", h.Error)
+			fmt.Fprintf(stdout, healthError.Text(), diagnostic(h.Error))
 		}
 	}
 	if h.Health != "ready" {
-		return errors.New("scheme test failed")
+		return errors.New(testFailed.Text())
 	}
 	return nil
 }

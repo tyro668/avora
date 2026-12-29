@@ -455,7 +455,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
       await updateAdapterAsync(body);
       await widget.onChanged();
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
+      if (mounted) setState(() => error = schemeHint(e));
     }
   }
 
@@ -497,7 +497,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
       dirty = false;
       await widget.onChanged();
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
+      if (mounted) setState(() => error = schemeHint(e));
     }
   }
 
@@ -547,7 +547,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
             false,
             sw.elapsedMilliseconds,
             DateTime.now(),
-            '$e',
+            schemeHint(e),
             const [],
           ),
         );
@@ -571,11 +571,9 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
                     models.length,
                     models.join(l10n.listSeparator),
                   ))
-          : (r['error'] is String && (r['error'] as String).isNotEmpty
-                ? r['error'] as String
-                : r['auth_state'] == 'required'
+          : (r['auth_state'] == 'required'
                 ? l10n.signInRequired
-                : l10n.checkSetup),
+                : schemeHint(r['error'] ?? '')),
       models,
       limits: (r['limits'] as Map?)?.cast<String, dynamic>() ?? const {},
     );
@@ -643,7 +641,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
       await updateAdapterAsync(body);
       await widget.onChanged();
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
+      if (mounted) setState(() => error = schemeHint(e));
     }
   }
 
@@ -724,7 +722,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
       });
     } catch (e) {
       if (mounted && provider == requestedProvider && selectedID == requestedID)
-        setState(() => error = l10n.fetchModelsFailed(e));
+        setState(() => error = l10n.fetchModelsFailed(schemeHint(e)));
     } finally {
       if (mounted) setState(() => fetchingModels = false);
     }
@@ -788,7 +786,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
             codexModels = [];
           } else {
             providerModels = [];
-            error = l10n.fetchModelsFailed(e);
+            error = l10n.fetchModelsFailed(schemeHint(e));
           }
         });
       }
@@ -849,7 +847,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
         (_) => checkLogin(),
       );
     } catch (e) {
-      if (mounted) setState(() => error = l10n.loginStartError(e));
+      if (mounted) setState(() => error = l10n.loginStartError(schemeHint(e)));
     } finally {
       if (mounted) setState(() => working = false);
     }
@@ -871,7 +869,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => error = l10n.loginCheckError(e));
+      if (mounted) setState(() => error = l10n.loginCheckError(schemeHint(e)));
     } finally {
       checkingCodex = false;
     }
@@ -913,7 +911,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
           _phase = null;
         });
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
+      if (mounted) setState(() => error = schemeHint(e));
     } finally {
       if (mounted) setState(() => working = false);
     }
@@ -1010,7 +1008,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
             false,
             sw.elapsedMilliseconds,
             DateTime.now(),
-            '$e',
+            schemeHint(e),
             const [],
           );
         });
@@ -1049,9 +1047,9 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
     } catch (e) {
       if (mounted && selectedID == draftID) {
         setState(
-          () => error = '$e'.contains('scheme name already exists')
+          () => error = cleanError(e).contains('scheme name already exists')
               ? l10n.nameTaken
-              : l10n.saveFailed(e),
+              : l10n.saveFailed(schemeHint(e)),
         );
       }
     } finally {
@@ -2585,7 +2583,7 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
               AppAlert(
                 tone: Tone.danger,
                 title: l10n.unavailableReason,
-                message: scheme['health_error'] as String,
+                message: schemeHint(scheme['health_error'] as String),
               ),
             ],
             const SizedBox(height: 14),

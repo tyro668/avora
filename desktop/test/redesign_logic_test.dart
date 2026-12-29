@@ -47,10 +47,10 @@ void main() {
       'all paused': (st([conn('paused')]), StatusLevel.off, '未连接 0/1'),
       'no connections': (st([]), StatusLevel.off, '未连接'),
       'stale': (st([conn('online')], stale: true), StatusLevel.off, '状态未知'),
-      'legacy connected': (
+      'ignore obsolete flat status': (
         DesktopStatus.parse(const {'paired': true, 'connected': true}),
-        StatusLevel.ok,
-        '已连接',
+        StatusLevel.off,
+        '未连接',
       ),
     };
     cases.forEach((name, c) {
@@ -100,7 +100,9 @@ void main() {
     expect(cleanError(Exception('boom')), 'boom');
     expect(kernelErrorHint('open x: database is locked')!.title, '本机数据库被占用');
     expect(
-      kernelErrorHint('historical profile in use: data directory in use')!.title,
+      kernelErrorHint(
+        'historical profile in use: data directory in use',
+      )!.title,
       contains('LocalSubProxy'),
     );
     expect(
@@ -189,7 +191,8 @@ void main() {
     expect(find.textContaining('permission denied'), findsNothing);
     await t.tap(find.byKey(const ValueKey('cleanup-warning-details')));
     await t.pumpAndSettle();
-    expect(find.textContaining('permission denied'), findsOneWidget);
+    expect(find.textContaining('permission denied'), findsNothing);
+    expect(find.textContaining('没有删除权限'), findsOneWidget);
     await t.tap(find.text('知道了'));
     await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('cleanup-warning-close')));

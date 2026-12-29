@@ -3,8 +3,7 @@ import 'dart:convert';
 import 'i18n.dart';
 
 // Desktop status contract (docs/desktop-status-contract.md): the kernel's
-// `status` JSON lists every paired SaaS in connections[]; the flat fields
-// mirror the primary (first) connection for older UI code.
+// `connections[]` is the only source of connection state and access rules.
 
 class ConnectionInfo {
   const ConnectionInfo({
@@ -106,7 +105,6 @@ class ConnectionInfo {
 class DesktopStatus {
   const DesktopStatus({
     required this.connections,
-    required this.multi,
     required this.runningTasks,
     this.stale = false,
     this.cleanupWarning,
@@ -122,8 +120,6 @@ class DesktopStatus {
 
   final List<ConnectionInfo> connections;
 
-  /// True when the kernel reported connections[] (multi-SaaS contract).
-  final bool multi;
   final int runningTasks;
 
   int get total => connections.length;
@@ -131,10 +127,8 @@ class DesktopStatus {
   bool get paired => connections.isNotEmpty;
   bool get anyConnected => online > 0;
 
-  /// Status bar label: 已连接 n/m (multi) or 已连接 / 未连接 (legacy kernel).
   String get label {
     if (stale) return l10n.unknownState;
-    if (!multi) return anyConnected ? l10n.connected : l10n.notConnected;
     if (total == 0) return l10n.notConnected;
     return '${anyConnected ? l10n.connected : l10n.notConnected} $online/$total';
   }
@@ -148,47 +142,52 @@ class DesktopStatus {
         ? (s!['running_tasks'] as num).toInt()
         : 0;
     final stale = s?['stale'] == true;
-    final warning = s?['warning'] is String ? s!['warning'] as String : null;
     final raw = s?['connections'];
-    if (raw is List) {
-      return DesktopStatus(
-        multi: true,
-        stale: stale,
-        cleanupWarning: warning,
-        cleanupPending: s?['cleanup_pending'] is List
-            ? (s!['cleanup_pending'] as List).length
-            : 0,
-        runningTasks: running,
-        connections: raw.whereType<Map>().map((e) {
-          final m = e.cast<String, dynamic>();
-          return ConnectionInfo.fromJson(
-            stale ? {...m, 'state': 'unknown', 'connected': false} : m,
-          );
-        }).toList(),
-      );
-    }
-    // Legacy kernel: a single connection described by the flat fields.
-    if (s == null || s['paired'] != true) {
-      return DesktopStatus(
-        connections: const [],
-        multi: false,
-        runningTasks: running,
-        stale: stale,
-      );
-    }
+    final connections = raw is List ? raw.whereType<Map>() : const <Map>[];
+    final pending = s?['cleanup_pending'];
     return DesktopStatus(
-      multi: false,
       stale: stale,
+      cleanupWarning: cleanupDetails(s),
+      cleanupPending: pending is List ? pending.length : 0,
       runningTasks: running,
-      connections: [
-        ConnectionInfo.fromJson({
-          ...s,
-          'id': s['connection_id'] ?? 'default',
-          'allow': const ['*'],
-        }),
-      ],
+      connections: connections.map((entry) {
+        final m = entry.cast<String, dynamic>();
+        return ConnectionInfo.fromJson(
+          stale ? {...m, 'state': 'unknown', 'connected': false} : m,
+        );
+      }).toList(),
     );
   }
+}
+
+/// Keep filenames and localized remediation, not raw OS diagnostics. Both
+/// the persistent banner and immediate revoke result share this formatter.
+String? cleanupDetails(Map<String, dynamic>? status) {
+  if (status == null) return null;
+  final pending = status['cleanup_pending'];
+  final files = pending is List
+      ? pending.whereType<String>().toList()
+      : <String>[];
+  final errors = status['cleanup_errors'];
+  final issues = errors is List
+      ? errors.whereType<String>().toList()
+      : <String>[];
+  final warning = status['warning'];
+  if (files.isEmpty &&
+      issues.isEmpty &&
+      (warning is! String || warning.isEmpty)) {
+    return null;
+  }
+  final diagnostic = [
+    ...issues,
+    if (warning is String) warning,
+  ].join(' ').toLowerCase();
+  final access =
+      diagnostic.contains('permission denied') ||
+      diagnostic.contains('access is denied') ||
+      diagnostic.contains('operation not permitted');
+  final reason = access ? l10n.cleanupPermission : l10n.cleanupCheck;
+  return [reason, ...files].join('\n');
 }
 
 /// Colour level shared by the status bar pill, connection badges and the
@@ -207,11 +206,6 @@ class BarStatus {
 
 BarStatus barStatus(DesktopStatus ds) {
   if (ds.stale) return BarStatus(StatusLevel.off, l10n.unknownState);
-  if (!ds.multi) {
-    return ds.anyConnected
-        ? BarStatus(StatusLevel.ok, l10n.connected)
-        : BarStatus(StatusLevel.off, l10n.notConnected);
-  }
   final total = ds.total;
   if (total == 0) return BarStatus(StatusLevel.off, l10n.notConnected);
   final online = ds.online;
@@ -279,6 +273,27 @@ String pairingHint(Object error) {
     return l10n.invalidPairingLink;
   }
   return l10n.pairingFailed;
+}
+
+/// Use provider diagnostics only for classification. They may include request
+/// contents, credentials, paths or a message in the wrong language.
+String schemeHint(Object error) {
+  final e = cleanError(error).toLowerCase();
+  if (e.contains('scheme name already exists')) return l10n.nameTaken;
+  if (e.contains('deadline exceeded') ||
+      e.contains('timed out') ||
+      e.contains('timeout')) {
+    return l10n.schemeTimeout;
+  }
+  if (e.contains('reasoning effort')) return l10n.schemeEffortUnavailable;
+  if (e.contains('login required') || e.contains('not logged in')) {
+    return l10n.signInRequired;
+  }
+  if (e.contains('executable file not found')) return l10n.schemeCliMissing;
+  if (e.contains('connection refused') || e.contains('no such host')) {
+    return l10n.schemeUnreachable;
+  }
+  return kernelErrorHint(e)?.message ?? l10n.checkSetup;
 }
 
 String connectionHint(ConnectionInfo c) {
@@ -434,10 +449,9 @@ List<({String text, bool error})> revokeOutcome(
   final out = <({String text, bool error})>[
     (text: l10n.connectionRemoved(title), error: false),
   ];
-  final w = r['warning'];
-  if (w is String && w.isNotEmpty) {
-    final errs = (r['cleanup_errors'] as List?)?.join(l10n.errorSeparator) ?? w;
-    out.add((text: l10n.keyRemovalFailed(errs), error: true));
+  final details = cleanupDetails(r);
+  if (details != null) {
+    out.add((text: l10n.keyRemovalFailed(details), error: true));
   }
   return out;
 }

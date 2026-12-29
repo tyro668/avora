@@ -1,10 +1,47 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:avora_ui/i18n.dart';
 import 'package:avora_ui/main.dart';
 import 'package:avora_ui/status_contract.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart';
 
 void main() {
   shellTests();
+  test('scheme diagnostics never expose provider payloads', () {
+    final previous = appLocale;
+    addTearDown(() => initializeLocale(previous));
+    for (final lang in ['zh', 'en']) {
+      initializeLocale(Locale(lang));
+      expect(
+        schemeHint('context deadline exceeded: private'),
+        contains(lang == 'zh' ? '请求超时' : 'timed out'),
+      );
+      expect(
+        schemeHint('reasoning effort: private'),
+        contains(lang == 'zh' ? '思考强度' : 'reasoning effort'),
+      );
+      expect(schemeHint('private upstream response'), l10n.checkSetup);
+    }
+  });
+  test('unknown cleanup details stay localized in either language', () {
+    const warning =
+        'some private key files of removed connections could not be deleted yet: fixture';
+    final status = {
+      'warning': warning,
+      'cleanup_pending': ['bindings/b'],
+    };
+    final previous = appLocale;
+    addTearDown(() => initializeLocale(previous));
+    for (final lang in ['zh', 'en']) {
+      initializeLocale(Locale(lang));
+      final details = cleanupDetails(status)!;
+      expect(details, isNot(contains(warning)));
+      expect(
+        details,
+        contains(lang == 'zh' ? '文件是否被占用' : 'key files are in use'),
+      );
+      expect(details, contains('bindings/b'));
+    }
+  });
   // Review2 #2: a revoke whose key cleanup failed reports two results.
   test('revoke with cleanup failure shows removed + cleanup failed', () {
     final r = revokeOutcome({
@@ -19,7 +56,9 @@ void main() {
     expect(r[0].error, isFalse);
     expect(r[1].error, isTrue);
     expect(r[1].text, contains('私钥清理失败'));
-    expect(r[1].text, contains('permission denied'));
+    expect(r[1].text, contains('没有删除权限'));
+    expect(r[1].text, contains('bindings/b_a'));
+    expect(r[1].text, isNot(contains('permission denied')));
   });
 
   test('clean revoke shows a single result', () {
@@ -34,7 +73,7 @@ void main() {
         'warning': 'pending',
         'cleanup_pending': ['bindings/b_a'],
       }).cleanupWarning,
-      'pending',
+      contains('bindings/b_a'),
     );
     expect(DesktopStatus.parse({'connections': []}).cleanupWarning, isNull);
   });
@@ -70,11 +109,12 @@ void shellTests() {
     );
     expect(find.text('输入地址'), findsOneWidget, reason: 'pairing page shown');
     expect(find.byKey(const ValueKey('cleanup-warning')), findsOneWidget);
-    // banner counts cleanup_pending; the raw kernel text is in 查看详情
+    // banner counts cleanup_pending; 查看详情 shows a localized reason
     expect(find.textContaining('有 1 个已撤销连接'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('cleanup-warning-details')));
     await tester.pumpAndSettle();
-    expect(find.textContaining('permission denied'), findsOneWidget);
+    expect(find.textContaining('permission denied'), findsNothing);
+    expect(find.textContaining('没有删除权限'), findsOneWidget);
     await tester.tap(find.text('知道了'));
     await tester.pumpAndSettle();
     // cleared once a retry at start succeeds

@@ -54,7 +54,7 @@ Dart 侧解析实现位于 `desktop/lib/status_contract.dart`（测试：`deskto
 }
 ```
 
-> 兼容说明：顶层扁平字段（`connection_id`、`connected`、`issuer`、`tenant` 等）镜像首个连接供旧版兼容，新代码一律读取 `connections[]`。
+> 桌面端只读取 `connections[]`。没有列表时不合成连接，缺少 `allow` 时不推断通配授权。内核输出的顶层镜像字段不作为配对或模型授权的依据。
 
 ### 连接状态与告警字段
 

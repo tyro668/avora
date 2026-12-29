@@ -82,7 +82,6 @@ void main() {
   );
   test('parses connections[] and counts online/total', () {
     final s = DesktopStatus.parse(multi);
-    expect(s.multi, isTrue);
     expect(s.total, 2);
     expect(s.online, 1);
     expect(s.label, '已连接 1/2');
@@ -100,24 +99,34 @@ void main() {
     );
   });
 
-  test('legacy flat status maps to one connection', () {
+  test('flat status cannot manufacture a connection or a wildcard grant', () {
     final s = DesktopStatus.parse(const {
       'paired': true,
       'connected': true,
       'saas_name': 'Old',
       'tenant': 'acme',
     });
-    expect(s.multi, isFalse);
-    expect(s.total, 1);
-    expect(s.label, '已连接');
-    expect(s.connections.single.allows('x/y'), isTrue);
+    expect(s.connections, isEmpty);
+    expect(s.label, '未连接');
+    expect(
+      DesktopStatus.parse({'paired': true, 'connections': 42}).paired,
+      isFalse,
+    );
+    final current = DesktopStatus.parse({
+      'connected': true,
+      'allow': ['*'],
+      'connections': [
+        {'id': 'x'},
+      ],
+    });
+    expect(current.connections.single.allows('x/y'), isFalse);
+    expect(current.online, 0);
     expect(DesktopStatus.parse(null).label, '未连接');
     expect(DesktopStatus.parse(const {'paired': false}).paired, isFalse);
   });
 
   test('no connections yet', () {
     final s = DesktopStatus.parse(const {'paired': false, 'connections': []});
-    expect(s.multi, isTrue);
     expect(s.label, '未连接');
   });
 

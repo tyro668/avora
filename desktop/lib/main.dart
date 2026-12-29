@@ -672,7 +672,12 @@ class _HomePageState extends State<HomePage> {
       await refresh();
       await loadUsage();
     } catch (e) {
-      if (mounted) show('$e', error: true);
+      if (mounted) {
+        show(
+          kernelErrorHint(cleanError(e))?.message ?? l10n.localApiFailed,
+          error: true,
+        );
+      }
     }
   }
 
@@ -682,13 +687,18 @@ class _HomePageState extends State<HomePage> {
       await ackAdapterRecoveryAsync();
       await refresh();
     } catch (e) {
-      if (mounted) show('$e', error: true);
+      if (mounted) {
+        show(
+          kernelErrorHint(cleanError(e))?.message ?? l10n.localApiFailed,
+          error: true,
+        );
+      }
     }
   }
 
   /// Step of the connect dialog: 0 address, 1 consent, 2 code, 3 list.
   int get connectStep {
-    final paired = status?['paired'] == true;
+    final paired = DesktopStatus.parse(status).paired;
     return paired && !adding && consent == null && !awaitingCode
         ? 3
         : awaitingCode

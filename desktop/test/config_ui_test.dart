@@ -45,8 +45,9 @@ void main() {
             status:
                 connectionStatus ??
                 const {
-                  'paired': true,
-                  'connected': true,
+                  'connections': [
+                    {'id': 'fixture', 'state': 'online', 'connected': true},
+                  ],
                   'device_name': '测试电脑',
                   'running_tasks': 0,
                 },
@@ -116,14 +117,15 @@ void main() {
     await pumpWorkspace(
       tester,
       connectionStatus: const {
-        'paired': true,
-        'connected': false,
+        'connections': [
+          {'id': 'fixture', 'state': 'offline', 'connected': false},
+        ],
         'device_name': '测试电脑',
         'running_tasks': 0,
       },
     );
 
-    expect(find.text('未连接'), findsOneWidget);
+    expect(find.text('未连接 0/1'), findsOneWidget);
     expect(find.text('已连接'), findsNothing);
     expect(find.text('连接详情 ›'), findsOneWidget);
   });
@@ -945,7 +947,8 @@ void main() {
     await state.testSaved(adapter);
     await tester.pumpAndSettle();
     expect(find.text('不可用原因'), findsOneWidget);
-    expect(find.text(failure), findsOneWidget);
+    expect(find.text(failure), findsNothing);
+    expect(find.textContaining('请求超时'), findsOneWidget);
     expect(find.textContaining('✓ 通过'), findsOneWidget);
     expect(find.text('不可用'), findsWidgets);
   });

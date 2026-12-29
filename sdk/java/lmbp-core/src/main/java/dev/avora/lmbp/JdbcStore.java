@@ -33,30 +33,10 @@ public final class JdbcStore implements Store {
   /** Creates the {@code lmbp_*} tables if missing. {@code textType} is the large-text column type ({@code TEXT} for SQLite/PostgreSQL/MySQL). */
   public JdbcStore(DataSource ds, String textType) {
     this.ds = ds;
-    String tx = textType == null || textType.isBlank() ? "TEXT" : textType.trim();
-    if (!tx.matches("^[A-Za-z0-9_() ]+$")) throw new IllegalArgumentException("invalid SQL column type: " + tx);
-    String[] ddl = {
-        "CREATE TABLE IF NOT EXISTS lmbp_secrets (name VARCHAR(128) PRIMARY KEY, val " + tx + " NOT NULL)",
-        "CREATE TABLE IF NOT EXISTS lmbp_device_auths (code_hash VARCHAR(64) PRIMARY KEY, user_code VARCHAR(32) NOT NULL, tenant VARCHAR(64) NOT NULL, doc " + tx + " NOT NULL)",
-        "CREATE TABLE IF NOT EXISTS lmbp_devices (id VARCHAR(128) PRIMARY KEY, tenant VARCHAR(64) NOT NULL, owner VARCHAR(128) NOT NULL, created BIGINT NOT NULL, doc " + tx + " NOT NULL)",
-        "CREATE TABLE IF NOT EXISTS lmbp_idempotency (tenant VARCHAR(64) NOT NULL, owner VARCHAR(128) NOT NULL, ikey VARCHAR(255) NOT NULL, task_id VARCHAR(128) NOT NULL, body_hash VARCHAR(64) NOT NULL, PRIMARY KEY (tenant, owner, ikey))",
-        "CREATE TABLE IF NOT EXISTS lmbp_tasks (id VARCHAR(128) PRIMARY KEY, tenant VARCHAR(64) NOT NULL, owner VARCHAR(128) NOT NULL, device VARCHAR(128) NOT NULL, model VARCHAR(512) NOT NULL, state VARCHAR(16) NOT NULL)",
-        "CREATE TABLE IF NOT EXISTS lmbp_task_events (task_id VARCHAR(128) NOT NULL, seq BIGINT NOT NULL, type VARCHAR(32) NOT NULL, data " + tx + " NOT NULL, PRIMARY KEY (task_id, seq))"};
-    tx(c -> { try (Statement s = c.createStatement()) { for (String d : ddl) s.executeUpdate(d); } return null; });
-    // added later: whether a task was end-to-end encrypted (replays stay sealed)
-    try { tx(c -> { try (Statement s = c.createStatement()) { s.executeUpdate("ALTER TABLE lmbp_tasks ADD COLUMN e2ee INTEGER DEFAULT 0 NOT NULL"); } return null; }); }
-    catch (RuntimeException e) { /* column exists */ }
-    // added later: retention (spec §14.4, errata E6) needs when a task finished and when a pairing expires (ms since epoch; 0 = unknown, kept)
-    try { tx(c -> { try (Statement s = c.createStatement()) { s.executeUpdate("ALTER TABLE lmbp_tasks ADD COLUMN finished BIGINT DEFAULT 0 NOT NULL"); } return null; }); }
-    catch (RuntimeException e) { /* column exists */ }
-    try { tx(c -> { try (Statement s = c.createStatement()) { s.executeUpdate("ALTER TABLE lmbp_device_auths ADD COLUMN expires BIGINT DEFAULT 0 NOT NULL"); } return null; }); }
-    catch (RuntimeException e) { /* column exists */ }
-    String[] idx = {
-        "CREATE INDEX IF NOT EXISTS idx_lmbp_device_auths_code ON lmbp_device_auths (tenant, user_code)",
-        "CREATE INDEX IF NOT EXISTS idx_lmbp_devices_owner ON lmbp_devices (tenant, owner)",
-        "CREATE INDEX IF NOT EXISTS idx_lmbp_tasks_finished ON lmbp_tasks (state, finished)",
-        "CREATE INDEX IF NOT EXISTS idx_lmbp_idempotency_task ON lmbp_idempotency (task_id)"};
-    tx(c -> { try (Statement s = c.createStatement()) { for (String d : idx) s.executeUpdate(d); } return null; });
+    tx(connection -> {
+      JdbcSchema.migrate(connection, textType);
+      return null;
+    });
   }
 
   public JdbcStore(DataSource ds) { this(ds, "TEXT"); }

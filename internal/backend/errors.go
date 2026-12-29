@@ -3,7 +3,6 @@ package backend
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/tyro668/avora/internal/lmbp"
@@ -29,27 +28,11 @@ func (e HTTPFailure) Unwrap() error {
 }
 func (e HTTPFailure) Error() string { return e.Unwrap().Error() }
 
-// LocalHint is for the device's own live task display, not the wire or audit
-// log. Never extract status or instructions from untrusted provider text.
-func LocalHint(err error) string {
+// LocalHTTPStatus extracts only a typed status, never untrusted text.
+func LocalHTTPStatus(err error) HTTPFailure {
 	var status HTTPFailure
-	if !errors.As(err, &status) || status < 100 || status > 599 {
-		return ""
-	}
-	advice := "请检查模型服务与请求配置。"
-	switch status {
-	case 401, 403:
-		advice = "请检查模型服务的凭据和访问权限。"
-	case 404:
-		advice = "请检查服务地址、接口路径和模型名称。"
-	case 413:
-		advice = "请缩短输入或减小附件。"
-	case 429:
-		advice = "请求受限，请稍后重试或检查可用额度。"
-	case 502, 503, 504:
-		advice = "模型服务暂不可用，请检查服务状态后重试。"
-	}
-	return fmt.Sprintf("HTTP %d · %s", status, advice)
+	errors.As(err, &status)
+	return status
 }
 
 func ErrorBody(err error) *lmbp.ErrorBody {

@@ -691,6 +691,7 @@ func call(raw string) string {
 		Allow          []string                `json:"allow"` // pair_approve: models this SaaS may use
 		MaxConc        int                     `json:"max_concurrency"`
 		Policy         *json.RawMessage        `json:"policy"`          // connection_policy_set: partial {allow?, max_concurrency?}
+		Locale         string                  `json:"locale"`          // optional presentation language for backends/live_tasks
 		AfterSeq       uint64                  `json:"after_seq"`       // live_tasks: wait for changes after this seq
 		WaitMS         int                     `json:"wait_ms"`         // live_tasks: optional long-poll timeout in ms (0..1000)
 		Offsets        map[string]int          `json:"offsets"`         // live_tasks: per-task text byte offsets already received
@@ -723,7 +724,7 @@ func call(raw string) string {
 	// other calls are never stuck behind a slow model test.
 	switch request.Action {
 	case "backends":
-		return result(connector.Backends(), nil)
+		return result(connector.Backends(request.Locale), nil)
 	case "live_tasks":
 		runtime.Lock()
 		core := runtime.core
@@ -742,6 +743,7 @@ func call(raw string) string {
 			request.AfterSeq,
 			time.Duration(waitMS)*time.Millisecond,
 			connector.LiveTaskOffsets{
+				Locale:  request.Locale,
 				Text:    request.Offsets,
 				Thought: request.ThoughtOffsets,
 				Raw:     request.RawOffsets,

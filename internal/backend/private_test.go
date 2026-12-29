@@ -16,7 +16,7 @@ func TestExternalErrorDoesNotEchoProvider(t *testing.T) {
 
 func TestLocalHTTPHintRequiresTypedStatus(t *testing.T) {
 	for _, err := range []error{Failure("UPSTREAM_ERROR: provider HTTP 404: marker"), HTTPFailure(999)} {
-		if hint := LocalHint(err); hint != "" {
+		if hint := LocalHTTPStatus(err).LocalHint("en"); hint != "" {
 			t.Fatalf("unexpected hint: %s", hint)
 		}
 	}

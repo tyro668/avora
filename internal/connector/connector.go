@@ -526,15 +526,9 @@ func (x *Connector) execute(ctx context.Context, l *link, run lmbp.TaskRun, emit
 	}
 	x.live.start(key, run.TaskID, lid, saasName, adapterID, a.Name, a.Type, modelID)
 	x.mu.Unlock()
-	var hint string
+	var httpStatus backend.HTTPFailure
 	defer func() {
-		local := rfail
-		if hint != "" && rfail != nil {
-			copy := *rfail
-			copy.Message = hint
-			local = &copy
-		}
-		x.live.finish(key, rdone, local)
+		x.live.finish(key, rdone, rfail, httpStatus)
 		x.mu.Lock()
 		delete(x.running, key)
 		x.mu.Unlock()
@@ -566,7 +560,7 @@ func (x *Connector) execute(ctx context.Context, l *link, run lmbp.TaskRun, emit
 		},
 	})
 	if err != nil {
-		hint = backend.LocalHint(err)
+		httpStatus = backend.LocalHTTPStatus(err)
 		return nil, backend.ErrorBody(err)
 	}
 	return done, nil

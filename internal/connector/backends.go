@@ -30,9 +30,10 @@ type BackendInfo struct {
 }
 
 // Backends lists every scheme type this build supports.
-func Backends() []BackendInfo {
+func Backends(locale string) []BackendInfo {
 	out := []BackendInfo{}
-	for _, d := range backendRegistry.Definitions() {
+	for _, def := range backendRegistry.Definitions() {
+		d := def.Display(locale)
 		_, login := d.New(backend.Config{Type: d.Type}, backend.Dependencies{}).(backend.LoginChecker)
 		out = append(out, BackendInfo{Type: d.Type, Name: d.Name, Label: d.Label, Short: d.Short, Aliases: append([]string{}, d.Aliases...),
 			Executable: d.Executable, LoginCommand: d.LoginCommand, LoginStatus: login, Cloud: d.Cloud, NeedsAPIKey: d.NeedsAPIKey,

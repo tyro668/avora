@@ -39,7 +39,7 @@ func TestIdleHubErasesFinishedPreviews(t *testing.T) {
 	for _, key := range []string{"live", "done"} {
 		h.start(key, key, "", "", "", "", "", "")
 	}
-	h.finish("done", nil, nil)
+	h.finish("done", nil, nil, 0)
 	until := time.Now().Add(time.Second)
 	for {
 		time.Sleep(5 * time.Millisecond)

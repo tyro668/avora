@@ -221,6 +221,10 @@ func TestLocalHTTPHintStaysLocal(t *testing.T) {
 			if len(snap.Tasks) != 1 || snap.Tasks[0].Status != "error" {
 				t.Fatal("missing local error snapshot")
 			}
+			english := x.live.snapshot(ctx, 0, 0, LiveTaskOffsets{Locale: "en-US"}).Tasks[0].Error
+			if !strings.Contains(english, fmt.Sprintf("HTTP %d", tc.status)) || strings.Contains(english, tc.hint) || strings.Contains(english, "private-response-marker") || strings.Contains(english, srv.URL) {
+				t.Fatalf("bad English hint: %s", english)
+			}
 			msg := snap.Tasks[0].Error
 			if !strings.Contains(msg, fmt.Sprintf("HTTP %d", tc.status)) || !strings.Contains(msg, tc.hint) || strings.Contains(msg, "private-response-marker") || strings.Contains(msg, srv.URL) {
 				t.Fatalf("bad local hint: %s", msg)

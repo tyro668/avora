@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'i18n.dart';
+
 // Desktop status contract (docs/desktop-status-contract.md): the kernel's
 // `status` JSON lists every paired SaaS in connections[]; the flat fields
 // mirror the primary (first) connection for older UI code.
@@ -46,15 +48,16 @@ class ConnectionInfo {
   String get title =>
       saasName.isNotEmpty ? saasName : (tenant.isNotEmpty ? tenant : id);
 
-  /// Chinese label for the badge; never the raw kernel string.
+  /// Localized label for the badge; never the raw kernel string.
   String get stateLabel => switch (state) {
-    'online' => '在线',
-    'connecting' => '连接中',
-    'disconnected' || 'paused' => paused || state == 'paused' ? '已暂停' : '已断开',
-    'revoked' => '已吊销',
-    'error' => '错误',
-    'unknown' => '状态未知',
-    _ => connected ? '在线' : '状态未知',
+    'online' => l10n.online,
+    'connecting' => l10n.connecting,
+    'disconnected' ||
+    'paused' => paused || state == 'paused' ? l10n.paused : l10n.disconnected,
+    'revoked' => l10n.revoked,
+    'error' => l10n.error,
+    'unknown' => l10n.unknownState,
+    _ => connected ? l10n.online : l10n.unknownState,
   };
 
   /// Colour level of the state badge/dot. Green only when the LMBP session
@@ -130,10 +133,10 @@ class DesktopStatus {
 
   /// Status bar label: 已连接 n/m (multi) or 已连接 / 未连接 (legacy kernel).
   String get label {
-    if (stale) return '状态未知';
-    if (!multi) return anyConnected ? '已连接' : '未连接';
-    if (total == 0) return '未连接';
-    return '${anyConnected ? '已连接' : '未连接'} $online/$total';
+    if (stale) return l10n.unknownState;
+    if (!multi) return anyConnected ? l10n.connected : l10n.notConnected;
+    if (total == 0) return l10n.notConnected;
+    return '${anyConnected ? l10n.connected : l10n.notConnected} $online/$total';
   }
 
   /// True when the last status refresh failed: the connections below are
@@ -203,34 +206,38 @@ class BarStatus {
 }
 
 BarStatus barStatus(DesktopStatus ds) {
-  if (ds.stale) return const BarStatus(StatusLevel.off, '状态未知');
+  if (ds.stale) return BarStatus(StatusLevel.off, l10n.unknownState);
   if (!ds.multi) {
     return ds.anyConnected
-        ? const BarStatus(StatusLevel.ok, '已连接')
-        : const BarStatus(StatusLevel.off, '未连接');
+        ? BarStatus(StatusLevel.ok, l10n.connected)
+        : BarStatus(StatusLevel.off, l10n.notConnected);
   }
   final total = ds.total;
-  if (total == 0) return const BarStatus(StatusLevel.off, '未连接');
+  if (total == 0) return BarStatus(StatusLevel.off, l10n.notConnected);
   final online = ds.online;
   final errors = ds.connections.where((c) => c.failed).length;
-  final err = errors > 0 ? ' · $errors 个错误' : '';
+  final err = errors > 0 ? l10n.errorsSuffix(errors) : '';
   if (online == total) {
-    return BarStatus(StatusLevel.ok, '全部在线 $online/$total');
+    return BarStatus(StatusLevel.ok, l10n.allOnline(online, total));
   }
   if (online > 0) {
     return BarStatus(
       StatusLevel.warn,
-      '部分在线 $online/$total$err',
+      l10n.someOnlineCount(online, total, err),
       errors: errors,
     );
   }
   if (errors > 0) {
-    return BarStatus(StatusLevel.error, '连接异常 0/$total$err', errors: errors);
+    return BarStatus(
+      StatusLevel.error,
+      l10n.connectionErrorsCount(total, err),
+      errors: errors,
+    );
   }
   if (ds.connections.any((c) => c.state == 'connecting')) {
-    return BarStatus(StatusLevel.warn, '连接中 0/$total');
+    return BarStatus(StatusLevel.warn, l10n.connectingCount(total));
   }
-  return BarStatus(StatusLevel.off, '未连接 0/$total');
+  return BarStatus(StatusLevel.off, l10n.offlineCount(total));
 }
 
 /// Readable kernel start error: drops the Dart "Exception: " prefix.
@@ -247,74 +254,65 @@ String cleanError(Object e) {
 String pairingHint(Object error) {
   final e = cleanError(error).toLowerCase();
   if (e.startsWith('already connected to this saas')) {
-    return '此应用已配对，请在连接列表中查看状态和模型权限。';
+    return l10n.alreadyPaired;
   }
-  if (e.startsWith('consent_denied')) return '本次连接未获授权。';
-  if (e.startsWith('pairing code expired')) return '配对码已过期，请重新配对。';
+  if (e.startsWith('consent_denied')) return l10n.notAuthorized;
+  if (e.startsWith('pairing code expired')) return l10n.pairAgain;
   if (e.startsWith('signed gateway metadata') ||
       e.startsWith('gateway identity') ||
       e.startsWith('gateway metadata') ||
       e.startsWith('gateway jwks') ||
       e.startsWith('gateway token key') ||
       e.contains('certificate')) {
-    return '无法核实应用身份，请勿继续授权，请联系应用提供方。';
+    return l10n.unsafeApp;
   }
   if (e.startsWith('save identity.json') ||
       e.contains('no space left') ||
       e.contains('permission denied')) {
-    return '未能保存连接，请检查本机磁盘空间和数据目录权限，再确认连接状态。';
+    return l10n.saveConnectionError;
   }
   if (e.startsWith('unsupported pair link') ||
       e.startsWith('not an lmbp://pair') ||
       e.startsWith('duplicate parameter') ||
       e.startsWith('not an origin') ||
       e.startsWith('invalid tenant')) {
-    return '无法识别此地址，请从应用重新复制完整的配对链接或服务地址。';
+    return l10n.invalidPairingLink;
   }
-  return '未能完成配对，请检查网络和应用提供的地址。如仍无法连接，请联系应用提供方。';
+  return l10n.pairingFailed;
 }
 
 String connectionHint(ConnectionInfo c) {
-  if (c.state == 'revoked') return '授权已失效。若要继续使用，请撤销此连接后重新配对。';
-  if (c.state == 'error') return '无法使用已保存的连接。请确认授权仍然有效，必要时撤销后重新配对。';
-  if (c.paused) return '此连接已暂停。需要时可点「连接」恢复。';
+  if (c.state == 'revoked') return l10n.expiredGrant;
+  if (c.state == 'error') return l10n.savedConnectionFailed;
+  if (c.paused) return l10n.connectionPaused;
   final e = c.lastError.toLowerCase();
   if (e.contains('gateway refused lmbp')) {
-    return '应用暂时无法连接，请检查 Avora 版本或联系应用提供方。';
+    return l10n.versionMismatch;
   }
   if (e.contains('certificate') || e.contains('gateway identity mismatch')) {
-    return '无法核实应用身份，请联系应用提供方。';
+    return l10n.verifyFailed;
   }
-  return '暂时无法连接，请检查网络。若问题持续，请联系应用提供方。';
+  return l10n.networkFailed;
 }
 
 /// Plain-language hint for well-known kernel start failures, or null.
 ({String title, String message})? kernelErrorHint(String error) {
   final e = error.toLowerCase();
   if (e.contains('historical profile in use')) {
-    return (
-      title: '旧版 LocalSubProxy 正在使用历史数据',
-      message: '请退出旧版桌面应用或停止 localsubproxy serve，再点「重试」。Avora 会自动迁移。',
-    );
+    return (title: l10n.legacyBusy, message: l10n.legacyBusyHelp);
   }
   if (e.contains('data directory in use')) {
-    return (
-      title: '数据目录正被另一个 Avora 使用',
-      message: '桌面应用和无界面模式（avora serve）不能同时使用同一个数据目录。请先退出另一个实例后重试。',
-    );
+    return (title: l10n.dataBusy, message: l10n.dataBusyHelp);
   }
   if (e.contains('database is locked') ||
       e.contains('resource temporarily unavailable')) {
-    return (
-      title: '本机数据库被占用',
-      message: '可能已经有一个 Avora 在运行。请在菜单栏或托盘中退出另一个实例后重试。',
-    );
+    return (title: l10n.databaseBusy, message: l10n.databaseBusyHelp);
   }
   if (e.contains('permission denied') || e.contains('access is denied')) {
-    return (title: '没有访问本机数据目录的权限', message: '请检查数据目录的读写权限后重试。');
+    return (title: l10n.noFolderAccess, message: l10n.folderHelp);
   }
   if (e.contains('no space left')) {
-    return (title: '磁盘空间不足', message: '请清理磁盘空间后重试。');
+    return (title: l10n.diskFull, message: l10n.diskHelp);
   }
   return null;
 }
@@ -356,8 +354,10 @@ List<PolicyEntry> policyEntries(
       out.add(
         PolicyEntry(
           e,
-          e == '*' ? '通配：全部本机模型，含以后新增和停用的' : '通配：该方案全部模型，含以后新增的',
-          label: e == '*' ? '全部本机模型' : (scheme.isEmpty ? e : '$scheme · 全部模型'),
+          e == '*' ? l10n.allWildcard : l10n.profileWildcard,
+          label: e == '*'
+              ? l10n.allLocalModels
+              : (scheme.isEmpty ? e : l10n.allProfileModels(scheme)),
         ),
       );
     }
@@ -370,7 +370,7 @@ List<PolicyEntry> policyEntries(
         out.add(
           PolicyEntry(
             id,
-            a['enabled'] == true ? '' : '方案已停用（授权保留）',
+            a['enabled'] == true ? '' : l10n.disabledGrant,
             label: labels[id] ?? id,
             detail: m,
           ),
@@ -379,7 +379,7 @@ List<PolicyEntry> policyEntries(
     }
   }
   for (final e in allow) {
-    if (seen.add(e)) out.add(PolicyEntry(e, '当前不存在的模型（授权保留）'));
+    if (seen.add(e)) out.add(PolicyEntry(e, l10n.missingGrant));
   }
   return out;
 }
@@ -432,12 +432,12 @@ List<({String text, bool error})> revokeOutcome(
   String title,
 ) {
   final out = <({String text, bool error})>[
-    (text: '已移除连接「$title」', error: false),
+    (text: l10n.connectionRemoved(title), error: false),
   ];
   final w = r['warning'];
   if (w is String && w.isNotEmpty) {
-    final errs = (r['cleanup_errors'] as List?)?.join('；') ?? w;
-    out.add((text: '本机私钥清理失败（将在每次启动时重试）：$errs', error: true));
+    final errs = (r['cleanup_errors'] as List?)?.join(l10n.errorSeparator) ?? w;
+    out.add((text: l10n.keyRemovalFailed(errs), error: true));
   }
   return out;
 }
@@ -481,8 +481,8 @@ Map<String, String> schemeLabels(List<Map<String, dynamic>> adapters) {
 
 /// The allow list as readable text for the connection tile.
 String allowSummary(List<String> allow, List<Map<String, dynamic>> adapters) {
-  if (allow.isEmpty) return '未授权任何模型';
-  if (allow.contains('*')) return '全部本机模型';
+  if (allow.isEmpty) return l10n.noGrantedModels;
+  if (allow.contains('*')) return l10n.allLocalModels;
   final byId = {for (final e in policyEntries(adapters, allow)) e.id: e.label};
   return allow.map((e) => (byId[e] ?? '').isEmpty ? e : byId[e]!).join(', ');
 }
@@ -532,12 +532,12 @@ String? schemeNameError(
   final k = name.trim().toLowerCase();
   if (k.isEmpty) return null; // the kernel fills a default
   if (utf8.encode(name.trim()).length > maxSchemeNameBytes) {
-    return '名称过长：最多 $maxSchemeNameBytes 字节（约 33 个汉字）';
+    return l10n.profileTooLong(maxSchemeNameBytes);
   }
   for (final a in adapters) {
     if (exceptId != null && '${a['id']}' == exceptId) continue;
     if ('${a['name'] ?? ''}'.trim().toLowerCase() == k) {
-      return '名称「${name.trim()}」已被其他方案使用';
+      return l10n.duplicateProfile(name.trim());
     }
   }
   return null;
@@ -565,27 +565,31 @@ class ConnSummary {
 
 ConnSummary connectionSummary(DesktopStatus ds) {
   final total = ds.total;
-  if (total == 0) return const ConnSummary(ConnSummaryKind.none, '未连接');
-  if (ds.stale) return const ConnSummary(ConnSummaryKind.unknown, '状态未知');
+  if (total == 0) return ConnSummary(ConnSummaryKind.none, l10n.notConnected);
+  if (ds.stale) return ConnSummary(ConnSummaryKind.unknown, l10n.unknownState);
   final online = ds.online;
-  String agg(String s) => total > 1 ? '$s · $online/$total 在线' : s;
-  if (online == total) return ConnSummary(ConnSummaryKind.online, agg('已连接'));
-  if (online > 0) return ConnSummary(ConnSummaryKind.partial, agg('部分在线'));
+  String agg(String s) => total > 1 ? l10n.onlineCount(s, online, total) : s;
+  if (online == total) {
+    return ConnSummary(ConnSummaryKind.online, agg(l10n.connected));
+  }
+  if (online > 0) {
+    return ConnSummary(ConnSummaryKind.partial, agg(l10n.someOnline));
+  }
   final states = ds.connections.map((c) => c.state).toSet();
   if (states.contains('connecting')) {
-    return ConnSummary(ConnSummaryKind.connecting, agg('连接中'));
+    return ConnSummary(ConnSummaryKind.connecting, agg(l10n.connecting));
   }
   if (states.contains('error')) {
-    return ConnSummary(ConnSummaryKind.error, agg('连接异常'));
+    return ConnSummary(ConnSummaryKind.error, agg(l10n.connectionProblem));
   }
   if (states.length == 1 && states.single == 'revoked') {
-    return ConnSummary(ConnSummaryKind.revoked, agg('已被吊销'));
+    return ConnSummary(ConnSummaryKind.revoked, agg(l10n.accessRevoked));
   }
   if (states.length == 1 && states.single == 'disconnected') {
-    return ConnSummary(ConnSummaryKind.disconnected, agg('已断开'));
+    return ConnSummary(ConnSummaryKind.disconnected, agg(l10n.disconnected));
   }
   if (states.contains('unknown')) {
-    return ConnSummary(ConnSummaryKind.unknown, agg('状态未知'));
+    return ConnSummary(ConnSummaryKind.unknown, agg(l10n.unknownState));
   }
-  return ConnSummary(ConnSummaryKind.disconnected, agg('未连接'));
+  return ConnSummary(ConnSummaryKind.disconnected, agg(l10n.notConnected));
 }

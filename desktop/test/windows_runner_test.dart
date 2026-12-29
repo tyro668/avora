@@ -25,30 +25,20 @@ void main() {
     expect(s.substring(a, a + 400), contains('SetForegroundWindow'));
   });
 
-  // v2.1.2: the tray menu read 'é…ç½®' / 'é€€å‡º'. main.cpp is UTF-8 (no
-  // BOM) and has L"配置" / L"退出"; without /utf-8 MSVC reads the source in
-  // the build machine's ANSI code page (1252 on the runner), so each UTF-8
-  // byte became its own wchar_t. The CI Windows job also checks the built
-  // Avora.exe for the UTF-16 strings.
-  test('Windows: native sources are compiled as UTF-8 (/utf-8)', () {
+  // Regression: the tray once rendered UTF-8 bytes as Windows-1252. Check
+  // both the build flags and the new Flutter UTF-8 -> Win32 wide text path.
+  test('Windows: tray labels come from Flutter and are decoded as UTF-8', () {
     final cmake = src('windows/CMakeLists.txt');
     final start = cmake.indexOf('function(APPLY_STANDARD_SETTINGS');
     final end = cmake.indexOf('endfunction()', start);
     expect(start, greaterThanOrEqualTo(0));
-    expect(cmake.substring(start, end), contains('/utf-8'),
-        reason: 'APPLY_STANDARD_SETTINGS must pass /utf-8 to MSVC');
-    final nonAscii = RegExp(r'[^\x00-\x7F]');
-    final withText = Directory('windows/runner')
-        .listSync()
-        .whereType<File>()
-        .where((f) => RegExp(r'\.(cpp|h)$').hasMatch(f.path))
-        .where((f) => nonAscii.hasMatch(f.readAsStringSync()
-            .split('\n')
-            .where((l) => !l.trimLeft().startsWith('//'))
-            .join('\n')))
-        .map((f) => f.path.split(Platform.pathSeparator).last)
-        .toList();
-    expect(withText, contains('main.cpp'),
-        reason: 'the tray menu text is in main.cpp; this test guards it');
+    expect(cmake.substring(start, end), contains('/utf-8'));
+    final main = src('windows/runner/main.cpp');
+    expect(main, contains('"setLabels"'));
+    expect(main, contains('MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS'));
+    for (final name in ['settings', 'quit']) {
+      expect(main, contains('UpdateLabel(*labels, "$name", ${name}_label)'));
+      expect(main, contains('${name}_label.c_str()'));
+    }
   });
 }

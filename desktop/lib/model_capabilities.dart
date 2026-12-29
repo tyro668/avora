@@ -1,3 +1,5 @@
+import 'i18n.dart';
+
 /// Model-specific metadata returned by the local backend, never a model-name
 /// heuristic in the UI. Empty/unknown capabilities offer only provider default.
 class ModelCapabilities {
@@ -36,14 +38,14 @@ String normalizeEffort(String? effort) =>
     effort == null || effort == 'default' ? '' : effort;
 
 String reasoningLabel(String? value) => switch (value) {
-  null || '' || 'default' => '默认',
-  'off' || 'none' => '关闭',
-  'minimal' => '极低',
-  'low' => '低',
-  'medium' => '中',
-  'high' => '高',
-  'xhigh' => '超高',
-  'max' => '最大',
-  'ultra' => '极致',
+  null || '' || 'default' => l10n.defaultLabel,
+  'off' || 'none' => l10n.effortOff,
+  'minimal' => l10n.effortMinimal,
+  'low' => l10n.effortLow,
+  'medium' => l10n.effortMedium,
+  'high' => l10n.effortHigh,
+  'xhigh' => l10n.effortExtraHigh,
+  'max' => l10n.effortMax,
+  'ultra' => l10n.effortUltra,
   _ => value,
 };

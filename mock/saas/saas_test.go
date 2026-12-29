@@ -99,3 +99,28 @@ func TestPageLanguage(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalizedChatFailures(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	for _, lang := range []string{"zh", "en"} {
+		t.Run(lang, func(t *testing.T) {
+			var buf bytes.Buffer
+			request := httptest.NewRequest("GET", "/?lang="+lang, nil)
+			if err := forRequest(request).page.ExecuteTemplate(&buf, "home", map[string]string{}); err != nil {
+				t.Fatal(err)
+			}
+			script := regexp.MustCompile(`(?s)<script>(.*)</script>`).FindStringSubmatch(buf.String())
+			if len(script) != 2 {
+				t.Fatal("missing rendered script")
+			}
+			cmd := exec.Command(node, "testdata/chat.mjs", lang)
+			cmd.Stdin = strings.NewReader(script[1])
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%s: %v", out, err)
+			}
+		})
+	}
+}

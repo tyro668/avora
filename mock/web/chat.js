@@ -8,7 +8,10 @@
 const chatMessages = {
   title: { zh: "Chat · 本机模型", en: "Chat · Local models" },
   loginTitle: { zh: "登录模拟 SaaS", en: "Sign in to mock SaaS" },
-  loginHelp: { zh: "开发登录：用租户 API Key 扮演租户后端。Key 只保存在本标签页，只发给本网关。", en: "For development, use a tenant API key to act as the tenant backend. The key stays in this tab and is sent only to this gateway." },
+  loginHelp: {
+    zh: "开发登录：用租户 API Key 扮演租户后端。Key 只保存在本标签页，只发给本网关。",
+    en: "For development, use a tenant API key to act as the tenant backend. The key stays in this tab and is sent only to this gateway."
+  },
   tenantId: { zh: "租户 ID", en: "Tenant ID" },
   endUser: { zh: "最终用户", en: "End user" },
   tenantKey: { zh: "租户 API Key", en: "Tenant API key" },
@@ -36,7 +39,10 @@ const chatMessages = {
   useCli: { zh: "也可以用命令行连接", en: "Or connect via the CLI" },
   copyCli: { zh: "复制 CLI 命令", en: "Copy CLI command" },
   enterCode: { zh: "输入配对码", en: "Enter the pairing code" },
-  pairWarning: { zh: "输入你自己电脑上 Avora 桌面端显示的 8 位配对码；不要输入别人发给你的配对码", en: "Enter the 8-character code shown in Avora on your own computer. Never enter a code someone else sent you." },
+  pairWarning: {
+    zh: "输入你自己电脑上 Avora 桌面端显示的 8 位配对码；不要输入别人发给你的配对码",
+    en: "Enter the 8-character code shown in Avora on your own computer. Never enter a code someone else sent you."
+  },
   code: { zh: "配对码", en: "Pairing code" },
   advanced: { zh: "高级", en: "Advanced" },
   fingerprint: { zh: "设备密钥指纹 jkt（可选，校验配对请求来自这台设备）", en: "Device key fingerprint (jkt, optional). Verify that this device initiated the request." },
@@ -92,7 +98,10 @@ const chatMessages = {
   cliCommand: { zh: " CLI 命令", en: "CLI command" },
   pairedCount: { zh: "已配对 {count} 台", en: "Paired: {count}" },
   codeRequired: { zh: "请输入设备上显示的配对码", en: "Enter the pairing code shown on the device." },
-  approvedHelp: { zh: "已批准（设备自报名称：{name}，设备 ID：{id}），等待设备上线…", en: "Approved (self-reported device name: {name}, device ID: {id}). Waiting for the device to come online…" },
+  approvedHelp: {
+    zh: "已批准（设备自报名称：{name}，设备 ID：{id}），等待设备上线…",
+    en: "Approved (self-reported device name: {name}, device ID: {id}). Waiting for the device to come online…"
+  },
   deniedHelp: { zh: "已拒绝该配对请求，设备将收到 CONSENT_DENIED", en: "Pairing denied. The device will receive CONSENT_DENIED." },
   badCode: { zh: "（配对码无效、已过期或已使用）", en: " (code invalid, expired or already used)" },
   wrongFingerprint: { zh: "（jkt 与该配对请求的设备密钥不一致）", en: " (jkt does not match the device key for this request)" },
@@ -366,7 +375,11 @@ const AvoraChat = (() => {
   const codeChars = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
   const brandOf = (tenant) => { const t = String(tenant || '').trim(); return t ? t[0].toUpperCase() + t.slice(1) : ''; };
 
-  return { chatLocale, chatMessages, parseMarkdown, parseInline, highlight, shortModel, shortId, secs, mergeToolCalls, prettyArgs, steps, summary, metrics, titleOf, groupByDay, stripImages, codeChars, brandOf };
+  return {
+    chatLocale, chatMessages, parseMarkdown, parseInline, highlight, shortModel, shortId, secs,
+    mergeToolCalls, prettyArgs, steps, summary, metrics, titleOf, groupByDay, stripImages,
+    codeChars, brandOf
+  };
 })();
 if (typeof module === 'object' && module.exports) module.exports = AvoraChat;
 
@@ -416,7 +429,9 @@ if (typeof document !== 'undefined') (function () {
     BAD_SIGNATURE: tChat('signatureError'),
     NETWORK: tChat('networkError'),
   };
-  const describe = (code, msg) => (ERR[code] || tChat('error')) + (msg ? tChat('openParen') + msg + tChat('closeParen') : '');
+  // A diagnostic may be in a different language or contain an upstream
+  // response body. Present known codes via the catalog, never raw prose.
+  const describe = code => ERR[code] || tChat('error');
 
   // ---- icons (constant markup only) ----
   const P = {
@@ -425,7 +440,9 @@ if (typeof document !== 'undefined') (function () {
     img: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>', up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
     laptop: '<rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2 19h20"/>', mon: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
     wrench: '<path d="M14.7 6.3a4 4 0 0 0 5 5L22 14l-8 8-3-3 8-8"/><path d="M14.7 6.3 12 3.6a4 4 0 0 0-5.4 5.4L2 13.6 5.4 17l4.6-4.6"/>',
-    x: '<path d="M6 6l12 12M18 6 6 18"/>', more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>', side: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
+    x: '<path d="M6 6l12 12M18 6 6 18"/>',
+    more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+    side: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
     term: '<path d="m4 17 6-5-6-5M12 19h8"/>', link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>', plus: '<path d="M12 5v14M5 12h14"/>', alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5h.01"/>',
     square: '<rect x="6" y="6" width="12" height="12" rx="2"/>', trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
@@ -439,7 +456,17 @@ if (typeof document !== 'undefined') (function () {
   function logo(s, r) {
     const id = 'lg' + (++logoN);
     const t = document.createElement('template');
-    t.innerHTML = `<svg width="${s}" height="${s}" viewBox="0 0 32 32"><defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2bb8a6"/><stop offset="1" stop-color="#0f7a6e"/></linearGradient></defs><rect width="32" height="32" rx="${r}" fill="url(#${id})"/><path d="M9 21.5 14.6 9.5h2.8L23 21.5h-3l-1.1-2.6h-5.8L12 21.5z M14 16.4h3.9L16 11.9z" fill="#fff"/><circle cx="24.5" cy="8" r="2.2" fill="#ccfbf1"/></svg>`;
+    t.innerHTML = `<svg width="${s}" height="${s}" viewBox="0 0 32 32">
+      <defs>
+      <linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2bb8a6"/>
+      <stop offset="1" stop-color="#0f7a6e"/>
+      </linearGradient>
+      </defs>
+      <rect width="32" height="32" rx="${r}" fill="url(#${id})"/>
+      <path d="M9 21.5 14.6 9.5h2.8L23 21.5h-3l-1.1-2.6h-5.8L12 21.5z M14 16.4h3.9L16 11.9z" fill="#fff"/>
+      <circle cx="24.5" cy="8" r="2.2" fill="#ccfbf1"/>
+      </svg>`;
     return t.content.firstChild;
   }
   for (const e of document.querySelectorAll('[data-icon]')) e.prepend(icon(e.dataset.icon, e.dataset.c, Number(e.dataset.s), Number(e.dataset.w || 2)));
@@ -494,7 +521,7 @@ if (typeof document !== 'undefined') (function () {
   $('loginForm').addEventListener('submit', async (ev) => {
     ev.preventDefault(); $('loginErr').textContent = '';
     try { await login({ tenant: $('tenant').value.trim(), user: $('user').value.trim(), key: $('key').value }); $('key').value = ''; }
-    catch (e) { $('loginErr').textContent = e.status === 401 ? tChat('invalidKey') : describe(e.code, e.message); }
+    catch (e) { $('loginErr').textContent = e.status === 401 ? tChat('invalidKey') : describe(e.code); }
   });
   $('logout').onclick = () => { $('meMenu').classList.add('hidden'); logout(); };
   $('meMore').onclick = (e) => { e.stopPropagation(); $('meMenu').classList.toggle('hidden'); };
@@ -517,7 +544,7 @@ if (typeof document !== 'undefined') (function () {
       const res = await fetch('/.well-known/lmbp?tenant=' + encodeURIComponent(auth.tenant));
       if (!res.ok) throw await parseError(res);
       issuer = (await res.json()).issuer;
-    } catch (e) { issuer = location.origin; toast(tChat('metadataError') + describe(e.code, e.message), true); }
+    } catch (e) { issuer = location.origin; toast(tChat('metadataError') + describe(e.code), true); }
     pairLink = 'lmbp://pair?v=2&gateway=' + encodeURIComponent(issuer) + '&tenant=' + encodeURIComponent(auth.tenant) + '&remote=' + encodeURIComponent(location.origin);
     $('pairLink').textContent = pairLink; $('pairLink').title = pairLink;
     if ($('code').value.trim()) openPairModal(null);
@@ -580,7 +607,7 @@ if (typeof document !== 'undefined') (function () {
       refresh(); setTimeout(refresh, 1500);
     } catch (e) {
       const extra = { 404: tChat('badCode'), 409: tChat('wrongFingerprint'), 429: tChat('tooMany') }[e.status] || '';
-      pairMsg(describe(e.code, e.message) + extra, true);
+      pairMsg(describe(e.code) + extra, true);
     } finally { $('approve').disabled = $('deny').disabled = false; }
   }
   $('approve').onclick = () => decide(false);
@@ -594,7 +621,7 @@ if (typeof document !== 'undefined') (function () {
       devices = d.devices || [];
       if (isOpen('pairModal')) updatePairBadge();
       renderDevices(devices); renderModels(m.data || []);
-    } catch (e) { if (e.status !== 401) $('devSub').textContent = tChat('loadError') + describe(e.code, e.message); }
+    } catch (e) { if (e.status !== 401) $('devSub').textContent = tChat('loadError') + describe(e.code); }
   }
   const devIcon = (name) => (/mini|imac|studio|desktop|台式|pc|win/i.test(name || '') ? 'mon' : 'laptop');
   function deviceCard(d) {
@@ -618,7 +645,7 @@ if (typeof document !== 'undefined') (function () {
           menu.remove();
           if (!confirm(tChat('confirmRevoke', { name: d.name }))) return;
           try { await api('POST', '/lmbp/v1/tenant/devices/' + encodeURIComponent(d.device_id) + '/revoke'); toast(tChat('revoked')); refresh(); }
-          catch (err) { toast(describe(err.code, err.message), true); }
+          catch (err) { toast(describe(err.code), true); }
         };
         menu.append(rv);
       }
@@ -747,7 +774,11 @@ if (typeof document !== 'undefined') (function () {
   }
   function openChat(id) {
     if (busy) busy.abort();
-    cur = chats.find((c) => c.id === id) || { id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), title: tChat('newChat'), updated: Date.now(), model: '', messages: [], turns: [] };
+    cur = chats.find((c) => c.id === id) || {
+      id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      title: tChat('newChat'), updated: Date.now(),
+      model: '', messages: [], turns: []
+    };
     if (!chats.includes(cur)) chats.push(cur);
     chats = chats.filter((c) => c === cur || c.turns.length);
     $('title').textContent = cur.title;
@@ -840,7 +871,10 @@ if (typeof document !== 'undefined') (function () {
     const d = (s) => el('span', 'd', s);
     switch (r.k) {
       case 'dispatch': txt.append(document.createTextNode(r.state === 'live' ? tChat('dispatching') : tChat('dispatched')), el('b', '', r.device)); break;
-      case 'first': txt.append(document.createTextNode(L.shortModel(a.modelId) + (r.state === 'live' ? tChat('waiting') : tChat('started')))); if (r.ttft != null) txt.append(d(tChat('firstMetric') + Math.round(r.ttft) + ' ms')); break;
+      case 'first':
+        txt.append(document.createTextNode(L.shortModel(a.modelId) + (r.state === 'live' ? tChat('waiting') : tChat('started'))));
+        if (r.ttft != null) txt.append(d(tChat('firstMetric') + Math.round(r.ttft) + ' ms'));
+        break;
       case 'tools': txt.append(document.createTextNode(tChat('callingTool')), d('· finish: tool_calls')); break;
       case 'gen': txt.append(document.createTextNode(tChat('generating'))); break;
       case 'done': txt.append(document.createTextNode(tChat('finished')), d('· finish: ' + r.finish)); break;
@@ -854,7 +888,14 @@ if (typeof document !== 'undefined') (function () {
   function toolCard(t) {
     const card = el('div', 'tool');
     const h = el('button', 'th'); h.type = 'button';
-    h.append(icon('wrench', '#5f5f5b', 14), el('span', 'fn', t.name || tChat('unknownTool')), el('span', 'tag req', tChat('requested')), el('span', 'sp'), el('span', 'cid', L.shortId(t.id, 8, 0).replace(/…$/, '') || ''), icon('chev', '#8a8a86', 13));
+    h.append(
+      icon('wrench', '#5f5f5b', 14),
+      el('span', 'fn', t.name || tChat('unknownTool')),
+      el('span', 'tag req', tChat('requested')),
+      el('span', 'sp'),
+      el('span', 'cid', L.shortId(t.id, 8, 0).replace(/…$/, '') || ''),
+      icon('chev', '#8a8a86', 13)
+    );
     h.lastChild.previousSibling.title = t.id || '';
     h.onclick = () => card.classList.toggle('fold');
     const pre = el('pre');
@@ -897,7 +938,7 @@ if (typeof document !== 'undefined') (function () {
     if (a.text || live) { renderMarkdown(v.body, a.text); if (live) addCursor(v.body); }
     else v.body.textContent = a.state === 'stopped' ? tChat('stoppedText') : (a.tools || []).length ? '' : tChat('noOutput');
     v.tail.textContent = '';
-    if (a.error && a.state === 'error') { const e = el('div', 'err'); e.append(el('b', '', a.error.code), document.createTextNode(describe(a.error.code, a.error.message))); v.tail.append(e); }
+    if (a.error && a.state === 'error') { const e = el('div', 'err'); e.append(el('b', '', a.error.code), document.createTextNode(describe(a.error.code))); v.tail.append(e); }
     if (!live) {
       const act = el('div', 'act');
       const cp = el('button', 'ib'); cp.type = 'button'; cp.title = tChat('copyReply'); cp.append(icon('copy', '#8a8a86', 15)); cp.onclick = () => copy(a.text || '', tChat('reply'));

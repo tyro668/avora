@@ -1,0 +1,93 @@
+{{define "head"}}<!doctype html>
+<html lang="{{t "lang"}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Mock SaaS · {{t "chat"}}</title>
+  <style>{{template "page.css"}}</style>
+</head>
+<body>{{end}}
+
+{{define "login"}}
+{{template "head"}}
+<div class="auth-box">
+  <h2 style="margin-top:0">{{t "signIn"}}</h2>
+  {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
+  <form method="post" action="/login{{if .Lang}}?lang={{.Lang}}{{end}}">
+    <input type="hidden" name="next" value="{{.Next}}">
+    <p><input name="user" placeholder="{{t "username"}}" style="width:100%"></p>
+    <p><input name="password" type="password" placeholder="{{t "password"}}" style="width:100%"></p>
+    <button style="width:100%">{{t "login"}}</button>
+  </form>
+</div>
+</body></html>{{end}}
+
+{{define "link"}}
+{{template "head"}}
+<header>
+  <h1>Mock SaaS · {{t "authorize"}}</h1>
+  <span class="sp"></span>
+  <span>{{t "user"}}<b>{{.User}}</b></span>
+  <a href="/{{if .Lang}}?lang={{.Lang}}{{end}}">{{t "back"}}</a>
+</header>
+<div class="auth-box" style="max-width:480px">
+  <h3>{{t "link"}}</h3>
+  <p style="color:var(--mut)">{{t "codeIntro"}}<span class="code" style="font-size:16px">BCDF-GHJK</span>{{t "codeHelp"}}</p>
+  {{if .Result}}
+    <p class="ok">
+      {{if eq (index .Result "status") "approved"}}{{t "approved"}}{{else}}{{t "denied"}}{{end}}
+      {{t "name"}}{{index .Result "device_name"}}{{t "id"}}{{index .Result "device_id"}}{{t "endParen"}}
+    </p>
+  {{end}}
+  {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
+  <form method="post" action="/link{{if .Lang}}?lang={{.Lang}}{{end}}">
+    <input type="hidden" name="jkt" value="{{.JKT}}">
+    <p><input name="user_code" value="{{.Code}}" placeholder="XXXX-XXXX" class="code" style="width:100%" autocomplete="off"></p>
+    <div style="display:flex;gap:8px">
+      <button style="flex:1">{{t "allow"}}</button>
+      <button name="deny" value="1" class="sec">{{t "deny"}}</button>
+    </div>
+  </form>
+</div>
+</body></html>{{end}}
+
+{{define "home"}}
+{{template "head"}}
+<header>
+  <h1>Mock SaaS · {{t "chat"}}</h1>
+  <span class="sp"></span>
+  <span><b>{{.User}}</b>{{t "tenant"}}{{.Tenant}}{{t "endParen"}}</span>
+  <a href="/link{{if .Lang}}?lang={{.Lang}}{{end}}">{{t "pair"}}</a>
+  <form style="display:inline" method="post" action="/logout{{if .Lang}}?lang={{.Lang}}{{end}}">
+    <button class="sec">{{t "logout"}}</button>
+  </form>
+</header>
+<div class="wrap">
+  <div class="workspace">
+    <div>
+      <div class="card">
+        <h3>{{t "devices"}}</h3>
+        <div id="devices">{{t "loading"}}</div>
+        <p style="color:var(--mut);font-size:12.5px;margin-bottom:0">
+          {{t "paste"}}<code>{{.Public}}</code>{{t "start"}}
+        </p>
+      </div>
+    </div>
+    <div class="chat-panel">
+      <div class="chat-bar">
+        <span style="font-weight:600;font-size:13px;color:var(--mut)">{{t "model"}}</span>
+        <select id="model"></select>
+        <span style="flex:1"></span>
+        <button class="sec" id="clear" type="button">{{t "clear"}}</button>
+      </div>
+      <div id="chat"></div>
+      <div class="composer">
+        <textarea id="prompt" rows="2" placeholder="{{t "placeholder"}}">{{t "example"}}</textarea>
+        <button id="send">{{t "send"}}</button>
+        <button id="stop" class="sec" style="display:none">{{t "stop"}}</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script>{{template "chat.js"}}</script>
+</body></html>{{end}}

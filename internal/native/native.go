@@ -6,12 +6,9 @@ package native
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -25,109 +22,7 @@ import (
 	"github.com/tyro668/avora/internal/lmbp/client"
 )
 
-// localIdentity is identity.json: the per-install data key plus display
-// fields. The device private keys live encrypted in device_key.enc.
-type localIdentity struct {
-	Version   int       `json:"version,omitempty"`
-	DataKey   string    `json:"data_key"`
-	RemoteURL string    `json:"remote_url,omitempty"` // v1 display field, kept
-	DeviceID  string    `json:"device_id,omitempty"`  // v1 only; migrated to Bindings
-	Bindings  []binding `json:"bindings,omitempty"`
-	// PendingCleanup lists key files (relative to the data dir) of revoked
-	// connections that still have to be deleted; retried at every start.
-	PendingCleanup []string `json:"pending_cleanup,omitempty"`
-	// JournalKey is the upstream app's name for the same key (dda2be5 sealed
-	// adapters.enc with it). It is kept on disk so a downgrade still works,
-	// and tried as a legacy key when it differs from DataKey.
-	JournalKey string   `json:"journal_key,omitempty"`
-	backupKeys []string // keys read from this installation's v1 identity backup
-}
-
-// Keep the installation's current data key, or adopt the first historical
-// key when upgrading an identity that has none. Never restore bindings
-// from the v1 backup: the user may already have revoked them.
-func loadIdentity(dir string) (localIdentity, error) {
-	var id localIdentity
-	f := filepath.Join(dir, "identity.json")
-	if err := durable.ReadJSON(f, &id); err != nil {
-		return id, err
-	}
-	var backup localIdentity
-	if err := durable.ReadJSON(f+".v1.bak", &backup); err == nil && (backup.DataKey != "" || backup.JournalKey != "") {
-		id.backupKeys = []string{backup.DataKey, backup.JournalKey}
-	} else if err != nil && id.DataKey == "" && id.JournalKey == "" {
-		return id, fmt.Errorf("read historical identity: %w", err)
-	}
-	if id.DataKey != "" {
-		return id, migrateV1(dir, &id)
-	}
-	if keys := id.legacyKeys(); len(keys) > 0 {
-		for _, key := range keys {
-			if _, err := durable.NewCipher(key); err == nil {
-				id.DataKey = key
-				break
-			}
-		}
-		if id.DataKey == "" {
-			return id, errors.New("invalid historical data key in the local identity files")
-		}
-	} else {
-		key := make([]byte, 32)
-		if _, err := rand.Read(key); err != nil {
-			return id, err
-		}
-		id.DataKey = hex.EncodeToString(key)
-	}
-	if id.Version < storeVersion {
-		return id, migrateV1(dir, &id) // backs up the original identity before writing v2
-	}
-	return id, durable.WriteJSON(f, id)
-}
-
-func (id localIdentity) legacyKeys() []string {
-	var keys []string
-	for _, k := range append([]string{id.JournalKey}, id.backupKeys...) {
-		if k != "" && k != id.DataKey && !slices.Contains(keys, k) {
-			keys = append(keys, k)
-		}
-	}
-	return keys
-}
-
 const deviceKeyFile = "device_key.enc"
-
-// loadDevice decrypts the lmbp identity (Ed25519 + X25519 private keys and
-// the pinned gateway key) with the per-install data key.
-func loadDevice(dir string, id localIdentity) (*client.Identity, error) {
-	if id.DeviceID == "" {
-		return nil, nil
-	}
-	b, err := os.ReadFile(filepath.Join(dir, deviceKeyFile))
-	if err != nil {
-		return nil, err
-	}
-	c, err := durable.NewCipher(id.DataKey)
-	if err != nil {
-		return nil, err
-	}
-	var v client.Identity
-	if err := c.Open(b, &v); err != nil || !v.Valid() {
-		return nil, errors.New("device key file is corrupt or encrypted with another key; pair again")
-	}
-	return &v, nil
-}
-
-func saveDevice(dir string, id localIdentity, v client.Identity) error {
-	c, err := durable.NewCipher(id.DataKey)
-	if err != nil {
-		return err
-	}
-	b, err := c.Seal(v)
-	if err != nil {
-		return err
-	}
-	return durable.Write(filepath.Join(dir, deviceKeyFile), b)
-}
 
 type pairSession struct {
 	id     string
@@ -180,7 +75,9 @@ func result(data any, err error) string {
 // newCore builds the shared adapter pool and one link per binding. A
 // binding whose key cannot be opened is reported, not fatal.
 func newCore(dir string, id localIdentity) (*connector.Connector, error) {
-	core, err := connector.New(connector.Config{DataKey: id.DataKey, LegacyDataKeys: id.legacyKeys(), AdapterFile: filepath.Join(dir, "adapters.enc"), Audit: runtime.audit})
+	cfg := startupConfig(dir, id)
+	cfg.Audit = runtime.audit
+	core, err := connector.New(cfg)
 	if err != nil {
 		return nil, err
 	}

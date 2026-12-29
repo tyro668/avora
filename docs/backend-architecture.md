@@ -35,6 +35,7 @@ internal/backend/
 - 原生动作 `backends` 向桌面端输出描述表，UI 据此渲染表单；不认识的历史类型只读展示。
 - 原生动作 `login_status` 对 Codex / Grok / Antigravity 返回 `ready` / `required` / `unknown` 及登录指引，凭据始终由官方 CLI 自行管理。
 - **思考强度**：`default` 存为空值（不覆盖模型默认）。OpenAI 兼容支持 `off|low|medium|high`；Anthropic / Ollama 仅支持默认；Codex 支持 `off|none|minimal|low|medium|high|xhigh|max|ultra`（`off` 规范为 `none`）；Grok 支持 `none` 至 `max`；Antigravity 支持 `none` 至 `ultra`。订阅模型的实际可选档位仍以模型目录为准。
+- **存量方案升级**：启动时由 `internal/connector/adapter_migration.go` 在加载前一次性将 Grok Build 和 Antigravity 的历史 `off` 转成默认值（不是 `none`）。新建和修改必须使用当前目录中的值。迁移保留未知字段；写入失败不把可读配置当作损坏文件清空。
 
 ## CLI 后端
 

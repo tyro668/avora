@@ -17,13 +17,17 @@ func schemeNameKey(s string) string { return strings.ToLower(strings.TrimSpace(s
 // DefaultSchemeName returns the model itself when free, otherwise
 // "<model>_<n>" with the smallest n >= 2 not used by any name in taken (compared like scheme names).
 func DefaultSchemeName(model string, taken []string) string {
-	model = strings.TrimSpace(model)
-	if model == "" {
-		model = "scheme"
-	}
 	used := map[string]bool{}
 	for _, t := range taken {
 		used[schemeNameKey(t)] = true
+	}
+	return availableName(model, used)
+}
+
+func availableName(model string, used map[string]bool) string {
+	model = strings.TrimSpace(model)
+	if model == "" {
+		model = "scheme"
 	}
 	if c := withSuffix(model, ""); !used[schemeNameKey(c)] {
 		return c
@@ -96,52 +100,41 @@ func (x *Connector) settleNameLocked(a *AdapterConfig) error {
 	return nil
 }
 
-// dedupeNamesLocked makes names loaded from older configs unique in memory
-// (ordered by ID, later duplicates get " (2)", " (3)", ...), and fills empty
-// names. The file is rewritten on the next adapter change.
-func (x *Connector) dedupeNamesLocked() {
-	ids := make([]string, 0, len(x.adapters))
-	for id := range x.adapters {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
+// MaxSchemeNameBytes is the scheme name limit (UTF-8 bytes) checked on
+// every save and load.
+const MaxSchemeNameBytes = 100
+
+// settleInitialNames gives unnamed schemes a model-derived name, resolving
+// collisions by ID without changing input order or stealing an explicit name.
+func settleInitialNames(list []AdapterConfig, existing map[string]AdapterConfig) {
 	used := map[string]bool{}
-	taken := []string{}
-	for _, id := range ids {
-		a := x.adapters[id]
-		// An over-long name (written by an older version) is cut to fit:
-		// loading never fails because of a name.
-		a.Name = clipBytes(strings.TrimSpace(a.Name), MaxSchemeNameBytes)
+	reserved := map[string]bool{}
+	for _, a := range existing {
+		used[schemeNameKey(a.Name)] = true
+		reserved[schemeNameKey(a.Name)] = true
+	}
+	order := make([]int, len(list))
+	for i, a := range list {
+		order[i] = i
+		list[i].Name = clipBytes(strings.TrimSpace(a.Name), MaxSchemeNameBytes)
+		reserved[schemeNameKey(list[i].Name)] = true
+	}
+	sort.SliceStable(order, func(i, j int) bool { return list[order[i]].ID < list[order[j]].ID })
+	for _, i := range order {
+		a := &list[i]
 		if a.Name == "" && len(a.Models) > 0 {
-			all := append(append([]string(nil), taken...), x.namesLocked(id)...)
-			a.Name = DefaultSchemeName(a.Models[0], all)
+			a.Name = availableName(a.Models[0], reserved)
 		}
 		if used[schemeNameKey(a.Name)] {
-			base := a.Name
 			for n := 2; ; n++ {
-				c := withSuffix(base, fmt.Sprintf(" (%d)", n))
-				if !used[schemeNameKey(c)] && !x.nameUsedByOtherLocked(id, c) {
-					a.Name = c
+				candidate := withSuffix(a.Name, fmt.Sprintf(" (%d)", n))
+				if !reserved[schemeNameKey(candidate)] {
+					a.Name = candidate
 					break
 				}
 			}
 		}
+		reserved[schemeNameKey(a.Name)] = true
 		used[schemeNameKey(a.Name)] = true
-		taken = append(taken, a.Name)
-		x.adapters[id] = a
 	}
 }
-
-func (x *Connector) nameUsedByOtherLocked(skip, name string) bool {
-	k := schemeNameKey(name)
-	for id, a := range x.adapters {
-		if id != skip && schemeNameKey(a.Name) == k {
-			return true
-		}
-	}
-	return false
-}
-
-// MaxSchemeNameBytes is the scheme name limit (UTF-8 bytes) checked on
-// every save and load.
-const MaxSchemeNameBytes = 100

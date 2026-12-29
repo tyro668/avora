@@ -128,10 +128,16 @@ func (x *Connector) saveAdaptersLocked() error {
 	if err != nil {
 		return err
 	}
+	return x.commitAdapterBytesLocked(b)
+}
+
+// Both startup migration and runtime writes must handle a directory sync
+// failure after the rename. lastSaved is the exact previous sealed file.
+func (x *Connector) commitAdapterBytesLocked(b []byte) error {
 	if x.adaptersBlocked != nil {
 		return x.adaptersBlocked
 	}
-	err = writeAdapterFile(x.cfg.AdapterFile, b)
+	err := writeAdapterFile(x.cfg.AdapterFile, b)
 	if err == nil {
 		x.lastSaved = b
 		return nil

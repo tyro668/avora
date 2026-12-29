@@ -8,7 +8,7 @@ import (
 func TestRegistryEffortsPerType(t *testing.T) {
 	ok := func(*Config, bool) error { return nil }
 	r := NewRegistry(
-		Definition{Type: "cli", Label: "CLI", Short: "c", Aliases: []string{"cl"}, Efforts: []string{"low", "none"}, EffortAliases: map[string]string{"off": "none"}, Validate: ok, New: func(Config, Dependencies) Backend { return nil }},
+		Definition{Type: "cli", Label: "CLI", Short: "c", Aliases: []string{"cl"}, Efforts: []string{"low", "none", "off"}, EffortAliases: map[string]string{"off": "none"}, Validate: ok, New: func(Config, Dependencies) Backend { return nil }},
 		Definition{Type: "http", Label: "HTTP", Short: "h", Efforts: HTTPEfforts, Validate: ok, New: func(Config, Dependencies) Backend { return nil }},
 	)
 	for _, tc := range []struct{ typ, effort, stored, err string }{

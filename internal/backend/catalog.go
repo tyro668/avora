@@ -51,10 +51,6 @@ func (d Definition) AllowsEffort(effort string) bool {
 	if effort == "" || effort == "default" {
 		return true
 	}
-	// Accept stored legacy aliases without advertising them as new choices.
-	if _, ok := d.EffortAliases[effort]; ok {
-		return true
-	}
 	for _, e := range d.Efforts {
 		if e == effort {
 			return true

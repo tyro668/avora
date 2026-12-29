@@ -1,11 +1,13 @@
 package native
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/tyro668/avora/internal/durable"
 	"github.com/tyro668/avora/internal/lmbp"
 	"github.com/tyro668/avora/internal/lmbp/client"
 )
@@ -30,4 +32,38 @@ func TestDeviceKeysAreEncryptedAtRest(t *testing.T) {
 	if _, err := loadDevice(dir, id); err == nil {
 		t.Fatal("decrypted with the wrong key")
 	}
+}
+
+// Fixtures for simulating a pre-bindings installation.
+// loadDevice decrypts the lmbp identity (Ed25519 + X25519 private keys and
+// the pinned gateway key) with the per-install data key.
+func loadDevice(dir string, id localIdentity) (*client.Identity, error) {
+	if id.DeviceID == "" {
+		return nil, nil
+	}
+	b, err := os.ReadFile(filepath.Join(dir, deviceKeyFile))
+	if err != nil {
+		return nil, err
+	}
+	c, err := durable.NewCipher(id.DataKey)
+	if err != nil {
+		return nil, err
+	}
+	var v client.Identity
+	if err := c.Open(b, &v); err != nil || !v.Valid() {
+		return nil, errors.New("device key file is corrupt or encrypted with another key; pair again")
+	}
+	return &v, nil
+}
+
+func saveDevice(dir string, id localIdentity, v client.Identity) error {
+	c, err := durable.NewCipher(id.DataKey)
+	if err != nil {
+		return err
+	}
+	b, err := c.Seal(v)
+	if err != nil {
+		return err
+	}
+	return durable.Write(filepath.Join(dir, deviceKeyFile), b)
 }

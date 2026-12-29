@@ -227,7 +227,7 @@ func TestReasoningCatalogAndWireEffort(t *testing.T) {
 	if err != nil || len(catalog) != 2 || !catalog[0].ReasoningKnown || catalog[0].DefaultReasoningEffort != "high" || len(catalog[0].ReasoningEfforts) != 4 || len(catalog[1].ReasoningEfforts) != 0 {
 		t.Fatalf("catalog: %+v %v", catalog, err)
 	}
-	for _, effort := range []string{"", "default", "off", "low", "medium", "high", "xhigh", "none", "max"} {
+	for _, effort := range []string{"", "default", "low", "medium", "high", "xhigh", "none", "max"} {
 		t.Run(effort, func(t *testing.T) {
 			a := fixture(t).(*Adapter)
 			a.config.ReasoningEffort = effort

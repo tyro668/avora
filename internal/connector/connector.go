@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -111,11 +112,20 @@ func New(cfg Config) (*Connector, error) {
 			return nil, err
 		}
 	}
-	x := &Connector{cfg: cfg, cipher: c, adapters: map[string]AdapterConfig{}, health: map[string]AdapterHealth{}, running: map[string]runSlot{}, live: newLiveTaskHub(), links: map[string]*link{},
+	migrationKeys := cfg.LegacyDataKeys
+	cfg.LegacyDataKeys = nil
+	x := &Connector{
+		cfg: cfg, cipher: c,
+		adapters:    map[string]AdapterConfig{},
+		health:      map[string]AdapterHealth{},
+		running:     map[string]runSlot{},
+		live:        newLiveTaskHub(),
+		links:       map[string]*link{},
 		client:      &http.Client{Timeout: 35 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		modelClient: &http.Client{Timeout: 0, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
-	for _, a := range cfg.Adapters {
-		a.Name = clipBytes(strings.TrimSpace(a.Name), MaxSchemeNameBytes)
+	seeds := slices.Clone(cfg.Adapters)
+	settleInitialNames(seeds, nil)
+	for _, a := range seeds {
 		if err := validateLoadedAdapter(&a); err != nil {
 			return nil, err
 		}
@@ -125,11 +135,15 @@ func New(cfg Config) (*Connector, error) {
 		x.adapters[a.ID] = a
 	}
 	if cfg.AdapterFile != "" {
+		notes, err := x.migrateAdapterFile(migrationKeys)
+		if err != nil {
+			return nil, fmt.Errorf("migrate adapter file: %w", err)
+		}
+		x.notes = notes
 		if err := x.loadAdapterFile(); err != nil {
 			return nil, err
 		}
 	}
-	x.dedupeNamesLocked() // single-threaded: older configs may repeat names
 	return x, nil
 }
 
@@ -711,11 +725,8 @@ func (x *Connector) probeAll(ctx context.Context) []AdapterHealth {
 	return out
 }
 
-// loadAdapterFile reads the sealed adapter list. It tries DataKey, then
-// each legacy key (re-encrypting with DataKey on success). A file that no
-// key opens, or that is corrupt, must not brick startup: it is moved to
-// adapters.enc.bak-<timestamp>, the list starts empty, and Status reports
-// adapter_recovery so the UI can ask the user to re-add the adapters.
+// loadAdapterFile reads only the current format. Unreadable files are
+// backed up and reported via adapter_recovery, never silently discarded.
 func (x *Connector) loadAdapterFile() error {
 	f := x.cfg.AdapterFile
 	x.recovery = loadRecoveryNotice(f)
@@ -726,7 +737,8 @@ func (x *Connector) loadAdapterFile() error {
 	if err != nil {
 		return err
 	}
-	saved, migrated, openErr := openAdapters(b, x.cipher, x.cfg.LegacyDataKeys)
+	var saved []AdapterConfig
+	openErr := x.cipher.Open(b, &saved)
 	if openErr == nil {
 		x.lastSaved = b
 	}
@@ -754,18 +766,15 @@ func (x *Connector) loadAdapterFile() error {
 	// duplicate ID) is left out, with a warning. A Codex CLI that is not
 	// runnable right now is not a validation failure here (review9 P2-4).
 	for _, a := range saved {
-		a.Name = clipBytes(strings.TrimSpace(a.Name), MaxSchemeNameBytes) // an over-long legacy name never bricks startup
-		// saved before duplicates were refused: drop repeats, keep serving
-		if u, dups := lmbp.Unique(a.Capabilities); len(dups) > 0 {
-			a.Capabilities = u
-			if x.notes == nil {
-				x.notes = map[string]string{}
-			}
-			x.notes[a.ID] = fmt.Sprintf("duplicate capability %q removed from the saved configuration", dups[0])
+		err := validateLoadedAdapter(&a)
+		_, duplicate := x.adapters[a.ID]
+		if duplicate {
+			err = errors.New("duplicate adapter ID")
 		}
-		if err := validateLoadedAdapter(&a); err != nil {
-			if _, dup := x.adapters[a.ID]; a.ID == "" || len(a.ID) > 64 || strings.Contains(a.ID, "/") || dup {
-				x.loadWarnings = append(x.loadWarnings, fmt.Sprintf("a saved scheme with an unusable ID %q was skipped (%v); it is dropped at the next scheme change", a.ID, err))
+		if err != nil {
+			if duplicate || a.ID == "" || len(a.ID) > 64 || strings.Contains(a.ID, "/") {
+				x.loadWarnings = append(x.loadWarnings, fmt.Sprintf(
+					"a saved scheme with an unusable ID %q was skipped (%v); it is dropped at the next scheme change", a.ID, err))
 				continue
 			}
 			if x.invalid == nil {
@@ -792,28 +801,7 @@ func (x *Connector) loadAdapterFile() error {
 		}
 		total += len(a.Models)
 	}
-	if migrated {
-		return x.saveAdaptersLocked() // single-threaded: called from New
-	}
 	return nil
-}
-
-func openAdapters(b []byte, c *durable.Cipher, legacy []string) (saved []AdapterConfig, migrated bool, err error) {
-	if err = c.Open(b, &saved); err == nil {
-		return saved, false, nil
-	}
-	first := err
-	for _, k := range legacy {
-		lc, kerr := durable.NewCipher(k)
-		if kerr != nil {
-			continue
-		}
-		saved = nil
-		if lc.Open(b, &saved) == nil {
-			return saved, true, nil
-		}
-	}
-	return nil, false, fmt.Errorf("adapter file cannot be decrypted with the current key: %w", first)
 }
 
 // recoveryNotice is persisted next to the adapter file after an unreadable

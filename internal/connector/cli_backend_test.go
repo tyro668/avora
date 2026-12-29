@@ -86,8 +86,8 @@ func TestCLIConfigurationRoundTrip(t *testing.T) {
 func TestReasoningConfigurationRoundTrip(t *testing.T) {
 	allowed := map[string][]string{
 		"codex_app_server":  {"off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"},
-		"grok_build":        {"off", "none", "minimal", "low", "medium", "high", "xhigh", "max"},
-		"antigravity_cli":   {"off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"},
+		"grok_build":        {"none", "minimal", "low", "medium", "high", "xhigh", "max"},
+		"antigravity_cli":   {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"},
 		"openai_compatible": {"off", "low", "medium", "high"},
 	}
 	for typ, efforts := range allowed {
@@ -118,7 +118,7 @@ func TestReasoningConfigurationRoundTrip(t *testing.T) {
 					t.Fatal(err)
 				}
 				want := effort
-				if effort == "default" || (effort == "off" && (typ == "grok_build" || typ == "antigravity_cli")) {
+				if effort == "default" {
 					want = ""
 				}
 				if effort == "off" && typ == "codex_app_server" {

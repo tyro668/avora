@@ -1,16 +1,12 @@
 package native
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"time"
 
 	"github.com/tyro668/avora/internal/connector"
 	"github.com/tyro668/avora/internal/durable"
@@ -89,106 +85,6 @@ func checkBinding(dir string, b binding) error {
 
 func bindingKeyFile(id string) string { return filepath.Join("bindings", id, deviceKeyFile) }
 
-func copyIfAbsent(src, dst string) error {
-	if _, err := os.Stat(dst); err == nil {
-		return nil
-	}
-	b, err := os.ReadFile(src)
-	if err != nil {
-		return err
-	}
-	return durable.Write(dst, b)
-}
-
-// migrateV1 turns a v1 single pairing into the first binding. It never
-// deletes the only copy of a key: the v1 files are backed up first and the
-// new key file is verified before the old one is renamed to its backup.
-func migrateV1(dir string, id *localIdentity) error {
-	if id.Version >= storeVersion {
-		return nil
-	}
-	f := filepath.Join(dir, "identity.json")
-	if id.DeviceID != "" {
-		old := filepath.Join(dir, deviceKeyFile)
-		raw, rerr := readFile(old)
-		missing := errors.Is(rerr, os.ErrNotExist)
-		if rerr != nil && !missing {
-			// Permission or I/O error: the key may well exist. Touch
-			// nothing (the v1 state stays as it is) and retry next start.
-			return fmt.Errorf("read v1 device key %s (nothing was changed; fix access and restart): %w", old, rerr)
-		}
-		if err := copyIfAbsent(f, f+".v1.bak"); err != nil {
-			return fmt.Errorf("backup identity.json: %w", err)
-		}
-		if rerr == nil {
-			if err := copyIfAbsent(old, old+".v1.bak"); err != nil {
-				return fmt.Errorf("backup device key: %w", err)
-			}
-		}
-		bid, err := newBindingID()
-		if err != nil {
-			return err
-		}
-		b := binding{ID: bid, DeviceID: id.DeviceID, RemoteURL: id.RemoteURL, KeyFile: bindingKeyFile(bid), Migrated: true,
-			PairedAt: time.Now().UTC().Format(time.RFC3339),
-			// keep serving what the single pairing served before
-			Policy: connector.Policy{Allow: []string{"*"}}}
-		if missing {
-			// The v1 key is gone: keep the pairing as a broken binding (state
-			// error in status) the user can revoke and pair again, instead
-			// of refusing to start.
-			id.Bindings = append(id.Bindings, b)
-			id.DeviceID, id.Version = "", storeVersion
-			return writeJSON(f, id)
-		}
-		if v, _, err := openStoredDevice(raw, *id); err == nil {
-			b.Issuer, b.Tenant, b.SaaSName = v.Issuer, v.Tenant, v.SaaSName
-		}
-		if err := checkBinding(dir, b); err != nil {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Join(dir, "bindings", bid), 0o700); err != nil {
-			return err
-		}
-		if err := durable.Write(filepath.Join(dir, b.KeyFile), raw); err != nil {
-			return err
-		}
-		if back, err := os.ReadFile(filepath.Join(dir, b.KeyFile)); err != nil || string(back) != string(raw) {
-			return errors.New("migrate pairing: key copy verification failed")
-		}
-		id.Bindings = append(id.Bindings, b)
-		id.DeviceID = ""
-		id.Version = storeVersion
-		if err := writeJSON(f, id); err != nil {
-			if !durable.Committed(err) {
-				// old identity.json intact: the new key copy is unreferenced
-				_ = os.RemoveAll(filepath.Join(dir, "bindings", bid))
-				return err
-			}
-			// Renamed, directory sync failed: the v2 file may reference the
-			// new key, so never delete it. If it reads back as written the
-			// migration is done; otherwise the next start decides (v1 again
-			// → re-migrate, orphan cleanup drops this copy; v2 → uses it).
-			want, _ := json.Marshal(id)
-			if got, rerr := readFile(f); rerr != nil || !bytes.Equal(got, want) {
-				return fmt.Errorf("migrate pairing: identity.json state uncertain, restart to retry: %w", err)
-			}
-		}
-		// the .v1.bak copy stays. Review7 #16: if the original key cannot
-		// be removed it is a plaintext-path leftover of the private key:
-		// persist it for cleanup so every start retries (and revoke deletes it).
-		if err := removeOne(old); err != nil && !errors.Is(err, os.ErrNotExist) {
-			id.PendingCleanup = appendNew(id.PendingCleanup, deviceKeyFile)
-			if werr := writeJSON(f, id); werr != nil {
-				return fmt.Errorf("migrate pairing: record v1 key cleanup: %w", werr)
-			}
-		}
-		return nil
-	}
-	id.Version = storeVersion
-	return writeJSON(f, id)
-}
-
 func openKey(raw []byte, dataKey string) (*client.Identity, error) {
 	c, err := durable.NewCipher(dataKey)
 	if err != nil {
@@ -199,21 +95,6 @@ func openKey(raw []byte, dataKey string) (*client.Identity, error) {
 		return nil, errors.New("device key file is corrupt or encrypted with another key; pair again")
 	}
 	return &v, nil
-}
-
-// The returned flag means the device key must be sealed with the current
-// data key before a later start can dispense with the historical keys.
-func openStoredDevice(raw []byte, id localIdentity) (*client.Identity, bool, error) {
-	device, err := openKey(raw, id.DataKey)
-	if err == nil {
-		return device, false, nil
-	}
-	for _, old := range id.legacyKeys() {
-		if device, err := openKey(raw, old); err == nil {
-			return device, true, nil
-		}
-	}
-	return nil, false, err
 }
 
 func loadBinding(dir string, id localIdentity, b binding) (*client.Identity, error) {
@@ -227,11 +108,7 @@ func loadBinding(dir string, id localIdentity, b binding) (*client.Identity, err
 	if err != nil {
 		return nil, err
 	}
-	device, migrated, err := openStoredDevice(raw, id)
-	if migrated {
-		err = saveBinding(dir, id, b, *device)
-	}
-	return device, err
+	return openKey(raw, id.DataKey)
 }
 
 func saveBinding(dir string, id localIdentity, b binding, v client.Identity) error {

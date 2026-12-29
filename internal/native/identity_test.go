@@ -106,3 +106,19 @@ func TestFreshInstallGeneratesKeyOnce(t *testing.T) {
 		t.Fatal("key regenerated on second start")
 	}
 }
+
+func TestMigrationNeverRewritesFutureIdentity(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "identity.json")
+	const original = `{"version":999,"new_field":"future"}`
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadIdentity(dir); err == nil {
+		t.Fatal("accepted unsupported identity version")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != original {
+		t.Fatal("future identity was modified", err)
+	}
+}

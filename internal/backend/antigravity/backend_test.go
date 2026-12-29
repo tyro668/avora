@@ -365,7 +365,7 @@ func TestEffortUsesAvailableVariants(t *testing.T) {
 
 func TestReasoningVariantWireModel(t *testing.T) {
 	for _, tc := range []struct{ model, effort, want string }{
-		{"flash-high", "", "flash-high"}, {"flash-high", "default", "flash-high"}, {"flash-high", "off", "flash-high"},
+		{"flash-high", "", "flash-high"}, {"flash-high", "default", "flash-high"}, {"flash-high", "off", ""},
 		{"flash-high", "low", "flash-low"}, {"flash-low", "medium", "flash-medium"}, {"flash-low", "high", "flash-high"},
 		{"flash-high", "none", ""}, {"flash-high", "xhigh", ""}, {"m", "low", ""}, {"custom", "low", ""},
 	} {

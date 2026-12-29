@@ -99,7 +99,8 @@ func TestAdapterFileUnreadableIsBackedUp(t *testing.T) {
 			if b, _ := os.ReadFile(f); string(b) == string(orig) {
 				t.Fatal("unreadable file must be moved aside")
 			}
-			if saved, migrated, err := openAdapters(mustRead(t, f), x.cipher, nil); err != nil || migrated || len(saved) != 0 {
+			var saved []AdapterConfig
+			if err := x.cipher.Open(mustRead(t, f), &saved); err != nil || len(saved) != 0 {
 				t.Fatalf("adapters.enc must be an empty list under the current key: %v %v", saved, err)
 			}
 			rec, ok := x.Status()["adapter_recovery"].(map[string]any)
@@ -166,7 +167,8 @@ func TestAdapterRecoveryNoticeAcknowledged(t *testing.T) {
 	if _, err := y.CreateAdapter(oneAdapter[0]); err != nil {
 		t.Fatal(err)
 	}
-	if saved, _, err := openAdapters(mustRead(t, f), y.cipher, nil); err != nil || len(saved) != 1 {
+	var saved []AdapterConfig
+	if err := y.cipher.Open(mustRead(t, f), &saved); err != nil || len(saved) != 1 {
 		t.Fatalf("new adapter must be sealed with the current key: %v", err)
 	}
 	z, err := New(Config{DataKey: keyB, AdapterFile: f})

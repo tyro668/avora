@@ -74,5 +74,5 @@ CLI 方案的隔离边界与限制见 [本地后端架构](docs/backend-architec
 
 ## 从源码构建与验证
 
-- **桌面端构建**：macOS `./scripts/build-macos.sh`，Windows `.\scripts\build-windows.ps1`（需 Go ≥ 1.24.6、Flutter），详见 [docs/release.md](docs/release.md)。
+- **桌面端构建**：macOS `./scripts/build-macos.sh`，Windows `.\scripts\build-windows.ps1`（需 Go ≥ 1.27（更新器独立模块，核心模块仍为 1.24.6）、Flutter），详见 [docs/release.md](docs/release.md)。
 - **全量校验**：`scripts/verify-all.sh`（覆盖路由检查、规范与测试向量、全语言 SDK / mock、互通测试及聊天页 E2E，任何跳过均判失败）。

@@ -5,6 +5,22 @@
 - **下载**：在 [Releases](https://github.com/tyro668/avora/releases) 下载 `avora-cli-<版本>-<系统>-<架构>.tar.gz`（Windows 为 `.zip`）。
 - **源码构建**：`go build ./cmd/avora`（当前平台）或 `./scripts/build-cli.sh`（一次构建 6 个平台）。
 
+## 用户级安装与在线更新
+
+只适用于同时带 `avora` 与 `avora-updater` 的独立发行包。普通源码构建不启用在线更新，桌面内置 CLI 跟随桌面升级。已有的系统安装、容器、包管理器安装请继续用原工具，不会被接管。请先核对发行来源与完整性，使用普通用户在解压目录执行一次 `./avora update install-user`（Windows：`.\avora.exe update install-user`）。已有入口不会被覆盖。
+
+将 Linux/macOS 的 `~/.local/bin` 或 Windows 的 `%LOCALAPPDATA%\AvoraCLI\bin` 放在 PATH 前面；用 `command -v avora` 或 `where.exe avora` 核对入口。程序与用户配置分开存放。示例：
+
+```sh
+avora update status --json       # 本地状态；disk 是受管版本，running 仅在识别运行中用户服务时出现
+avora update check --json        # 仅查询可用版本
+avora update download            # 验证并缓存，不激活
+avora update                     # 显示版本并要求确认
+avora update --when-idle --restart-service  # 确认后，等待并允许重启匹配的 Linux 用户服务
+```
+
+非交互安装必须同时提供 `--yes --to <完整目标版本>`，涉及用户服务另加 `--restart-service`。`--json` 不代表同意安装。0 表示该命令成功（`downloaded` 不代表已安装）；10 需要确认或已取消，11 正忙，12 不受管或未配置信任源，13 校验失败或撤回，14 网络或存储问题，15 恢复旧版或需要修复。`not_configured` 时不会联网找替代更新源。若 `last` 报告 `repair_required`，先核对本机程序入口和服务状态，保留旧版本并联系管理员，不要覆盖重试。
+
 ## 运行机制
 
 - **服务端 + 客户端**：先在前台运行 `avora serve`（Ctrl-C / SIGTERM 退出），其他子命令通过本机控制通道与之通信。
@@ -89,7 +105,7 @@ avora scheme test grok && avora scheme test agy
 
 ### Linux（systemd 用户服务）
 
-写入 `~/.config/systemd/user/avora.service`：
+使用上面的用户级安装后写入 `~/.config/systemd/user/avora.service`。已有 `/usr/local/bin/avora` 等旧 unit 不会自动修改；需要自行确认无任务后切换。只有这里的默认服务和数据目录允许自动恢复，前台实例、非受管服务和自定义目录需自行安全停机：
 
 ```ini
 [Unit]
@@ -97,7 +113,9 @@ Description=Avora (headless)
 After=network-online.target
 
 [Service]
-ExecStart=/usr/local/bin/avora serve
+ExecStart=%h/.local/bin/avora serve --quiet
+TimeoutStopSec=infinity
+SendSIGKILL=no
 Restart=on-failure
 RestartSec=5
 

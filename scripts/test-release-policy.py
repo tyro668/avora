@@ -68,3 +68,19 @@ for valid, names in [(True, ['1.0.0', '0.8.9-test.2', '2.1.21', '2.0.1-rc1', '65
 check('push', 'branch', 'main', '', fallback)
 check('workflow_dispatch', 'tag', 'v1.2.3', 'v2.0.0', '2.0.0', 'false')
 print('Build policy OK: tag version or fallback, strict manual input, tag-only publish after checksums')
+
+preflight = yaml.safe_load(Path('.github/workflows/promote-update.yml').read_text())
+assert preflight['permissions'] == {'contents': 'read', 'actions': 'read'}
+assert preflight[True]['workflow_run']['workflows'] == ['desktop-release']
+assert 'secrets.' not in str(preflight) and 'AVORA_UPDATE_SEED' not in text
+assert 'verify-cli-packages.py' in str(jobs['cli'])
+assert 'avora-updater' in str(jobs['macos'])
+for stage in preflight['jobs'].values():
+    assert 'permissions' not in stage and 'environment' not in stage
+    for step in stage['steps']:
+        if 'uses' in step:
+            assert re.fullmatch(r'[A-Za-z0-9._/-]+@[0-9a-f]{40}', step['uses'])
+            if step['uses'].startswith('actions/checkout@'):
+                assert step['with']['ref'] == '${{ github.sha }}'
+                assert not step['with']['persist-credentials']
+print('Updates: isolated read-only preflight, no tag checkout or signing permission')

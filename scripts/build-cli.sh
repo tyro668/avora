@@ -7,6 +7,8 @@ set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo"
 version=${1:-$(sed -n 's/^version: *\([^+]*\).*/\1/p' desktop/pubspec.yaml)}
+commit=$(git rev-parse HEAD 2>/dev/null || echo local)
+build=${GITHUB_RUN_NUMBER:-0}
 out=$repo/dist
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -16,7 +18,10 @@ for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 wi
   name=avora-cli-$version-$os-$arch
   ext=; [ "$os" = windows ] && ext=.exe
   mkdir -p "$work/$name"
-  CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w" -o "$work/$name/avora$ext" ./cmd/avora
+  CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.cliVersion=$version -X main.cliCommit=$commit -X main.cliBuild=$build -X main.standalone=yes" -o "$work/$name/avora$ext" ./cmd/avora
+  (cd tools/updater && CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -mod=readonly -trimpath \
+    -ldflags "-s -w -X main.product=cli -X main.version=$version -X main.commit=$commit -X main.build=$build -X main.official=${AVORA_UPDATE_SEED:-no}" \
+    -o "$work/$name/avora-updater$ext" .)
   cp docs/headless.md "$work/$name/"
   if [ "$os" = windows ]; then
     rm -f "$out/$name.zip"

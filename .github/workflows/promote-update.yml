@@ -1,0 +1,47 @@
+name: promote-update
+on:
+  workflow_run:
+    workflows: [desktop-release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful tag push run ID
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: avora-stable-preflight
+  cancel-in-progress: false
+jobs:
+  inspect:
+    if: >-
+      github.repository == 'tyro668/avora' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      # Only this workflow's trusted default-branch commit. Never check out the tag.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows
+            scripts
+      - name: Read-only validation of release and independent build evidence
+        id: validate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id || inputs.run_id }}
+        run: python3 scripts/update-candidate.py "$RUN"
+      - if: steps.validate.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: update-candidate-${{ github.run_id }}
+          path: candidate.json
+          if-no-files-found: error
+          retention-days: 7

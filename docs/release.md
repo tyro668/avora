@@ -2,6 +2,8 @@
 
 桌面端自动构建与发布由 `.github/workflows/desktop-release.yml` 驱动。
 
+> 公开发布不等于加入在线更新。参见 [在线更新：签名、推广与验收](online-update.md)。普通构建包含助手但未配置受信源；不绑定长期签名权限。
+
 ## 触发与发版
 
 | 触发方式 | 行为 |
@@ -41,7 +43,7 @@ LMBP 2.0 不兼容 1.x 且无降级模式：网关（参考网关或各语言 SD
 
 ## 本地构建
 
-工具链要求：Go ≥ 1.24.6、Flutter 3.47.7（版本号默认读取 `desktop/pubspec.yaml`，可通过参数覆盖）。
+工具链要求：Go ≥ 1.27（更新器独立模块，核心模块仍为 1.24.6）、Flutter 3.47.7（版本号默认读取 `desktop/pubspec.yaml`，可通过参数覆盖）。
 
 ```sh
 # macOS（需 Xcode；产物输出至 dist/）

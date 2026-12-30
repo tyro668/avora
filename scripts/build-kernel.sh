@@ -21,7 +21,7 @@ if [ "$(uname -s)" = Darwin ]; then
   export CGO_LDFLAGS="${CGO_LDFLAGS:-} -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
   slice() {
     GOOS=darwin GOARCH="$1" CGO_ENABLED=1 CC="clang -arch $2" \
-      go build -trimpath -buildmode=c-shared -ldflags='-extldflags=-Wl,-headerpad_max_install_names' \
+      go build -trimpath -buildmode=c-shared -ldflags="-extldflags=-Wl,-headerpad_max_install_names -X main.kernelVersion=${BUILD_NAME:-} -X main.kernelBuild=${BUILD_NUMBER:-0} -X main.kernelCommit=${AVORA_COMMIT:-}" \
       -o "$tmp_dir/$1.dylib" ./cmd/avora_native
     install_name_tool -id "@rpath/$lib" "$tmp_dir/$1.dylib"
     codesign --force --sign - "$tmp_dir/$1.dylib"

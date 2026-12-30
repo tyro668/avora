@@ -8,28 +8,34 @@
 #   MACOS_KEYCHAIN              签名身份所在钥匙串（CI 临时钥匙串）
 #   PACKAGE=1                   额外打包 dist/ 下的 .zip 与 .dmg
 #   NOTARIZE=1 + APPLE_ID/APPLE_TEAM_ID/APPLE_APP_PASSWORD  公证并 staple（需 Developer ID 签名）
+#   AVORA_SPARKLE_PUBLIC_ED_KEY  可选 Sparkle Ed25519 公钥；仅限 Developer ID + 打包 + 公证
 #   USE_LIPO_SHIM=1             启用 scripts/shims/lipo（Xcode 27 兼容；默认开启）
 set -eu
 repo_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 
 # 1. 内核：FFI 共享库与 CLI（server/pairing 等设备侧命令），arm64 + x86_64 通用二进制
+version=${BUILD_NAME:-$(sed -n 's/^version: *\([^+]*\).*/\1/p' "$repo_dir/desktop/pubspec.yaml")}
+AVORA_COMMIT=$(git -C "$repo_dir" rev-parse HEAD 2>/dev/null || echo local)
+BUILD_NAME=$version
+export AVORA_COMMIT BUILD_NAME
 kernel_dir="$repo_dir/build/kernel/release"
 "$repo_dir/scripts/build-kernel.sh" "$kernel_dir"
 cd "$repo_dir"
 tmp_cli=$(mktemp -d)
 trap 'rm -rf "$tmp_cli"' EXIT
-CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o "$tmp_cli/arm64" ./cmd/avora
-CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -o "$tmp_cli/amd64" ./cmd/avora
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "-X main.cliVersion=$version -X main.cliCommit=$AVORA_COMMIT -X main.cliBuild=${BUILD_NUMBER:-0}" -o "$tmp_cli/arm64" ./cmd/avora
+CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags "-X main.cliVersion=$version -X main.cliCommit=$AVORA_COMMIT -X main.cliBuild=${BUILD_NUMBER:-0}" -o "$tmp_cli/amd64" ./cmd/avora
 lipo -create -output "$kernel_dir/avora" "$tmp_cli/arm64" "$tmp_cli/amd64"
 
 # 2. UI：Flutter 发布构建（shims 目录修复 Xcode 27 lipo 与 Flutter 工具的兼容问题）
-version=${BUILD_NAME:-$(sed -n 's/^version: *\([^+]*\).*/\1/p' "$repo_dir/desktop/pubspec.yaml")}
 app="$repo_dir/desktop/build/macos/Build/Products/Release/Avora.app"
 rm -rf "$app"
 cd "$repo_dir/desktop"
-set -- --no-version-check build macos --release "--dart-define=AVORA_VERSION=$version"
+set -- --no-version-check build macos --release "--dart-define=AVORA_VERSION=$version" "--dart-define=AVORA_BUILD=${BUILD_NUMBER:-0}" "--dart-define=AVORA_COMMIT=$AVORA_COMMIT"
 [ -n "${BUILD_NAME:-}" ] && set -- "$@" --build-name "$BUILD_NAME"
 [ -n "${BUILD_NUMBER:-}" ] && set -- "$@" --build-number "$BUILD_NUMBER"
+. "$repo_dir/desktop/macos/sparkle.sh"
+sparkle_prepare
 if [ "${USE_LIPO_SHIM:-1}" = 1 ]; then
   PATH="$repo_dir/scripts/shims:$PATH" flutter "$@"
 else
@@ -42,20 +48,33 @@ fi
 
 # 3. 整合：共享库放到 Contents/Frameworks（native_api.dart 的加载路径），CLI 放到 Contents/MacOS
 mkdir -p "$app/Contents/Frameworks"
+sparkle_embed
 cp "$kernel_dir/libavora.dylib" "$app/Contents/Frameworks/"
 cp "$kernel_dir/avora" "$app/Contents/MacOS/avora-cli"
+(
+  cd "$repo_dir/tools/updater"
+  for arch in arm64 amd64; do
+    CGO_ENABLED=0 GOOS=darwin GOARCH=$arch go build -mod=readonly -trimpath \
+      -ldflags "-s -w -X main.product=desktop -X main.version=$version -X main.build=${BUILD_NUMBER:-0} -X main.commit=$AVORA_COMMIT -X main.official=${AVORA_UPDATE_SEED:-no}" \
+      -o "$tmp_cli/helper-$arch" .
+  done
+)
+lipo -create -output "$app/Contents/MacOS/avora-updater" "$tmp_cli/helper-arm64" "$tmp_cli/helper-amd64"
 
 # 4. 签名：有 Developer ID 时由内向外逐个签名并开启 Hardened Runtime；否则 ad-hoc
 entitlements="$repo_dir/desktop/macos/Runner/Release.entitlements"
 if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
   set -- --force --timestamp --options runtime --sign "$MACOS_SIGN_IDENTITY"
   [ -n "${MACOS_KEYCHAIN:-}" ] && set -- "$@" --keychain "$MACOS_KEYCHAIN"
+  sparkle_sign_helpers "$@"
   find "$app/Contents/Frameworks" -depth \( -name '*.dylib' -o -name '*.framework' \) -print | while IFS= read -r item; do
     codesign "$@" "$item"
   done
   codesign "$@" "$app/Contents/MacOS/avora-cli"
+  codesign "$@" "$app/Contents/MacOS/avora-updater"
   codesign "$@" --entitlements "$entitlements" "$app"
   codesign --verify --deep --strict --verbose=2 "$app"
+  sparkle_verify_identity
 else
   codesign --force --deep --sign - "$app"
 fi
@@ -78,6 +97,7 @@ if [ "${NOTARIZE:-0}" = 1 ]; then
   ditto -c -k --keepParent "$app" "$tmp_cli/notarize.zip"
   notarize "$tmp_cli/notarize.zip"
   xcrun stapler staple "$app"
+  if [ -n "${AVORA_SPARKLE_PUBLIC_ED_KEY:-}" ]; then xcrun stapler validate "$app"; fi
 fi
 ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
 

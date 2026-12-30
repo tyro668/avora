@@ -11,6 +11,8 @@ on:
       - 'cmd/**'
       - 'internal/**'
       - 'scripts/**'
+      - 'tools/updater/**'
+      - '.github/workflows/promote-update.yml'
       - 'examples/**'
       - 'go.mod'
       - 'go.sum'
@@ -38,7 +40,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  GO_VERSION: '1.24.x' # >= 1.24.6 (govulncheck stdlib fixes)
+  GO_VERSION: '1.27.5' # matches the isolated go-tuf toolchain; core module unchanged
   FLUTTER_VERSION: '3.47.7'
 
 jobs:
@@ -128,7 +130,10 @@ jobs:
         run: |
           python3 -m pip install 'PyYAML==6.0.3'
           python3 scripts/test-release-policy.py
+          python3 scripts/test-update-candidate.py
+          python3 scripts/test-draft-stable.py
           go mod verify
+          (cd tools/updater && go mod verify && go vet ./... && go test -race ./...)
       - name: Exercise all SDKs, contract tests, mocks and browser clients
         run: |
           export LMBP_OFFICIAL_CLIENTS="$PWD/scripts/official-clients.sh"
@@ -162,6 +167,7 @@ jobs:
         if: needs.version.outputs.run_tests == 'true'
         run: |
           go test -short ./internal/... ./cmd/avora
+          (cd tools/updater && go test ./...)
           (cd desktop && flutter analyze --no-pub && flutter test --no-pub)
       - name: Build and package (ad-hoc)
         env:
@@ -172,7 +178,7 @@ jobs:
         run: |
           ./scripts/build-macos.sh
           contents=desktop/build/macos/Build/Products/Release/Avora.app/Contents
-          for binary in MacOS/Avora MacOS/avora-cli Frameworks/libavora.dylib Frameworks/App.framework/App Frameworks/FlutterMacOS.framework/FlutterMacOS; do
+          for binary in MacOS/Avora MacOS/avora-cli MacOS/avora-updater Frameworks/libavora.dylib Frameworks/App.framework/App Frameworks/FlutterMacOS.framework/FlutterMacOS; do
             echo "$binary: $(lipo -archs "$contents/$binary")"
             lipo "$contents/$binary" -verify_arch arm64
             lipo "$contents/$binary" -verify_arch x86_64
@@ -232,6 +238,11 @@ jobs:
         run: |
           go test -short ./internal/... ./cmd/...
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location tools/updater
+          try {
+            go test ./windowsinstall
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
           Push-Location desktop
           flutter analyze --no-pub
           $code = $LASTEXITCODE
@@ -285,7 +296,10 @@ jobs:
       - name: Build
         env:
           BUILD_NAME: ${{ needs.version.outputs.name }}
-        run: ./scripts/build-cli.sh "$BUILD_NAME"
+        run: |
+          ./scripts/build-cli.sh "$BUILD_NAME"
+          python3 scripts/verify-cli-packages.py "$BUILD_NAME"
+          ./scripts/test-user-update.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Avora-${{ needs.version.outputs.name }}-cli

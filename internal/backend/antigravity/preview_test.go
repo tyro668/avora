@@ -118,7 +118,7 @@ func TestPromptCancellation(t *testing.T) {
 
 func TestRPCFailures(t *testing.T) {
 	a := fixture(t).(*Adapter)
-	for prompt, want := range map[string]string{"refuse-permission": "POLICY_DENIED", "quota": "QUOTA_EXHAUSTED", "rate-limited": "PROVIDER_RATE_LIMITED", "wrong-id": "PROTOCOL_MISMATCH"} {
+	for prompt, want := range map[string]string{"quota": "QUOTA_EXHAUSTED", "rate-limited": "PROVIDER_RATE_LIMITED", "wrong-id": "PROTOCOL_MISMATCH"} {
 		_, err := a.Execute(context.Background(), request(prompt), &backend.Emitter{Emit: func(lmbp.TaskDelta) error { t.Fatal("unexpected output"); return nil }})
 		if err == nil || err.Error() != want || a.idle != nil {
 			t.Fatalf("%v: %v", prompt, err)
@@ -146,4 +146,65 @@ func TestInlineImages(t *testing.T) {
 			t.Fatalf("accepted %q", url)
 		}
 	}
+}
+
+func TestACPRefusesLocalRequests(t *testing.T) {
+	for _, locale := range []string{"zh", "en"} {
+		t.Run(locale, func(t *testing.T) {
+			t.Setenv("AVORA_LANG", locale)
+			a := fixture(t).(*Adapter)
+			_, err := a.Execute(context.Background(), request("refuse-permission"), &backend.Emitter{Emit: func(lmbp.TaskDelta) error {
+				t.Fatal("permission request produced output")
+				return nil
+			}})
+			body := backend.ErrorBody(err)
+			if body == nil || body.Code != lmbp.ErrForbidden || body.Message != "POLICY_DENIED: "+peerRequestBlocked.Text() || a.idle != nil {
+				t.Fatalf("permission request: %+v", body)
+			}
+		})
+	}
+}
+
+func TestFinishOnlyTracksKnownCallsInThisTurn(t *testing.T) {
+	const start = `{"sessionUpdate":"tool_call","toolCallId":"f","name":"finish","status":"in_progress","kind":"other","rawInput":{},"args":{}}`
+	const complete = `{"sessionUpdate":"tool_call_update","toolCallId":"f","status":"completed"}`
+	event := func(session, update string) json.RawMessage {
+		return json.RawMessage(`{"sessionId":"` + session + `","update":` + update + `}`)
+	}
+	tr := &turn{id: "active", out: &backend.Emitter{Emit: func(lmbp.TaskDelta) error {
+		t.Fatal("unexpected output from tool notifications")
+		return nil
+	}}}
+	deny := func(update string) {
+		t.Helper()
+		err := tr.update(event("active", update))
+		if body := backend.ErrorBody(err); body == nil || body.Code != lmbp.ErrForbidden || body.Message != "POLICY_DENIED: "+localToolBlocked.Text() {
+			t.Fatalf("expected refusal for %s, got %v", update, body)
+		}
+	}
+	if err := tr.update(event("old", start)); err != nil {
+		t.Fatal(err)
+	}
+	deny(complete)
+	for _, bad := range []string{
+		`{"sessionUpdate":"tool_call","toolCallId":"f","name":"write_file","title":"Run finish"}`,
+		`{"sessionUpdate":"tool_call","toolCallId":"f","title":"Run finish","kind":"other"}`,
+		`{"sessionUpdate":"tool_call","toolCallId":"f","name":"finish","kind":"execute"}`,
+		`{"sessionUpdate":"tool_call","name":"finish"}`,
+		`{"sessionUpdate":"tool_call","toolCallId":"f","name":"finish","args":{"command":"echo"}}`,
+		`{"sessionUpdate":"tool_call","toolCallId":"f","name":"finish","rawInput":{"path":"file"}}`,
+	} {
+		deny(bad)
+	}
+	if err := tr.update(event("active", start)); err != nil {
+		t.Fatal(err)
+	}
+	deny(`{"sessionUpdate":"tool_call_update","toolCallId":"other","name":"finish"}`)
+	deny(`{"sessionUpdate":"tool_call_update","toolCallId":"f","name":"run_command"}`)
+	deny(`{"sessionUpdate":"tool_call_update","toolCallId":"f","kind":"edit"}`)
+	if err := tr.update(event("active", complete)); err != nil {
+		t.Fatal(err)
+	}
+	deny(complete)
+	deny(`{"sessionUpdate":"tool_call","toolCallId":"f","name":"run_command"}`)
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/tyro668/avora/internal/backend"
 	"github.com/tyro668/avora/internal/backend/cliruntime"
 	"github.com/tyro668/avora/internal/backend/jsonrpc"
+	"github.com/tyro668/avora/internal/i18n"
 )
 
 // Exactly one lease reads frames. Only session/cancel can write concurrently.
@@ -142,6 +143,11 @@ func (s *server) call(ctx context.Context, method string, params, result any, t 
 	return err
 }
 
+var peerRequestBlocked = i18n.Message{
+	ZH: "Avora 已拒绝 Antigravity ACP 对本机权限或资源的请求。",
+	EN: "Avora denied an Antigravity ACP request for local permissions or resources.",
+}
+
 func (s *server) read(result any, t *turn) error {
 	for s.lines.Scan() {
 		msg, err := jsonrpc.Parse(s.lines.Bytes())
@@ -152,7 +158,7 @@ func (s *server) read(result any, t *turn) error {
 		case msg.IsRequest():
 			line, _ := jsonrpc.Refuse("2.0", msg.ID, "POLICY_DENIED")
 			_ = s.write(line)
-			return backend.Failure("POLICY_DENIED")
+			return backend.Failure("POLICY_DENIED: " + peerRequestBlocked.Text())
 		case msg.IsNotification():
 			if msg.Method != "session/update" || msg.Error != nil || msg.Result != nil {
 				return backend.Failure("PROTOCOL_MISMATCH")

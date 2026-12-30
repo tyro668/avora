@@ -74,3 +74,20 @@ func TestClientToolsRequireSuccessfulStructuredResult(t *testing.T) {
 		})
 	}
 }
+
+func TestFinishNotificationBeforeStructuredSVG(t *testing.T) {
+	a := fixture(t)
+	run := request("finish-svg")
+	run.Tools = []lmbp.Tool{{Type: "function", Function: lmbp.FunctionDef{Name: "read_sheet", Parameters: json.RawMessage(sheetParameters)}}}
+	var text strings.Builder
+	done, err := a.Execute(context.Background(), run, &backend.Emitter{Emit: func(d lmbp.TaskDelta) error {
+		if len(d.ToolCalls) != 0 {
+			t.Fatal("internal finish escaped to client")
+		}
+		text.WriteString(d.Text)
+		return nil
+	}})
+	if err != nil || done == nil || done.FinishReason != "stop" || text.String() != "<svg><circle r='8'/></svg>" || done.Usage == nil || done.Usage.PromptTokens != 11 {
+		t.Fatalf("SVG after finish: %q %+v %v", text.String(), done, err)
+	}
+}

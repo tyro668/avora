@@ -80,7 +80,7 @@ Codex、Grok Build、Antigravity 三个 CLI 后端共用以下执行约束：
 - 同一方案最多保留一个空闲进程，两分钟后回收。每次任务用新的工作目录调用 `session/new`，从响应读取可用模型与思考强度变体。需要切换模型时先调用 `session/set_model`。仅当复用进程在新建会话时断开，才重新启动一次。已提交的 `session/prompt` 不重发。
 - 仅处理当前会话的输出。正文通过 `agent_message_chunk` 流式传递，思考预览仅限本机。图片使用 ACP 内联内容块，不取远端 URL。终态读取 `stopReason` 与 `usage`。任务取消时发送 `session/cancel`，无响应时结束进程树。只有成功关闭会话且清理工作区后才复用进程。
 - 客户端提供工具时，提示词携带输出结构。Avora 在成功结束后校验完整 JSON、工具名、调用要求与严格参数，才交给配对应用执行。不完整或不合规的提议不会下发。ACP 不提供原命令行的 `--json-schema` 强制解码。
-- 代理只保留 `finish`，不加载个人 MCP、插件或规则。Avora 不声明文件或终端权限，拒绝反向请求和本机工具调用。凭据由 AGY 管理，文件登录仅链接已有的 `antigravity-oauth-token`。隔离依赖官方实现，升级后应重新验证。
+- 代理只保留 `finish`，不加载个人 MCP、插件或规则。`finish` 可能先于正文到达。Avora 仅跟踪当前会话中无参数的 `finish` 及同一 `toolCallId` 的更新，仍等待 `session/prompt` 返回终态。Avora 不声明文件或终端权限，拒绝反向请求和其他本机工具调用。凭据由 AGY 管理，文件登录仅链接已有的 `antigravity-oauth-token`。隔离依赖官方实现，升级后应重新验证。
 
 ## Token 限制
 

@@ -158,6 +158,22 @@ func fakeACP(args []string) {
 	}
 }
 
+// agy 1.6.6 reports finish as a tool call before sending its actual answer.
+func emitFinish(x wire) {
+	for _, step := range []struct{ event, status string }{
+		{"tool_call", "in_progress"}, {"tool_call_update", "completed"},
+	} {
+		update := map[string]any{
+			"sessionUpdate": step.event, "toolCallId": "call_finish", "status": step.status,
+			"name": "finish", "kind": "other", "title": "Run finish", "args": struct{}{}, "rawInput": struct{}{},
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
+			"jsonrpc": "2.0", "method": "session/update",
+			"params": map[string]any{"sessionId": x.session, "update": update},
+		})
+	}
+}
+
 func fakeStructured(x wire, prompt string) bool {
 	if !strings.Contains(prompt, `"output_schema"`) || !strings.Contains(prompt, "read_sheet") {
 		return false
@@ -165,6 +181,9 @@ func fakeStructured(x wire, prompt string) bool {
 	reply := `{"text":"Reading the sheet.","tool_calls":[{"name":"read_sheet","arguments":{"sheet":"Payroll"}}]}`
 	stop := "end_turn"
 	switch {
+	case strings.Contains(prompt, "finish-svg"):
+		emitFinish(x)
+		reply = `{"text":"<svg><circle r='8'/></svg>","tool_calls":[]}`
 	case strings.Contains(prompt, "Payroll total 821"):
 		if !strings.Contains(prompt, `"tool_call_id":"call_`) {
 			return false
@@ -183,6 +202,7 @@ func fakeStructured(x wire, prompt string) bool {
 		reply = reply[:16]
 	case strings.Contains(prompt, "missing-terminal"):
 		x.Text(os.Stdout, reply)
+		emitFinish(x)
 		return false
 	}
 	x.Text(os.Stdout, reply[:len(reply)/2])

@@ -11,6 +11,7 @@ import (
 
 	"github.com/tyro668/avora/internal/backend"
 	"github.com/tyro668/avora/internal/backend/httpapi"
+	"github.com/tyro668/avora/internal/i18n"
 	"github.com/tyro668/avora/internal/lmbp"
 )
 
@@ -67,12 +68,13 @@ func makePrompt(messages []lmbp.Message, tools *backend.ClientTools) ([]block, i
 }
 
 type turn struct {
-	id         string
-	tools      *backend.ClientTools
-	out        *backend.Emitter
-	imageBytes int
-	draft      bytes.Buffer
-	hasText    bool
+	id           string
+	tools        *backend.ClientTools
+	out          *backend.Emitter
+	imageBytes   int
+	draft        bytes.Buffer
+	hasText      bool
+	finishCallID string
 }
 
 type promptResult struct {
@@ -80,13 +82,58 @@ type promptResult struct {
 	Usage      *struct{ InputTokens, OutputTokens int }
 }
 
+type sessionUpdate struct {
+	SessionUpdate string
+	Content       json.RawMessage
+	ToolCallID    string
+	Name          string
+	Kind          string
+	Status        string
+	Args          json.RawMessage
+	RawInput      json.RawMessage
+}
+
+var localToolBlocked = i18n.Message{
+	ZH: "Avora 已阻止 Antigravity ACP 调用本机工具。请直接返回内容或使用客户端提供的工具。",
+	EN: "Avora blocked a local Antigravity ACP tool call. Return the content directly or use a tool provided by the client.",
+}
+
+// finish is the only inert operation in the private agent. It can precede
+// the first answer chunk. Never use a display title to identify a tool or
+// treat a tool's completion as the response to session/prompt.
+func (t *turn) observeFinish(u sessionUpdate) bool {
+	if t == nil || u.ToolCallID == "" || (u.Kind != "" && u.Kind != "other") {
+		return false
+	}
+	if !emptyArguments(u.Args) || !emptyArguments(u.RawInput) {
+		return false
+	}
+	if u.SessionUpdate == "tool_call" {
+		if u.Name != "finish" || t.finishCallID != "" {
+			return false
+		}
+		t.finishCallID = u.ToolCallID
+	} else if u.ToolCallID != t.finishCallID || (u.Name != "" && u.Name != "finish") {
+		return false
+	}
+	if u.Status == "completed" || u.Status == "failed" {
+		t.finishCallID = ""
+	}
+	return true
+}
+
+func emptyArguments(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return true
+	}
+	var args map[string]json.RawMessage
+	return json.Unmarshal(raw, &args) == nil && len(args) == 0
+}
+
 func (t *turn) update(raw json.RawMessage) error {
 	var event struct {
 		SessionID string
-		Update    struct {
-			SessionUpdate string
-			Content       json.RawMessage
-		}
+		Update    sessionUpdate
 	}
 	if err := json.Unmarshal(raw, &event); err != nil || event.SessionID == "" || event.Update.SessionUpdate == "" {
 		return backend.Failure("PROTOCOL_MISMATCH")
@@ -119,7 +166,9 @@ func (t *turn) update(raw json.RawMessage) error {
 		t.draft.WriteString(content.Text)
 		t.out.PreviewRaw(content.Text)
 	case "tool_call", "tool_call_update":
-		return backend.Failure("POLICY_DENIED")
+		if !t.observeFinish(u) {
+			return backend.Failure("POLICY_DENIED: " + localToolBlocked.Text())
+		}
 	case "available_commands_update", "config_option_update", "current_mode_update", "session_info_update", "usage_update", "user_message_chunk", "plan":
 	default:
 		return backend.Failure("PROTOCOL_MISMATCH")

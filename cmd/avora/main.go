@@ -34,6 +34,23 @@ func main() {
 	}
 	var err error
 	switch os.Args[1] {
+	case "update":
+		os.Exit(runUpdate(os.Args[2:]))
+	case "--update-self-test":
+		if cliVersion == "" {
+			os.Exit(12)
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"state": "identity", "current": cliVersion, "build": cliBuild, "commit": cliCommit, "product": "cli"})
+		return
+	case "connector", "server", "serve":
+		release, e := holdRuntime()
+		if e != nil {
+			fmt.Fprintln(os.Stderr, updateBusy.Text())
+			os.Exit(11)
+		}
+		defer release()
+	}
+	switch os.Args[1] {
 	case "codex-models":
 		f := i18n.CommandFlags("codex-models", flag.ExitOnError)
 		bin := f.String("codex-bin", "codex", codexHelp.Text())

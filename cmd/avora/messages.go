@@ -228,6 +228,7 @@ var (
   所有客户端命令都支持 --json 和 --data-dir。
 
 其他命令：
+  update [check|download|status|install-user]  检查、安装或查询更新
   server [选项]                      运行 LMBP 网关（SaaS 端）
   codex-models [选项]                列出本机 Codex CLI 模型
   connector [选项]                   单连接设备，使用独立身份文件（建议改用 serve）
@@ -247,6 +248,7 @@ Headless device (same data directory as the desktop app; --data-dir overrides):
   (all client commands accept --json and --data-dir)
 
 Other:
+  update [check|download|status|install-user]  check, install or inspect updates
   server [flags]                     LMBP gateway (SaaS side)
   codex-models [flags]               list models of the local Codex CLI
   connector [flags]                  legacy single-connection device (own identity file; use serve)

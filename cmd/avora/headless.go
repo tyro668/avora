@@ -150,6 +150,7 @@ func serveCmd(args []string) error {
 	log.Printf(serveStart.Text(), dir, control.Address(dir))
 	done := make(chan error, 1)
 	go func() { done <- control.Serve(ctx, l, native.Call) }()
+	go serveUpdates(ctx, cancel, dir)
 	if !*quiet {
 		go watch(ctx)
 	}

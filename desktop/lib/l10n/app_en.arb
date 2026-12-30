@@ -504,7 +504,7 @@
   "updateIO": "Cannot stage the update. Check disk space and permissions.",
   "updateMac": "Avora will download and install via Sparkle after stopping the service.",
   "updateDeferred": "Update reminder dismissed. You can still check manually.",
-  "updateResumed": "The update stopped before installation. Service has resumed.",
+  "updateResumed": "Update not completed. Service has resumed on the previous version.",
   "updateExtracting": "Verifying and unpacking the update…",
   "updateFailed": "The service could not stop safely. No installer was started.",
   "updateReceipt": "Updated to {version}. The local kernel has started.",

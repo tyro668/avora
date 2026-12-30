@@ -54,10 +54,42 @@ func status(dir string) result {
 			r.Disk = string(raw)
 		}
 	}
+	if product == "desktop" {
+		// The external helper may still be persisting the result of Start.
+		// Do not mistake an earlier transaction or a partial write for it.
+		release, err := lock(filepath.Join(dir, "install.lock"))
+		if err != nil {
+			return result{State: string(busy)}
+		}
+		defer release()
+	}
 	data, e := os.ReadFile(filepath.Join(dir, "receipt.json"))
 	if e == nil {
 		var previous result
 		if json.Unmarshal(data, &previous) == nil {
+			if product == "desktop" {
+				c := previous.Next
+				exe, err := os.Executable()
+				if c == nil || err != nil || !transactionFormat.MatchString(previous.Transaction) {
+					return result{State: string(manual)}
+				}
+				pin := c.Manifest
+				switch previous.State {
+				case "relaunched":
+					if version != c.Version {
+						return result{State: string(manual)}
+					}
+				case "recovered", "cancelled":
+					pin = c.FromManifests[version]
+				default:
+					return result{State: string(manual)}
+				}
+				if !windowsinstall.VerifyStartup(filepath.Dir(exe), c.Distribution, version, pin) {
+					return result{State: string(manual)}
+				}
+				r.Transaction = previous.Transaction
+				r.CandidateID = c.ID
+			}
 			r.Last = previous.State
 		}
 	}
@@ -191,7 +223,7 @@ func resumeInstall(ctx context.Context, dir string, args []string) string {
 		return string(untrusted)
 	}
 	save := func(s string) error {
-		data, _ := json.Marshal(result{State: s, Next: c})
+		data, _ := json.Marshal(result{State: s, Next: c, Transaction: t.Transaction})
 		return atomicWrite(filepath.Join(dir, "receipt.json"), data)
 	}
 	// The installer intentionally requires the payload in its pinned private

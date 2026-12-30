@@ -31,15 +31,17 @@ const (
 var commit string
 
 type result struct {
-	Product string     `json:"product,omitempty"`
-	Build   string     `json:"build,omitempty"`
-	Commit  string     `json:"commit,omitempty"`
-	State   string     `json:"state"`
-	Current string     `json:"current"`
-	Next    *candidate `json:"candidate,omitempty"`
-	Last    string     `json:"last,omitempty"`
-	Disk    string     `json:"disk,omitempty"`
-	Running string     `json:"running,omitempty"`
+	Transaction string     `json:"transaction,omitempty"`
+	CandidateID string     `json:"candidateID,omitempty"`
+	Product     string     `json:"product,omitempty"`
+	Build       string     `json:"build,omitempty"`
+	Commit      string     `json:"commit,omitempty"`
+	State       string     `json:"state"`
+	Current     string     `json:"current"`
+	Next        *candidate `json:"candidate,omitempty"`
+	Last        string     `json:"last,omitempty"`
+	Disk        string     `json:"disk,omitempty"`
+	Running     string     `json:"running,omitempty"`
 }
 
 func code(state string) int {

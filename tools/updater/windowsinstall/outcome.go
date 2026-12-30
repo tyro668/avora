@@ -45,3 +45,15 @@ func launchOnce(record func(string) error, release, start func() error) error {
 	}
 	return nil
 }
+
+// A successful process launch must not erase the original platform outcome.
+func launchTarget(outcome error) (next, ok bool) {
+	switch outcome {
+	case nil:
+		return true, true
+	case ErrCanceled, ErrRecovered:
+		return false, true
+	default:
+		return false, false
+	}
+}

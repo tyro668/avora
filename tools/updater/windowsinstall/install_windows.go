@@ -209,10 +209,19 @@ func install(ctx context.Context, r Request, restart bool) error {
 	} else {
 		err = r.runSetup(ctx, old)
 	}
-	if err != nil || !restart {
+	if !restart {
 		return err
 	}
-	return r.relaunch(release)
+	// Only a completely verified tree may restart. Cancellation and an
+	// atomic restore use the old tree; an uncertain installation stays down.
+	next, ok := launchTarget(err)
+	if !ok {
+		return err
+	}
+	if r.relaunch(release, next) != nil {
+		return ErrRepair
+	}
+	return err
 }
 
 func (r Request) approved(ctx context.Context) bool {

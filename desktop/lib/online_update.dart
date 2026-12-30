@@ -65,6 +65,38 @@ Future<bool> verifyInstallation() async {
   }
 }
 
+// This receipt never grants permission to install. It can only reconcile a
+// just-launched, verified file set with the user's original transaction.
+String? windowsStartupOutcome(
+  UpdateData prefs,
+  UpdateData status,
+  String? launchToken,
+  String version,
+) {
+  final tx = prefs['transaction'];
+  final id = prefs['candidateID'];
+  if (tx is! String ||
+      !RegExp(r'^[0-9a-f]{32}$').hasMatch(tx) ||
+      id is! String ||
+      !RegExp(r'^[0-9a-f]{64}$').hasMatch(id) ||
+      tx != launchToken ||
+      tx != status['transaction'] ||
+      id != status['candidateID'] ||
+      status['state'] != 'status' ||
+      status['current'] != version ||
+      prefs['from'] == prefs['target']) {
+    return null;
+  }
+  if (prefs['target'] == version && status['last'] == 'relaunched') {
+    return 'installed';
+  }
+  if (prefs['from'] == version &&
+      const ['cancelled', 'recovered'].contains(status['last'])) {
+    return 'resumed';
+  }
+  return null;
+}
+
 class UpdateController extends ChangeNotifier {
   UpdateController({
     required this.canStart,
@@ -84,6 +116,45 @@ class UpdateController extends ChangeNotifier {
   bool working = false;
   bool handingOff = false;
   bool receipt = false;
+  String? _startupOutcome;
+
+  void _clearTransaction() {
+    for (final key in [
+      'target',
+      'from',
+      'entry',
+      'transaction',
+      'candidateID',
+      'targetBuild',
+    ]) {
+      _prefs.remove(key);
+    }
+  }
+
+  Future<String?> _startup() async {
+    if (_prefs['entry'] != Platform.resolvedExecutable ||
+        !await verifyInstallation()) {
+      return null;
+    }
+    if (Platform.isMacOS) {
+      return _prefs['target'] == appVersion &&
+              _prefs['targetBuild'] ==
+                  const String.fromEnvironment('AVORA_BUILD')
+          ? 'installed'
+          : null;
+    }
+    if (!Platform.isWindows) return null;
+    final token = Platform.environment['AVORA_UPDATE_TRANSACTION'];
+    for (var i = 0; i < 30; i++) {
+      final info = await runner(['status']);
+      if (info['state'] != 'busy') {
+        return windowsStartupOutcome(_prefs, info, token, appVersion);
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    return null;
+  }
+
   bool _disposed = false;
   bool _cancel = false;
   bool _pauseNow = false;
@@ -187,12 +258,13 @@ class UpdateController extends ChangeNotifier {
     receipt = true;
     working = true;
     _show('verify');
-    final trusted =
-        _prefs['target'] == appVersion &&
-        _prefs['entry'] == Platform.resolvedExecutable &&
-        await verifyInstallation();
-    if (!trusted) kernelFailed();
-    return trusted && !_disposed;
+    try {
+      _startupOutcome = await _startup();
+    } catch (_) {
+      _startupOutcome = null;
+    }
+    if (_startupOutcome == null) kernelFailed();
+    return _startupOutcome != null && !_disposed;
   }
 
   void kernelFailed() {
@@ -203,10 +275,14 @@ class UpdateController extends ChangeNotifier {
 
   void kernelStarted() {
     if (_prefs['target'] != null) {
-      _prefs.remove('target');
-      _prefs.remove('entry');
+      if (_startupOutcome == null) {
+        kernelFailed();
+        return;
+      }
+      _clearTransaction();
       working = false;
-      _show(_save() ? 'installed' : 'repair_required');
+      _show(_save() ? _startupOutcome! : 'repair_required');
+      _startupOutcome = null;
     }
     _schedule(initial: true);
   }
@@ -407,6 +483,10 @@ class UpdateController extends ChangeNotifier {
       committed = true;
       lease = false;
       _prefs['target'] = c['version'];
+      _prefs['from'] = appVersion;
+      _prefs['targetBuild'] = c['build'];
+      _prefs['candidateID'] = id;
+      _prefs['transaction'] = tx;
       _prefs['entry'] = Platform.resolvedExecutable;
       if (!_save()) throw const _Stop('cancelled');
       final r = await runner([
@@ -460,8 +540,7 @@ class UpdateController extends ChangeNotifier {
     }
     if (committed) {
       if (state == 'cancelled' || state == 'resumed') {
-        _prefs.remove('target');
-        _prefs.remove('entry');
+        _clearTransaction();
         _save();
         try {
           if (runner == runUpdater && !await verifyInstallation()) {

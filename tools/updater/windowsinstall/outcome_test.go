@@ -56,3 +56,19 @@ func TestLaunchOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestLaunchTarget(t *testing.T) {
+	for _, tt := range []struct {
+		err      error
+		next, ok bool
+	}{
+		{nil, true, true}, {ErrRecovered, false, true}, {ErrCanceled, false, true},
+		{ErrRestart, false, false}, {ErrRepair, false, false}, {errBusy, false, false},
+		{errors.Join(ErrCanceled, ErrRepair), false, false},
+	} {
+		next, ok := launchTarget(tt.err)
+		if next != tt.next || ok != tt.ok {
+			t.Fatal(tt)
+		}
+	}
+}

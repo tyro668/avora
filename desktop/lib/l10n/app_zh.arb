@@ -424,7 +424,7 @@
   "updateIO": "暂存更新失败。请检查磁盘空间和权限。",
   "updateMac": "安若拉将在停止服务后通过 Sparkle 下载并安装更新。",
   "updateDeferred": "已关闭此提醒，仍可随时手动检查。",
-  "updateResumed": "更新在安装前中止，原有服务已恢复。",
+  "updateResumed": "更新未完成，已恢复原版本服务。",
   "updateExtracting": "正在验证并解压更新包…",
   "updateFailed": "未能安全停止服务，未交给安装程序。",
   "updateReceipt": "已更新到 {version}，本机内核已启动。",

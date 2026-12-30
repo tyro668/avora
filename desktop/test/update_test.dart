@@ -199,4 +199,42 @@ void main() {
       }
     },
   );
+
+  test('Windows receipt binds launch, build, outcome and exact target', () {
+    final tx = 'a' * 32;
+    final id = 'b' * 64;
+    final p = {
+      'target': '2.10.0',
+      'from': '2.9.0',
+      'candidateID': id,
+      'transaction': tx,
+    };
+    final ok = {
+      'state': 'status',
+      'current': '2.10.0',
+      'last': 'relaunched',
+      'candidateID': id,
+      'transaction': tx,
+    };
+    expect(windowsStartupOutcome(p, ok, tx, '2.10.0'), 'installed');
+    for (final change in [
+      {'last': 'cancelled'},
+      {'state': 'busy'},
+      {'last': 'pending_restart'},
+      {'transaction': 'c' * 32},
+      {'candidateID': 'd' * 64},
+      {'current': '2.9.0'},
+    ]) {
+      expect(
+        windowsStartupOutcome(p, {...ok, ...change}, tx, '2.10.0'),
+        isNull,
+      );
+    }
+    expect(windowsStartupOutcome(p, ok, null, '2.10.0'), isNull);
+    for (final last in ['cancelled', 'recovered']) {
+      final old = {...ok, 'last': last, 'current': '2.9.0'};
+      expect(windowsStartupOutcome(p, old, tx, '2.9.0'), 'resumed');
+      expect(windowsStartupOutcome(p, old, tx, '2.10.0'), isNull);
+    }
+  });
 }

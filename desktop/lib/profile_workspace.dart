@@ -47,6 +47,8 @@ class ProfileWorkspace extends StatefulWidget {
     this.onConnectionTap,
     this.onUsageTap,
     this.onTasksTap,
+    this.onUpdateTap,
+    this.hasUpdate = false,
     this.usage = const {},
     this.usageError = false,
   });
@@ -62,6 +64,8 @@ class ProfileWorkspace extends StatefulWidget {
   final VoidCallback? onConnectionTap;
   final VoidCallback? onUsageTap;
   final VoidCallback? onTasksTap;
+  final VoidCallback? onUpdateTap;
+  final bool hasUpdate;
 
   @override
   State<ProfileWorkspace> createState() => _ProfileWorkspaceState();
@@ -1323,17 +1327,32 @@ class _ProfileWorkspaceState extends State<ProfileWorkspace> {
           const SizedBox(width: 12),
           const Hairline(vertical: true, length: 18),
           const SizedBox(width: 12),
-          Container(
-            key: const ValueKey('app-version'),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: t.subtle,
-              borderRadius: BorderRadius.circular(AppRadius.badge),
-              border: Border.all(color: t.border),
-            ),
-            child: Text(
-              appVersionLabel,
-              style: AppText.xs.copyWith(color: t.fg3),
+          MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              onTap: widget.onUpdateTap,
+              child: Semantics(
+                button: true,
+                label: l10n.updateCheck,
+                child: Container(
+                  key: const ValueKey('app-version'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: t.subtle,
+                    borderRadius: BorderRadius.circular(AppRadius.badge),
+                    border: Border.all(color: t.border),
+                  ),
+                  child: Text(
+                    widget.hasUpdate ? '$appVersionLabel •' : appVersionLabel,
+                    style: AppText.xs.copyWith(
+                      color: widget.hasUpdate ? t.brand : t.fg3,
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
         ],

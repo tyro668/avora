@@ -29,6 +29,16 @@ class NativeApi {
   }
 
   late final DynamicLibrary _library = DynamicLibrary.open(libraryPath());
+  Map<String, dynamic> buildIdentity() =>
+      (_invoke(
+                () => _library.lookupFunction<_NativeCall, _DartCall>(
+                  'AVORA_Identity',
+                ),
+                {},
+              )
+              as Map)
+          .cast<String, dynamic>();
+
   late final _DartCall _start = _library.lookupFunction<_NativeCall, _DartCall>(
     'AVORA_Start',
   );
@@ -413,3 +423,15 @@ Future<T> _offThread<T>(T Function() f) async {
   if (gate != null) await gate();
   return f();
 }
+
+Future<Map<String, dynamic>> updateKernel(String action, String transaction) =>
+    _offThread(() {
+      final api = NativeApi.instance;
+      if (action == 'status') return api.status();
+      return (api._invoke(() => api._call, {
+                'action': action,
+                'transaction': transaction,
+              })
+              as Map)
+          .cast<String, dynamic>();
+    });

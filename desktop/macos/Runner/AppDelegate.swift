@@ -2,11 +2,23 @@ import Cocoa
 import FlutterMacOS
 
 @main
+@MainActor
 class AppDelegate: FlutterAppDelegate {
   private var statusItem: NSStatusItem?
   private let settingsItem = NSMenuItem(title: "Settings", action: #selector(AppDelegate.trayConfig), keyEquivalent: "")
+  private let updateItem = NSMenuItem(title: "", action: #selector(AppDelegate.trayCheckUpdate), keyEquivalent: "")
   private let quitItem = NSMenuItem(title: "Quit", action: #selector(AppDelegate.trayQuit), keyEquivalent: "")
   private var trayChannel: FlutterMethodChannel?
+  private var updateChannel: FlutterMethodChannel?
+  #if AVORA_SPARKLE
+  private var updateSession: SparkleSession?
+  private var repairRequired = false
+  // Cmd-Q must not start the ordinary eight-second fallback while draining.
+  private var reserved: String?
+  private var updating: Bool { reserved != nil || updateSession != nil }
+  #else
+  private let updating = false
+  #endif
   /// Dart finished the graceful kernel shutdown: terminating is allowed now.
   private var quitReady = false
   /// A Cmd-Q / Dock / system quit is waiting for that shutdown.
@@ -16,6 +28,11 @@ class AppDelegate: FlutterAppDelegate {
 
   override func applicationDidFinishLaunching(_ notification: Notification) {
     if let controller = mainFlutterWindow?.contentViewController as? FlutterViewController {
+      updateChannel = FlutterMethodChannel(
+        name: "avora/update", binaryMessenger: controller.engine.binaryMessenger)
+      updateChannel?.setMethodCallHandler { [weak self] call, result in
+        self?.handleUpdate(call, result: result)
+      }
       trayChannel = FlutterMethodChannel(
         name: "avora/tray", binaryMessenger: controller.engine.binaryMessenger)
       trayChannel?.setMethodCallHandler { [weak self] call, result in
@@ -25,6 +42,10 @@ class AppDelegate: FlutterAppDelegate {
              let settings = labels["settings"], let quit = labels["quit"] {
             self?.settingsItem.title = settings
             self?.quitItem.title = quit
+            if let update = labels["update"], !update.isEmpty {
+              self?.updateItem.title = update
+              self?.updateItem.isHidden = false
+            }
           }
           result(nil)
         case "hideDock":
@@ -34,7 +55,7 @@ class AppDelegate: FlutterAppDelegate {
           NSApp.setActivationPolicy(.regular)
           result(nil)
         case "quitReady":
-          self?.allowTerminate()
+          if self?.updating == false { self?.allowTerminate() }
           result(nil)
         default:
           result(FlutterMethodNotImplemented)
@@ -45,7 +66,67 @@ class AppDelegate: FlutterAppDelegate {
     super.applicationDidFinishLaunching(notification)
   }
 
-  // 系统托盘：左键点击直接弹出「配置 / 退出」菜单。
+  private func handleUpdate(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard ["supported", "reserve", "release", "install", "cancel"].contains(call.method) else {
+      result(FlutterMethodNotImplemented)
+      return
+    }
+    #if AVORA_SPARKLE
+    if call.method == "cancel" { result(updateSession?.cancel() ?? false); return }
+    let available = !repairRequired && !updating && !terminatePending && !quitReady
+    if call.method == "supported" {
+      guard available else { result(false); return }
+      // 校验磁盘上的整包签名，普通检查不可阻塞 Flutter 的平台线程。
+      DispatchQueue.global(qos: .utility).async {
+        let valid = SparkleSession.supported()
+        DispatchQueue.main.async { result(valid) }
+      }
+      return
+    }
+    if call.method == "reserve" {
+      guard available, let token = call.arguments as? String,
+            token.range(of: #"\A[a-f0-9]{32}\z"#, options: .regularExpression) != nil else {
+        result(false); return
+      }
+      reserved = token
+      result(true); return
+    }
+    if call.method == "release" {
+      guard let token = call.arguments as? String, token == reserved, updateSession == nil else {
+        result(false); return
+      }
+      reserved = nil
+      result(true); return
+    }
+    guard let args = call.arguments as? [String: Any], let token = args["transaction"] as? String,
+          token == reserved, !repairRequired, updateSession == nil, !terminatePending, !quitReady else {
+      result(FlutterError(code: repairRequired ? "repair" : "busy", message: nil, details: nil))
+      return
+    }
+    guard SparkleSession.supported(), let host = Bundle.main.infoDictionary,
+          let target = UpdateTarget(args, host: host) else {
+      result(FlutterError(code: "unavailable", message: nil, details: nil))
+      return
+    }
+    let session = SparkleSession(target: target, report: { [weak self] stage, bytes, total in
+      self?.updateChannel?.invokeMethod("progress", arguments: ["stage": stage, "bytes": bytes, "total": total])
+    }, completion: { [weak self] code in
+      self?.repairRequired = code == "repair"
+      self?.updateSession = nil
+      result(FlutterError(code: code, message: nil, details: nil))
+    })
+    updateSession = session
+    session.start()
+    #else
+    if call.method == "install" {
+      result(FlutterError(code: "unavailable", message: nil, details: nil))
+    } else {
+      result(false)
+    }
+    #endif
+  }
+
+  // 不另建英文兜底文案，收到 Dart 当前语言的菜单标签后再显示。
   private func setupStatusItem() {
     statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     if let button = statusItem?.button {
@@ -54,8 +135,11 @@ class AppDelegate: FlutterAppDelegate {
     }
     let menu = NSMenu()
     settingsItem.target = self
+    updateItem.target = self
+    updateItem.isHidden = updateItem.title.isEmpty
     quitItem.target = self
     menu.addItem(settingsItem)
+    menu.addItem(updateItem)
     menu.addItem(.separator())
     menu.addItem(quitItem)
     statusItem?.menu = menu
@@ -72,12 +156,24 @@ class AppDelegate: FlutterAppDelegate {
   }
 
   @objc private func trayConfig() { trayChannel?.invokeMethod("config", arguments: nil) }
-  @objc private func trayQuit() { trayChannel?.invokeMethod("quit", arguments: nil) }
+  @objc private func trayCheckUpdate() {
+    guard !updating, !terminatePending, !quitReady else { return }
+    trayChannel?.invokeMethod("checkUpdate", arguments: nil)
+  }
+  @objc private func trayQuit() {
+    guard !updating else { return }
+    trayChannel?.invokeMethod("quit", arguments: nil)
+  }
 
   // Cmd-Q, the app menu, the Dock and logout all end here (audit3 P2-11):
   // they must run the same timeout-protected graceful kernel shutdown as
   // the tray's 退出, not kill the process with the kernel still running.
   override func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    // Sparkle 已经在确认停核之后才启动；仅它准备重启时才放行，不能套用普通退出超时。
+    #if AVORA_SPARKLE
+    if let session = updateSession { return session.relaunching ? .terminateNow : .terminateCancel }
+    if reserved != nil { return .terminateCancel }
+    #endif
     if quitReady || trayChannel == nil {
       return .terminateNow
     }

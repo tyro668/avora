@@ -16,6 +16,7 @@ import 'live_tasks_dialog.dart';
 import 'profile_workspace.dart';
 import 'tokens.dart';
 import 'tray.dart';
+import 'online_update.dart';
 import 'ui_kit.dart';
 export 'tokens.dart';
 export 'ui_kit.dart';
@@ -87,6 +88,41 @@ class _HomePageState extends State<HomePage> {
   final remoteUrl = TextEditingController();
   Timer? timer;
   bool kernelReady = false;
+  late final updates = UpdateController(
+    canStart: () =>
+        mounted &&
+        kernelReady &&
+        !busy &&
+        !awaitingCode &&
+        consent == null &&
+        !AppTray.instance.quitting,
+    onStop: () {
+      if (mounted) setState(() => kernelReady = false);
+    },
+    restart: () async {
+      await boot();
+      if (!kernelReady) throw StateError('kernel_restart_failed');
+    },
+  );
+  bool showingUpdate = false;
+  Future<void> openUpdate() async {
+    if (!mounted || showingUpdate) return;
+    showingUpdate = true;
+    try {
+      if (!updates.working && !updates.hasUpdate && !updates.receipt) {
+        unawaited(updates.check());
+      }
+      await showOverlay<void>(
+        context,
+        DialogConfiguration<void>(
+          builder: (_) => UpdateDialog(controller: updates),
+        ),
+      ).future;
+    } finally {
+      showingUpdate = false;
+    }
+  }
+
   bool recoveryDismissed = false;
   String? kernelError;
   Map<String, dynamic>? status;
@@ -136,8 +172,10 @@ class _HomePageState extends State<HomePage> {
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => AppTray.instance.init(),
     );
+    AppTray.instance.checkUpdate = openUpdate;
     boot();
     timer = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (updates.handingOff) return;
       refresh();
       pollPairing();
     });
@@ -146,6 +184,8 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     timer?.cancel();
+    AppTray.instance.checkUpdate = null;
+    updates.dispose();
     remoteUrl.dispose();
     super.dispose();
   }
@@ -227,9 +267,20 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> boot() async {
     try {
+      if (NativeApi.isNative && !await updates.beforeKernel(dataDirPath())) {
+        if (mounted) {
+          setState(() {
+            kernelReady = false;
+            kernelError = l10n.updateRepair;
+          });
+        }
+        return;
+      }
+      if (!mounted) return;
       final types = api.backends();
       if (types.isNotEmpty) loadBackendProfiles(types);
       api.start();
+      if (mounted && NativeApi.isNative) updates.kernelStarted();
       if (mounted) {
         setState(() {
           kernelReady = true;
@@ -238,6 +289,7 @@ class _HomePageState extends State<HomePage> {
       }
     } catch (e) {
       if (mounted) {
+        updates.kernelFailed();
         setState(() {
           kernelReady = false;
           kernelError = e.toString();
@@ -1207,19 +1259,24 @@ class _HomePageState extends State<HomePage> {
       child: AppShell(
         status: status,
         child: kernelReady
-            ? ProfileWorkspace(
-                api: api,
-                adapters: adapters,
-                status: status,
-                usage: usageByScheme,
-                usageError: usageError,
-                onConnectionTap: openConnection,
-                onUsageTap: openUsage,
-                onTasksTap: openLiveTasks,
-                onChanged: () async {
-                  await refresh(force: true);
-                  await loadUsage();
-                },
+            ? ListenableBuilder(
+                listenable: updates,
+                builder: (_, _) => ProfileWorkspace(
+                  onUpdateTap: openUpdate,
+                  hasUpdate: updates.hasUpdate || updates.receipt,
+                  api: api,
+                  adapters: adapters,
+                  status: status,
+                  usage: usageByScheme,
+                  usageError: usageError,
+                  onConnectionTap: openConnection,
+                  onUsageTap: openUsage,
+                  onTasksTap: openLiveTasks,
+                  onChanged: () async {
+                    await refresh(force: true);
+                    await loadUsage();
+                  },
+                ),
               )
             : KernelErrorPage(
                 error: kernelError ?? l10n.kernelStartFailed,

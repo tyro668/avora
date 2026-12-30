@@ -18,6 +18,9 @@ class AppTray with WindowListener {
   bool _initialized = false;
   Future<void> _closeFuture = Future.value();
   Future<void>? _quitting;
+  void Function()? checkUpdate;
+  bool updateOwnsExit = false;
+  bool get quitting => _quitting != null;
 
   /// Upper bound for the kernel's graceful stop on quit: a hung kernel must
   /// not keep the app (or a macOS Cmd-Q / logout) waiting forever.
@@ -33,6 +36,9 @@ class AppTray with WindowListener {
       switch (call.method) {
         case 'config':
           await showConfig();
+        case 'checkUpdate':
+          await showConfig();
+          checkUpdate?.call();
         case 'quit':
           await quit();
       }
@@ -42,6 +48,7 @@ class AppTray with WindowListener {
     if (Platform.isWindows || Platform.isMacOS) {
       await _channel.invokeMethod<void>('setLabels', {
         'settings': l10n.traySettings,
+        'update': l10n.updateCheck,
         'quit': l10n.trayQuit,
       });
     }
@@ -60,7 +67,14 @@ class AppTray with WindowListener {
   /// native side, audit3 P2-11): stop the kernel gracefully within
   /// [quitTimeout], tell the native side termination may proceed, then
   /// destroy the window. Re-entrant calls share the same run.
-  Future<void> quit() => _quitting ??= _quit();
+  Future<void> quit() =>
+      updateOwnsExit ? Future.value() : _quitting ??= _quit();
+
+  Future<void> exitForUpdate() async {
+    if (Platform.isMacOS) await _channel.invokeMethod<void>('quitReady');
+    await windowManager.setPreventClose(false);
+    await windowManager.destroy();
+  }
 
   Future<void> _quit() async {
     try {

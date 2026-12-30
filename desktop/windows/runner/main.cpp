@@ -18,12 +18,14 @@ constexpr UINT kTrayCallbackMessage = WM_APP + 1;
 constexpr UINT kTrayIconId = 1;
 constexpr WORD kTrayCmdConfig = 1001;
 constexpr WORD kTrayCmdQuit = 1002;
+constexpr WORD kTrayCmdUpdate = 1003;
 
 WNDPROC original_wnd_proc = nullptr;
 std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> tray_channel;
 
 // Native fallbacks until Flutter sends the resolved ARB labels.
 std::wstring settings_label = L"Settings";
+std::wstring update_label;
 std::wstring quit_label = L"Quit";
 
 void UpdateLabel(const flutter::EncodableMap& labels, const char* key,
@@ -63,7 +65,7 @@ void RemoveTrayIcon(HWND window) {
   ::Shell_NotifyIconW(NIM_DELETE, &nid);
 }
 
-// 托盘消息处理：子类化主窗口，点击托盘图标弹出「配置 / 退出」菜单，
+// 托盘消息处理：子类化主窗口，点击托盘图标弹出「配置 / 检查更新 / 退出」菜单，
 // 菜单选择经 MethodChannel 转发给 Dart 侧处理。
 LRESULT CALLBACK TrayWndProc(HWND window, UINT message, WPARAM wparam,
                              LPARAM lparam) {
@@ -89,6 +91,9 @@ LRESULT CALLBACK TrayWndProc(HWND window, UINT message, WPARAM wparam,
         ::GetCursorPos(&cursor);
         HMENU menu = ::CreatePopupMenu();
         ::AppendMenuW(menu, MF_STRING, kTrayCmdConfig, settings_label.c_str());
+        if (!update_label.empty()) {
+          ::AppendMenuW(menu, MF_STRING, kTrayCmdUpdate, update_label.c_str());
+        }
         ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         ::AppendMenuW(menu, MF_STRING, kTrayCmdQuit, quit_label.c_str());
         ::SetForegroundWindow(window);
@@ -104,6 +109,11 @@ LRESULT CALLBACK TrayWndProc(HWND window, UINT message, WPARAM wparam,
         case kTrayCmdConfig:
           if (tray_channel) {
             tray_channel->InvokeMethod("config", nullptr);
+          }
+          return 0;
+        case kTrayCmdUpdate:
+          if (tray_channel) {
+            tray_channel->InvokeMethod("checkUpdate", nullptr);
           }
           return 0;
         case kTrayCmdQuit:
@@ -156,6 +166,7 @@ void AddTrayIcon(HWND window) {
     const auto* labels = std::get_if<flutter::EncodableMap>(call.arguments());
     if (labels) {
       UpdateLabel(*labels, "settings", settings_label);
+      UpdateLabel(*labels, "update", update_label);
       UpdateLabel(*labels, "quit", quit_label);
     }
     result->Success();
@@ -195,6 +206,18 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ::PostMessageW(HWND_BROADCAST, kActivateMessage, 0, 0);
     ::CloseHandle(instance_mutex);
     return EXIT_SUCCESS;
+  }
+
+  // The out-of-tree updater holds this gate until the whole installation
+  // is consistent. Check after taking the local mutex so neither side can
+  // miss the other launch. Access denied from another session is also busy.
+  HANDLE update =
+      ::OpenMutexW(SYNCHRONIZE, FALSE, L"Global\\Avora.Desktop.Update");
+  if (update != nullptr || ::GetLastError() != ERROR_FILE_NOT_FOUND ||
+      instance_mutex == nullptr) {
+    if (update != nullptr) ::CloseHandle(update);
+    if (instance_mutex != nullptr) ::CloseHandle(instance_mutex);
+    return EXIT_FAILURE;
   }
 
   // Initialize COM, so that it is available for use in the library and/or

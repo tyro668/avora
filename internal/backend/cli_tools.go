@@ -195,3 +195,12 @@ func validateStrictArguments(parameters, args json.RawMessage) error {
 	}
 	return compiled.Validate(value)
 }
+
+// FinishJSON validates the entire text response for agents without native
+// constrained decoding. Never extract proposals from free-form or partial text.
+func (t *ClientTools) FinishJSON(vendor string, result json.RawMessage, done *lmbp.TaskDone, out *Emitter) (*lmbp.TaskDone, error) {
+	if done.FinishReason != "length" && (!json.Valid(result) || validateStrictArguments(json.RawMessage(t.ResponseSchema()), result) != nil) {
+		return nil, Failure("PROTOCOL_MISMATCH: missing or invalid " + vendor + " structured tool response")
+	}
+	return t.Finish(vendor, result, done, out)
+}

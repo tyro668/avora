@@ -23,7 +23,7 @@ func TestUnenforceableLimitsAreRejected(t *testing.T) {
 		cw, mout int
 	}{
 		{"codex_app_server", 0, 2048}, {"codex_app_server", 128000, 0},
-		{"antigravity_cli", 0, 2048}, {"antigravity_cli", 128000, 0},
+		{"antigravity_acp", 0, 2048}, {"antigravity_acp", 128000, 0},
 		{"grok_build", 128000, 0},
 	}
 	for _, c := range cases {

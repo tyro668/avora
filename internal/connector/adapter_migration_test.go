@@ -31,7 +31,11 @@ func TestUpgradeStoredEffortOnce(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer x.Shutdown()
-			if a := x.adapters["saved"]; a.ReasoningEffort != "" || len(a.Capabilities) != 1 || x.invalid[a.ID] != "" {
+			wantType := typ
+			if typ == "antigravity_cli" {
+				wantType = "antigravity_acp"
+			}
+			if a := x.adapters["saved"]; a.Type != wantType || a.ReasoningEffort != "" || len(a.Capabilities) != 1 || x.invalid[a.ID] != "" {
 				t.Fatal("legacy effort was not upgraded")
 			}
 			saved := mustRead(t, cfg.AdapterFile)
@@ -52,6 +56,9 @@ func TestUpgradeStoredEffortOnce(t *testing.T) {
 				t.Fatal("second open rewrote migrated data")
 			}
 			a := y.adapters["saved"]
+			if a.Type != wantType || a.ID != "saved" || len(a.Models) != 1 || a.Models[0] != "m" {
+				t.Fatalf("incorrect migrated adapter: %+v", a)
+			}
 			a.ID = "new"
 			a.Name = "other"
 			a.ReasoningEffort = "off"

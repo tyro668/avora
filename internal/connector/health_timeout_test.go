@@ -2,6 +2,7 @@ package connector
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,7 +26,7 @@ func TestSlowCLIRemainsAvailableAfterManualTest(t *testing.T) {
 	healthInterval, healthKick, healthRound = time.Hour, kick, func() { rounds <- struct{}{} }
 	defer func() { healthInterval, healthKick, healthRound = oldInterval, oldKick, oldRound }()
 
-	a := AdapterConfig{ID: "agy", Type: "antigravity_cli", Executable: os.Args[0], Models: []string{"gemini-3.8-flash-high"}, Enabled: true}
+	a := AdapterConfig{ID: "agy", Type: "antigravity_acp", Executable: os.Args[0], Models: []string{"gemini-3.8-flash-high"}, Enabled: true}
 	x, err := New(Config{Adapters: []AdapterConfig{a}})
 	if err != nil {
 		t.Fatal(err)
@@ -37,7 +38,7 @@ func TestSlowCLIRemainsAvailableAfterManualTest(t *testing.T) {
 		t.Fatalf("manual test: %+v %v", h, err)
 	}
 
-	// The fake agy models command takes six seconds. The old periodic
+	// The fake ACP session setup takes six seconds. The old periodic
 	// five-second deadline changed this successful scheme to unavailable.
 	x.Start(ctx)
 	for round := 0; round < 2; round++ {
@@ -71,5 +72,34 @@ func TestSlowCLIRemainsAvailableAfterManualTest(t *testing.T) {
 	}
 	if strings.Contains(h.Error, "sign in") {
 		t.Fatalf("timeout incorrectly diagnosed as an authentication problem: %s", h.Error)
+	}
+}
+
+// Simulate a slow account lookup without contacting the model provider.
+func slowAntigravityACP() {
+	in := json.NewDecoder(os.Stdin)
+	out := json.NewEncoder(os.Stdout)
+	for {
+		var req struct {
+			ID     int
+			Method string
+		}
+		if in.Decode(&req) != nil {
+			return
+		}
+		result := json.RawMessage("{}")
+		switch req.Method {
+		case "initialize":
+			result = json.RawMessage(`{"protocolVersion":1,"agentInfo":{"name":"Antigravity ACP Server"},"agentCapabilities":{"sessionCapabilities":{"close":{}}}}`)
+		case "session/new":
+			time.Sleep(6 * time.Second)
+			result = json.RawMessage(`{"sessionId":"test","models":{"currentModelId":"gemini-3.8-flash-high","availableModels":[{"modelId":"gemini-3.8-flash-high","name":"Gemini 3.8 Flash (High)"}]}}`)
+		case "session/close":
+		default:
+			return
+		}
+		if out.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result}) != nil {
+			return
+		}
 	}
 }

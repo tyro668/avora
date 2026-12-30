@@ -1,25 +1,23 @@
-// Package antigravity bridges the official agy stream-json interface.
+// Package antigravity bridges the official Antigravity ACP server.
 package antigravity
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
+	"sync"
 
 	"github.com/tyro668/avora/internal/backend"
 	"github.com/tyro668/avora/internal/backend/cliruntime"
+	"github.com/tyro668/avora/internal/i18n"
 	"github.com/tyro668/avora/internal/lmbp"
 )
 
 const agentName = "avora-inference"
-const agentDefinition = `---
+const agentHeader = `---
 name: avora-inference
-description: Inference for the calling application
+description: Avora ACP
 tools:
   - finish
 mainAgent: true
@@ -29,23 +27,28 @@ mcpServers: []
 skills: []
 plugins: []
 ---
-Answer the supplied conversation. When an output schema is provided, use finish to return a value matching it. The calling application executes its own tools.
 `
 
-// flags are the agy options Execute relies on; an older CLI is refused.
-var flags = []string{"--agent", "--disable-slash-commands", "--sandbox", "--input-format", "--output-format"}
-var toolFlags = append(slices.Clone(flags), "--json-schema")
+var agentInstructions = i18n.Message{
+	ZH: "根据给出的对话，用用户的语言回答。如果提供了 output_schema，只返回符合该结构的 JSON 对象，不要用 Markdown 代码块。工具由调用方执行。",
+	EN: "Answer the supplied conversation in the user's language. When output_schema is provided, return only the matching JSON object without Markdown fences. The calling application executes its own tools.",
+}
 
 type Adapter struct {
 	config      backend.Config
 	userHomeDir func() (string, error)
+	mu          sync.Mutex
+	idle        *idleServer
+	closed      bool
 }
 
 func Definition() backend.Definition {
 	return backend.Definition{
-		Type: "antigravity_cli", Name: "Antigravity", Label: "Antigravity CLI", Short: "antigravity", Aliases: []string{"agy"}, Executable: "agy", LoginCommand: "agy", Cloud: true,
-		DefaultCapabilities: []string{lmbp.ModelCapTools}, TextToolHistory: true,
-		Efforts: []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}, DefaultConcurrency: 1, MaxConcurrency: 1,
+		Type: "antigravity_acp", Name: "Antigravity", Label: "Antigravity ACP",
+		Short: "antigravity", Aliases: []string{"agy"}, Executable: "agy", LoginCommand: "agy", Cloud: true,
+		DefaultCapabilities: []string{lmbp.ModelCapTools}, TextToolHistory: true, VisionFromCatalog: true, InlineImagesOnly: true,
+		Efforts:            []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"},
+		DefaultConcurrency: 1, MaxConcurrency: 1,
 		Validate: func(a *backend.Config, required bool) error {
 			return cliruntime.Validate(a, required, "agy", "Antigravity", lmbp.ModelCapTools)
 		},
@@ -64,8 +67,7 @@ type cliWorkspace struct {
 	geminiDir string
 }
 
-// AGY parses global options before the subcommand. Its top-level --help is
-// independent of the profile and can be cached per executable.
+// AGY parses global options before the subcommand.
 func (w cliWorkspace) command(args ...string) cliruntime.Options {
 	o := w.Options
 	o.Args = append([]string{"--gemini_dir=" + w.geminiDir}, args...)
@@ -104,270 +106,63 @@ func writeInferenceAgent(dir string) error {
 	if err := os.MkdirAll(agents, 0700); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(agents, agentName+".md"), []byte(agentDefinition), 0600)
+	return os.WriteFile(filepath.Join(agents, agentName+".md"), []byte(agentHeader+agentInstructions.Text()+"\n"), 0600)
 }
 
 func (a *Adapter) Models(ctx context.Context) ([]string, error) {
 	models, err := a.Catalog(ctx)
 	return backend.ModelIDs(models), err
 }
-func parseModels(text string) ([]string, error) {
-	var ids []string
-	seen := map[string]bool{}
-	for _, line := range strings.Split(text, "\n") {
-		id, label, ok := strings.Cut(strings.TrimSpace(line), "\t")
-		if ok && id != "" && label != "" && !strings.ContainsAny(id, " \r\n") && !seen[id] {
-			seen[id] = true
-			ids = append(ids, id)
-		}
-	}
-	if len(ids) == 0 {
-		return nil, backend.Failure("AUTH_REQUIRED: run agy in a terminal and sign in; no model catalog was returned")
-	}
-	return ids, nil
-}
-func (a *Adapter) Probe(ctx context.Context) backend.Health {
-	return backend.ProbeCLI(ctx, a.config, func(ctx context.Context) ([]string, error) {
-		w, cleanup, err := a.prepareWorkspace()
-		if err != nil {
-			return nil, err
-		}
-		defer cleanup()
-		if err := cliruntime.CheckFlags(ctx, w.Options, toolFlags...); err != nil {
-			return nil, err
-		}
-		models, err := readCatalog(ctx, w)
-		return backend.ModelIDs(models), err
-	})
-}
+
 func (a *Adapter) Execute(ctx context.Context, r lmbp.TaskRun, out *backend.Emitter) (*lmbp.TaskDone, error) {
 	tools, err := backend.SelectClientTools(r, backend.ObjectToolArguments)
 	if err != nil {
 		return nil, err
 	}
-	w, cleanup, err := a.prepareWorkspace()
+	prompt, imageBytes, err := makePrompt(r.Messages, tools)
 	if err != nil {
 		return nil, err
 	}
-	defer cleanup()
-	requiredFlags := flags
-	if tools != nil {
-		requiredFlags = toolFlags
-	}
-	if err := cliruntime.CheckFlags(ctx, w.Options, requiredFlags...); err != nil {
+	l, err := a.acquire(ctx, out.Connection)
+	if err != nil {
 		return nil, err
 	}
-	model := r.Model
-	if effort := Definition().Effort(a.config.ReasoningEffort); effort != "" {
-		catalog, err := readCatalog(ctx, w)
-		if err != nil {
+	t := turn{id: l.ID, tools: tools, out: out, imageBytes: imageBytes}
+	done, err := l.run(ctx, r.Model, Definition().Effort(a.config.ReasoningEffort), prompt, &t)
+	if err != nil || ctx.Err() != nil {
+		l.discard()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+	if l.release(true) {
+		a.park(l.server)
+	}
+	return done, nil
+}
+
+func (l *lease) run(ctx context.Context, model, effort string, prompt []block, t *turn) (*lmbp.TaskDone, error) {
+	if !slices.Contains(backend.ModelIDs(l.catalog), model) || (t.imageBytes > 0 && !l.images) {
+		return nil, backend.Failure("CAPABILITY_UNSUPPORTED")
+	}
+	selected, err := backend.ResolveEffort(l.catalog, model, effort)
+	if err != nil {
+		return nil, err
+	}
+	if selected != l.Models.Current {
+		params := map[string]string{"sessionId": l.ID, "modelId": selected}
+		if err := l.call(ctx, "session/set_model", params, &struct{}{}, nil); err != nil {
 			return nil, err
 		}
-		model, err = backend.ResolveEffort(catalog, model, effort)
-		if err != nil {
-			return nil, err
-		}
 	}
-	if strings.HasPrefix(model, "-") {
-		return nil, backend.Failure("BAD_REQUEST: invalid model id")
+	if t.out.Connection != nil {
+		t.out.Connection(backend.Processing)
 	}
-	if err := writeInferenceAgent(w.Dir); err != nil {
-		return nil, err
-	}
-	o := w.command("--agent", agentName, "--disable-slash-commands", "--sandbox", "--input-format", "stream-json", "--output-format", "stream-json", "--model", model, "--print-timeout", "10m")
-	if tools != nil {
-		schemaPath := filepath.Join(o.Dir, "response.schema.json")
-		if err := os.WriteFile(schemaPath, []byte(tools.ResponseSchema()), 0600); err != nil {
-			return nil, err
-		}
-		o.Args = append(o.Args, "--json-schema", schemaPath)
-	}
-	content, err := tools.Prompt(r.Messages)
+	var result promptResult
+	err = l.call(ctx, "session/prompt", map[string]any{"sessionId": l.ID, "prompt": prompt}, &result, t)
 	if err != nil {
 		return nil, err
 	}
-	prompt, err := json.Marshal(map[string]any{"event": "user", "message": map[string]string{"content": content}})
-	if err != nil {
-		return nil, err
-	}
-	s := &stream{out: out, dir: o.Dir, structured: tools != nil}
-	err = cliruntime.Lines(ctx, o, func(line []byte, in io.WriteCloser) error {
-		initialized := s.initialized
-		if err := s.consume(line); err != nil {
-			return err
-		}
-		if !initialized && s.initialized {
-			if _, err := in.Write(append(prompt, '\n')); err != nil {
-				return err
-			}
-			return in.Close() // one request per process; never resume another tenant's session
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	if s.done == nil {
-		return nil, backend.Failure("PROTOCOL_MISMATCH: Antigravity stream ended without a result")
-	}
-	if tools != nil {
-		return tools.Finish("Antigravity", s.structuredOutput, s.done, out)
-	}
-	return s.done, nil
-}
-
-type stream struct {
-	out              *backend.Emitter
-	dir              string
-	initialized      bool
-	session          string
-	text             strings.Builder
-	done             *lmbp.TaskDone
-	structured       bool
-	structuredOutput json.RawMessage
-}
-
-type streamStep struct {
-	Session  string `json:"conversation_id"`
-	Type     string `json:"step_type"`
-	Tool     string `json:"tool_name"`
-	Text     string `json:"text_delta"`
-	ToolInfo *struct {
-		Name string `json:"name"`
-	} `json:"tool_info"`
-	SubagentInfo *struct{} `json:"subagent_info"`
-}
-
-func (step streamStep) hasLocalAction() bool {
-	if step.SubagentInfo != nil || (step.ToolInfo != nil && step.ToolInfo.Name != "finish") {
-		return true
-	}
-	if step.Type == "tool" {
-		return step.Tool != "finish"
-	}
-	return step.Tool != "" && step.Tool != "finish"
-}
-
-func (s *stream) consume(line []byte) error {
-	var e struct {
-		Event   string `json:"event"`
-		Session string `json:"conversation_id"`
-		Init    struct {
-			Agent string `json:"agent"`
-			Cwd   string `json:"cwd"`
-		} `json:"init"`
-		Step   streamStep `json:"step_update"`
-		Result struct {
-			Session          string          `json:"conversation_id"`
-			Status           string          `json:"status"`
-			Response         string          `json:"response"`
-			Error            string          `json:"error"`
-			FinishedReason   string          `json:"finished_reason"`
-			StructuredOutput json.RawMessage `json:"structured_output"`
-			Usage            *struct {
-				Input  int `json:"input_tokens"`
-				Output int `json:"output_tokens"`
-			} `json:"usage"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal(line, &e); err != nil {
-		return fmt.Errorf("invalid Antigravity stream: %w", err)
-	}
-	if s.done != nil {
-		return backend.Failure("PROTOCOL_MISMATCH: Antigravity emitted data after completion")
-	}
-	switch e.Event {
-	case "init":
-		if s.initialized || e.Session == "" {
-			return backend.Failure("PROTOCOL_MISMATCH: unexpected Antigravity init")
-		}
-		if e.Init.Agent != agentName {
-			return backend.Failure("POLICY_DENIED: Antigravity did not select the inference agent")
-		}
-		cwd, err := filepath.EvalSymlinks(e.Init.Cwd)
-		if err != nil {
-			return err
-		}
-		want, err := filepath.EvalSymlinks(s.dir)
-		if err != nil {
-			return err
-		}
-		if cwd != want {
-			return backend.Failure("POLICY_DENIED: Antigravity selected an unexpected workspace")
-		}
-		// init.tools is the GLOBAL registry, not the selected agent's allowlist.
-		// The private agent definition restricts it to the inert finish operation.
-		s.initialized = true
-		s.session = e.Session
-	case "step_update":
-		if !s.initialized {
-			return backend.Failure("POLICY_DENIED: Antigravity answered before confirming the inference agent")
-		}
-		if e.Step.Session != s.session {
-			return backend.Failure("PROTOCOL_MISMATCH: unexpected Antigravity session")
-		}
-		if e.Step.hasLocalAction() {
-			return backend.Failure("POLICY_DENIED: Antigravity attempted a local action")
-		}
-		switch e.Step.Type {
-		case "agent_response":
-			if s.structured {
-				s.out.PreviewRaw(e.Step.Text)
-				return nil // Only result.structured_output carries client-tool decisions.
-			}
-			if err := s.out.Text(e.Step.Text); err != nil {
-				return err
-			}
-			s.text.WriteString(e.Step.Text)
-		case "user_input", "checkpoint", "tool", "finish":
-			// A native finish step precedes the result carrying structured_output.
-			// Wait for that result even when the step itself is marked DONE.
-		default:
-			return backend.Failure(fmt.Sprintf("PROTOCOL_MISMATCH: unknown Antigravity step type %.64q", e.Step.Type))
-		}
-	case "result":
-		if !s.initialized {
-			return backend.Failure("POLICY_DENIED: Antigravity answered before confirming the inference agent")
-		}
-		if e.Result.Session != s.session && (e.Result.Status == "SUCCESS" || e.Result.Session != "") {
-			return backend.Failure("PROTOCOL_MISMATCH: unexpected Antigravity result session")
-		}
-		switch e.Result.FinishedReason {
-		case "print_timeout":
-			return context.DeadlineExceeded
-		case "interrupted":
-			return context.Canceled
-		}
-		switch e.Result.Status {
-		case "SUCCESS":
-			if e.Result.FinishedReason != "" {
-				return backend.CLIFailure("Antigravity", "incomplete result: "+e.Result.FinishedReason)
-			}
-			if s.structured {
-				s.structuredOutput = e.Result.StructuredOutput
-			} else if s.text.Len() == 0 {
-				if err := s.out.Text(e.Result.Response); err != nil {
-					return err
-				}
-			} else if s.text.String() != e.Result.Response {
-				return backend.Failure("PROTOCOL_MISMATCH: Antigravity result conflicts with streamed text")
-			}
-			var usage *lmbp.Usage
-			if e.Result.Usage != nil {
-				usage = &lmbp.Usage{PromptTokens: e.Result.Usage.Input, CompletionTokens: e.Result.Usage.Output}
-			}
-			s.done = &lmbp.TaskDone{FinishReason: "stop", Usage: usage}
-		case "CANCELED", "INTERRUPTED":
-			return context.Canceled
-		default:
-			return backend.CLIFailure("Antigravity", e.Result.Status+": "+e.Result.Error)
-		}
-	default:
-		return backend.Failure("PROTOCOL_MISMATCH: unknown Antigravity event")
-	}
-	return nil
-}
-
-func (a *Adapter) LoginStatus(ctx context.Context) backend.LoginStatus {
-	return backend.LoginFromModels(ctx, Definition(), a.Models)
+	return t.finish(result)
 }

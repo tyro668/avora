@@ -2,63 +2,29 @@ package antigravity
 
 import (
 	"context"
-	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/tyro668/avora/internal/backend"
-	"github.com/tyro668/avora/internal/backend/cliruntime"
 )
-
-func (a *Adapter) Catalog(ctx context.Context) ([]backend.ModelInfo, error) {
-	w, cleanup, err := a.prepareWorkspace()
-	if err != nil {
-		return nil, err
-	}
-	defer cleanup()
-	return readCatalog(ctx, w)
-}
-
-// The models subcommand reads account metadata without starting an agent.
-func readCatalog(ctx context.Context, w cliWorkspace) ([]backend.ModelInfo, error) {
-	data, diagnostic, err := cliruntime.OutputWithDiagnostics(ctx, w.command("models"))
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, catalogError(diagnostic, err)
-	}
-	return parseCatalog(string(data))
-}
-
-func catalogError(diagnostic string, err error) error {
-	// Raw stderr can contain account details. Return only known, actionable causes.
-	message := strings.ToLower(diagnostic)
-	switch {
-	case strings.Contains(message, "please sign in"), strings.Contains(message, "not authenticated"):
-		return backend.Failure("AUTH_REQUIRED: run agy in a terminal and sign in, then fetch models again")
-	case strings.Contains(message, "gemini_dir") && (strings.Contains(message, "not defined") || strings.Contains(message, "unknown flag")):
-		return backend.Failure("CAPABILITY_UNSUPPORTED: update Antigravity CLI to a version that supports --gemini_dir")
-	default:
-		return fmt.Errorf("Antigravity model discovery failed: %w (run agy models in a terminal for details)", err)
-	}
-}
 
 // agy publishes pinned effort variants as model IDs. Offer only sibling
 // variants present in the live catalog, with matching display labels. A lone
 // suffix (e.g. gpt-oss-120b-medium) is not evidence of adjustability.
-func parseCatalog(text string) ([]backend.ModelInfo, error) {
-	ids, err := parseModels(text)
-	if err != nil {
-		return nil, err
-	}
+func parseCatalog(available []acpModel, images bool) ([]backend.ModelInfo, error) {
+	var ids []string
 	labels := map[string]string{}
-	for _, line := range strings.Split(text, "\n") {
-		id, label, ok := strings.Cut(strings.TrimSpace(line), "\t")
-		if ok {
-			labels[id] = label
+	for _, model := range available {
+		if model.ID == "" || model.Name == "" || strings.ContainsAny(model.ID, " \t\r\n") || labels[model.ID] != "" {
+			return nil, backend.Failure("PROTOCOL_MISMATCH")
 		}
+		ids = append(ids, model.ID)
+		labels[model.ID] = model.Name
 	}
-	levels := []struct{ value, label string }{{"none", "None"}, {"minimal", "Minimal"}, {"low", "Low"}, {"medium", "Medium"}, {"high", "High"}, {"xhigh", "Extra High"}, {"max", "Max"}, {"ultra", "Ultra"}}
+	if len(ids) == 0 {
+		return nil, backend.Failure("AUTH_REQUIRED")
+	}
+	levels := []struct{ value, label string }{{"none", "None"}, {"minimal", "Minimal"}, {"low", "Low"}, {"medium", "Medium"}, {"high", "High"}, {"xhigh", "XHigh"}, {"max", "Max"}, {"ultra", "Ultra"}}
 	groups := map[string][]backend.EffortOption{}
 	families, efforts := map[string]string{}, map[string]string{}
 	for _, id := range ids {
@@ -76,6 +42,9 @@ func parseCatalog(text string) ([]backend.ModelInfo, error) {
 	models := make([]backend.ModelInfo, 0, len(ids))
 	for _, id := range ids {
 		info := backend.ModelInfo{ID: id, ReasoningKnown: true, ReasoningEfforts: []backend.EffortOption{}}
+		if images {
+			info.InputModalities = []string{"text", "image"}
+		}
 		if siblings := groups[families[id]]; len(siblings) > 1 {
 			info.DefaultReasoningEffort = efforts[id]
 			// Stable presentation order, independent of the CLI's model order.
@@ -90,4 +59,47 @@ func parseCatalog(text string) ([]backend.ModelInfo, error) {
 		models = append(models, info)
 	}
 	return models, nil
+}
+
+type acpModel struct {
+	ID   string `json:"modelId"`
+	Name string `json:"name"`
+}
+
+type session struct {
+	ID     string `json:"sessionId"`
+	Models struct {
+		Current   string     `json:"currentModelId"`
+		Available []acpModel `json:"availableModels"`
+	} `json:"models"`
+}
+
+// Discovery uses a short-lived server. Health checks never borrow a busy
+// task's process or leave an unowned process behind.
+func (a *Adapter) Catalog(ctx context.Context) ([]backend.ModelInfo, error) {
+	s, err := a.open(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer s.release(false)
+	return s.catalog, nil
+}
+
+func (a *Adapter) Probe(ctx context.Context) backend.Health {
+	var models []backend.ModelInfo
+	h := backend.ProbeCLI(ctx, a.config, func(ctx context.Context) ([]string, error) {
+		var err error
+		models, err = a.Catalog(ctx)
+		return backend.ModelIDs(models), err
+	})
+	for _, m := range models {
+		if slices.Contains(m.InputModalities, "image") {
+			h.VisionModels = append(h.VisionModels, m.ID)
+		}
+	}
+	return h
+}
+
+func (a *Adapter) LoginStatus(ctx context.Context) backend.LoginStatus {
+	return backend.LoginFromModels(ctx, Definition(), a.Models)
 }

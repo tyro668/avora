@@ -82,11 +82,25 @@ func Encode(m Message) ([]byte, error) {
 
 // Request encodes a call with a numeric ID.
 func Request(version string, id int, method string, params any) ([]byte, error) {
-	raw, err := json.Marshal(params)
+	return RequestWithLimit(version, id, method, params, MaxMessage)
+}
+
+// RequestWithLimit allows a caller to budget separately validated inline
+// attachments. Marshal once, without copying a large params RawMessage.
+func RequestWithLimit(version string, id int, method string, params any, limit int) ([]byte, error) {
+	line, err := json.Marshal(struct {
+		Version string `json:"jsonrpc,omitempty"`
+		ID      int    `json:"id"`
+		Method  string `json:"method"`
+		Params  any    `json:"params"`
+	}{version, id, method, params})
 	if err != nil {
 		return nil, err
 	}
-	return Encode(Message{Version: version, ID: json.RawMessage(fmt.Sprint(id)), Method: method, Params: raw})
+	if len(line) > limit {
+		return nil, errors.New("JSON-RPC message too large")
+	}
+	return append(line, '\n'), nil
 }
 
 // Notify encodes a call without an ID.

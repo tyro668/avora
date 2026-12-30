@@ -45,3 +45,17 @@ func TestFrames(t *testing.T) {
 		t.Fatal("oversized message accepted")
 	}
 }
+
+func TestRequestWithLimit(t *testing.T) {
+	wire, err := Request("2.0", 1, "prompt", "image")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RequestWithLimit("2.0", 1, "prompt", "image", len(wire)-2); err == nil {
+		t.Fatal("ignored encoded size")
+	}
+	line, err := RequestWithLimit("2.0", 1, "prompt", "image", len(wire)-1)
+	if err != nil || string(line) != string(wire) {
+		t.Fatalf("frame %q: %v", line, err)
+	}
+}

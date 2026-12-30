@@ -1,58 +1,149 @@
 package antigravity
 
 import (
+	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/tyro668/avora/internal/backend"
 	"github.com/tyro668/avora/internal/lmbp"
 )
 
+func request(prompt string) lmbp.TaskRun {
+	return lmbp.TaskRun{Model: "m", Messages: []lmbp.Message{{Role: "user", Content: lmbp.Text(prompt)}}}
+}
+
 func TestStructuredStreamLocalPreviewDoesNotLeakToEmit(t *testing.T) {
-	dir := t.TempDir()
-	realDir, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var emitted []lmbp.TaskDelta
-	var raws string
-	out := &backend.Emitter{
-		Emit: func(d lmbp.TaskDelta) error {
-			emitted = append(emitted, d)
-			return nil
-		},
+	a := fixture(t)
+	run := request("extra-field")
+	run.Tools = []lmbp.Tool{{Type: "function", Function: lmbp.FunctionDef{Name: "read_sheet", Parameters: json.RawMessage(sheetParameters)}}}
+	var draft strings.Builder
+	_, err := a.Execute(context.Background(), run, &backend.Emitter{
+		Emit: func(d lmbp.TaskDelta) error { t.Fatalf("invalid draft emitted: %+v", d); return nil },
 		Preview: func(kind, text string) {
 			if kind == "raw" {
-				raws += text
+				draft.WriteString(text)
 			}
 		},
+	})
+	if err == nil || !strings.Contains(draft.String(), `"extra":true`) {
+		t.Fatalf("err=%v draft=%q", err, draft.String())
 	}
-	s := &stream{out: out, dir: realDir, structured: true}
+}
 
-	// JSON-encode the cwd: on Windows the temp path contains backslashes.
-	cwdJSON, err := json.Marshal(realDir)
-	if err != nil {
+func TestWarmServerFreshSession(t *testing.T) {
+	a := fixture(t).(*Adapter)
+	var phases []backend.ConnectionPhase
+	run := func(prompt string) []string {
+		t.Helper()
+		var answer, thought strings.Builder
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, err := a.Execute(ctx, request("inspect-session "+prompt), &backend.Emitter{
+			Emit:       func(d lmbp.TaskDelta) error { answer.WriteString(d.Text); return nil },
+			Connection: func(phase backend.ConnectionPhase) { phases = append(phases, phase) },
+			Preview: func(kind, text string) {
+				if kind == "thought" {
+					thought.WriteString(text)
+				}
+			},
+		})
+		parts := strings.Split(answer.String(), "|")
+		if err != nil || len(parts) != 3 || thought.String() != "preview" || strings.Contains(answer.String(), "late") {
+			t.Fatalf("err=%v body=%q thought=%q", err, parts, thought.String())
+		}
+		if _, err := os.Stat(parts[2]); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("session workspace still present")
+		}
+		return parts
+	}
+	first := run("")
+	next := run("")
+	if first[0] != next[0] || first[1] == next[1] || first[2] == next[2] {
+		t.Fatalf("unexpected server reuse: %v %v", first, next)
+	}
+	if !slices.Equal(phases, []backend.ConnectionPhase{backend.Connecting, backend.Processing, backend.Connecting, backend.Processing}) {
+		t.Fatal(phases)
+	}
+	processDir := a.idle.server.proc.Cmd.Dir
+	a.Close()
+	if _, err := os.Stat(processDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("worker survived Close")
+	}
+}
+
+func TestStaleProcessOnlyRetriesBeforePrompt(t *testing.T) {
+	a := fixture(t).(*Adapter)
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	var phases []backend.ConnectionPhase
+	out := &backend.Emitter{Emit: func(lmbp.TaskDelta) error { return nil }, Connection: func(phase backend.ConnectionPhase) { phases = append(phases, phase) }}
+	if _, err := a.Execute(ctx, request("inspect-session exit-after-close"), out); err != nil {
 		t.Fatal(err)
 	}
-	lines := []string{
-		`{"event":"init","conversation_id":"sess_1","init":{"cwd":` + string(cwdJSON) + `,"agent":"avora-inference"}}`,
-		`{"event":"step_update","step_update":{"conversation_id":"sess_1","state":"ACTIVE","step_type":"agent_response","text_delta":"{\"text\":\"草稿\""}}`,
-		`{"event":"step_update","step_update":{"conversation_id":"sess_1","state":"DONE","step_type":"finish"}}`,
-		`{"event":"result","result":{"conversation_id":"sess_1","status":"SUCCESS","structured_output":{"text":"完成","tool_calls":[]}}}`,
+	a.idle.server.proc.Kill()
+	phases = nil
+	if _, err := a.Execute(ctx, request("hello"), out); err != nil {
+		t.Fatal(err)
 	}
-	for _, line := range lines {
-		if err := s.consume([]byte(line)); err != nil {
-			t.Fatalf("consume(%s): %v", line, err)
+	if !slices.Equal(phases, []backend.ConnectionPhase{backend.Connecting, backend.Retrying, backend.Processing}) {
+		t.Fatal(phases)
+	}
+	phases = nil
+	if _, err := a.Execute(ctx, request("wrong-id"), out); err == nil || a.idle != nil || slices.Contains(phases, backend.Retrying) {
+		t.Fatalf("invalid response: %v %v", err, phases)
+	}
+}
+
+func TestPromptCancellation(t *testing.T) {
+	a := fixture(t).(*Adapter)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, err := a.Execute(ctx, request("cancel-me"), &backend.Emitter{Emit: func(lmbp.TaskDelta) error { cancel(); return nil }})
+	if !errors.Is(err, context.Canceled) || a.idle != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	home, _ := a.userHomeDir()
+	if b, err := os.ReadFile(filepath.Join(home, "cancelled")); err != nil || string(b) != "1" {
+		t.Fatalf("session/cancel was not received: %s %v", b, err)
+	}
+}
+
+func TestRPCFailures(t *testing.T) {
+	a := fixture(t).(*Adapter)
+	for prompt, want := range map[string]string{"refuse-permission": "POLICY_DENIED", "quota": "QUOTA_EXHAUSTED", "rate-limited": "PROVIDER_RATE_LIMITED", "wrong-id": "PROTOCOL_MISMATCH"} {
+		_, err := a.Execute(context.Background(), request(prompt), &backend.Emitter{Emit: func(lmbp.TaskDelta) error { t.Fatal("unexpected output"); return nil }})
+		if err == nil || err.Error() != want || a.idle != nil {
+			t.Fatalf("%v: %v", prompt, err)
 		}
 	}
-	if len(emitted) != 0 {
-		t.Fatalf("structured mode must not emit unvalidated deltas to LMBP, got %+v", emitted)
+}
+
+func TestInlineImages(t *testing.T) {
+	a := fixture(t)
+	h := a.Probe(context.Background())
+	if !slices.Contains(h.VisionModels, "m") {
+		t.Fatalf("image capability not advertised: %+v", h)
 	}
-	if raws != `{"text":"草稿"` {
-		t.Fatalf("unexpected raw preview: %q", raws)
+	msg := request("")
+	parts := []lmbp.ContentPart{{Type: "text", Text: "check-image"}, {Type: "image_url", ImageURL: &lmbp.ImageURL{URL: "data:image/png;base64," + base64.StdEncoding.EncodeToString(make([]byte, 1<<20))}}}
+	msg.Messages[0].Content = lmbp.Content{Parts: parts}
+	var text strings.Builder
+	_, err := a.Execute(context.Background(), msg, &backend.Emitter{Emit: func(d lmbp.TaskDelta) error { text.WriteString(d.Text); return nil }})
+	if err != nil || text.String() != "image" || parts[1].ImageURL == nil {
+		t.Fatalf("image: %v %q", err, text.String())
 	}
-	if s.done == nil || len(s.structuredOutput) == 0 {
-		t.Fatalf("expected structured output on result, got done=%+v out=%s", s.done, s.structuredOutput)
+	for _, url := range []string{"data:image/png;base64,%%%", "data:text/html;base64,YQ==", "https://example.com/test.png"} {
+		parts[1].ImageURL.URL = url
+		if _, _, err := makePrompt(msg.Messages, nil); err == nil {
+			t.Fatalf("accepted %q", url)
+		}
 	}
 }

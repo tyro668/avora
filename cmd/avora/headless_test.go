@@ -44,7 +44,7 @@ func TestAPIKeyNeverOnArgv(t *testing.T) {
 }
 
 func TestSchemeTypesAndNames(t *testing.T) {
-	for short, full := range map[string]string{"ollama": "ollama_http", "openai": "openai_compatible", "anthropic": "anthropic_compatible", "codex": "codex_app_server", "codex_app_server": "codex_app_server", "grok": "grok_build", "antigravity": "antigravity_cli", "agy": "antigravity_cli", "grok_build": "grok_build", "antigravity_cli": "antigravity_cli"} {
+	for short, full := range map[string]string{"ollama": "ollama_http", "openai": "openai_compatible", "anthropic": "anthropic_compatible", "codex": "codex_app_server", "codex_app_server": "codex_app_server", "grok": "grok_build", "antigravity": "antigravity_acp", "agy": "antigravity_acp", "grok_build": "grok_build", "antigravity_acp": "antigravity_acp"} {
 		if got, err := schemeType(short); err != nil || got.Type != full {
 			t.Errorf("%s: %q %v", short, got.Type, err)
 		}

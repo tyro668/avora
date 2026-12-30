@@ -33,15 +33,23 @@ func (x *Connector) migrateAdapterFile(older []string) (map[string]string, error
 		}
 	}
 	original := append([]AdapterConfig(nil), list...)
+	for i := range list {
+		if list[i].Type == "antigravity_cli" {
+			list[i].Type = "antigravity_acp"
+		}
+	}
 	settleInitialNames(list, x.adapters)
 	notes := make(map[string]string)
 	changed := rekey
 	for i, a := range list {
 		updates := map[string]any{}
+		if a.Type != original[i].Type {
+			updates["type"] = a.Type
+		}
 		if a.Name != original[i].Name {
 			updates["name"] = a.Name
 		}
-		if (a.Type == "grok_build" || a.Type == "antigravity_cli") && a.ReasoningEffort == "off" {
+		if (a.Type == "grok_build" || original[i].Type == "antigravity_cli") && a.ReasoningEffort == "off" {
 			// These providers used off for the default, not the explicit none level.
 			updates["reasoning_effort"] = nil
 		}

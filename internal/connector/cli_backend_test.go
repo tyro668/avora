@@ -11,7 +11,7 @@ import (
 )
 
 func TestCLIHistoryCapabilities(t *testing.T) {
-	for _, typ := range []string{"codex_app_server", "grok_build", "antigravity_cli"} {
+	for _, typ := range []string{"codex_app_server", "grok_build", "antigravity_acp"} {
 		t.Run(typ, func(t *testing.T) {
 			a := AdapterConfig{Type: typ}
 			history := lmbp.TaskRun{Messages: toolRound()}
@@ -33,7 +33,7 @@ func TestCLIHistoryCapabilities(t *testing.T) {
 }
 
 func TestCLIConfigurationRoundTrip(t *testing.T) {
-	for _, typ := range []string{"grok_build", "antigravity_cli"} {
+	for _, typ := range []string{"grok_build", "antigravity_acp"} {
 		t.Run(typ, func(t *testing.T) {
 			cfg := Config{DataKey: strings.Repeat("01", 32), AdapterFile: filepath.Join(t.TempDir(), "adapters.enc")}
 			x, err := New(cfg)
@@ -75,7 +75,14 @@ func TestCLIConfigurationRoundTrip(t *testing.T) {
 				t.Fatal(h)
 			}
 			for _, r := range []lmbp.TaskRun{{MaxTokens: 1}, {Messages: []lmbp.Message{{Role: "user", Content: lmbp.Content{Parts: []lmbp.ContentPart{{Type: "image_url", ImageURL: &lmbp.ImageURL{URL: "data:image/png;base64,eA=="}}}}}}}} {
-				if fail := checkCaps(a, r); fail == nil || fail.Code != lmbp.ErrUnsupported {
+				fail := checkCaps(a, r)
+				if typ == "antigravity_acp" && len(r.Messages) > 0 {
+					if fail != nil {
+						t.Fatalf("inline image rejected before ACP negotiation: %+v", fail)
+					}
+					continue
+				}
+				if fail == nil || fail.Code != lmbp.ErrUnsupported {
 					t.Fatalf("unsupported request accepted: %+v", r)
 				}
 			}
@@ -87,7 +94,7 @@ func TestReasoningConfigurationRoundTrip(t *testing.T) {
 	allowed := map[string][]string{
 		"codex_app_server":  {"off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"},
 		"grok_build":        {"none", "minimal", "low", "medium", "high", "xhigh", "max"},
-		"antigravity_cli":   {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"},
+		"antigravity_acp":   {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"},
 		"openai_compatible": {"off", "low", "medium", "high"},
 	}
 	for typ, efforts := range allowed {

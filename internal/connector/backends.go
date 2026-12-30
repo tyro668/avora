@@ -58,3 +58,42 @@ func (x *Connector) LoginStatus(ctx context.Context, a AdapterConfig) (backend.L
 	}
 	return c.LoginStatus(ctx), nil
 }
+
+// Only admitted inference tasks share a runtime. Probes, draft configurations
+// and login actions always run independently.
+func (x *Connector) executionBackend(a AdapterConfig) (backend.Backend, error) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if b := x.runtimes[a.ID]; b != nil {
+		return b, nil
+	}
+	b, err := backendRegistry.Open(a, backend.Dependencies{ProbeClient: x.client, ModelClient: x.modelClient})
+	if m, ok := b.(backend.Managed); err == nil && ok {
+		x.runtimes[a.ID] = m
+	}
+	return b, err
+}
+
+// Detach the previous runtime only on commit and reap it outside the lock.
+func (x *Connector) finishAdapterChangeLocked(id string, err error) {
+	var old backend.Managed
+	if err == nil {
+		old = x.runtimes[id]
+		delete(x.runtimes, id)
+	}
+	x.mu.Unlock()
+	if old != nil {
+		old.Close()
+	}
+}
+
+// ResetRuntimes prevents reuse across an account change or kernel shutdown.
+func (x *Connector) ResetRuntimes() {
+	x.mu.Lock()
+	old := x.runtimes
+	x.runtimes = make(map[string]backend.Managed)
+	x.mu.Unlock()
+	for _, b := range old {
+		b.Close()
+	}
+}

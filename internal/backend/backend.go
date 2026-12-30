@@ -11,13 +11,20 @@ import (
 
 // Backend is configured for one scheme. Execute receives an upstream model ID,
 // never a published scheme/model ID. It must stop on context cancellation or
-// emitter failure and release all resources before returning. Instances may be
+// emitter failure and release task resources before returning. Instances may be
 // used concurrently; per-request state must stay local to Execute.
 // Backends take LMBP payload types directly; there is no second request model.
 type Backend interface {
 	Models(context.Context) ([]string, error)
 	Probe(context.Context) Health
 	Execute(context.Context, lmbp.TaskRun, *Emitter) (*lmbp.TaskDone, error)
+}
+
+// Managed backends may keep an idle runtime between tasks of one scheme.
+// Close evicts that runtime and prevents in-flight calls from returning it.
+type Managed interface {
+	Backend
+	Close()
 }
 
 type Dependencies struct {

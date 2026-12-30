@@ -482,7 +482,7 @@ func (x *Connector) updateAdapter(id string, build func(AdapterConfig) (AdapterC
 			x.adapters[id] = existing
 		}
 	}
-	x.mu.Unlock()
+	x.finishAdapterChangeLocked(a.ID, err)
 	if err != nil {
 		return AdapterView{}, err
 	}
@@ -532,7 +532,7 @@ func (x *Connector) DeleteAdapter(id string) error {
 		delete(x.invalid, id)
 		delete(x.notes, id)
 	}
-	x.mu.Unlock()
+	x.finishAdapterChangeLocked(id, err)
 	if err == nil {
 		// Audit rows stay (spec §20): only retention and an explicit
 		// audit_purge remove them, never a configuration change.

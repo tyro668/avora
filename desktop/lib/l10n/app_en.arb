@@ -34,6 +34,7 @@
   "thinkingLine": "Thinking: {text}",
   "@thinkingLine": {"placeholders": {"text": {}}},
   "waitingForResponse": "Waiting for response",
+  "retryingConnection": "Retrying connection",
   "modelProcessing": "Model processing",
   "thinking": "Thinking",
   "liveProgress": "{phase}…",

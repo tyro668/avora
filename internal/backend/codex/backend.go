@@ -4,12 +4,18 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"sync"
 
 	"github.com/tyro668/avora/internal/backend"
 	"github.com/tyro668/avora/internal/lmbp"
 )
 
-type Adapter struct{ config backend.Config }
+type Adapter struct {
+	config backend.Config
+	mu     sync.Mutex
+	idle   *idleWorker
+	closed bool
+}
 
 func Definition() backend.Definition {
 	return backend.Definition{
@@ -43,9 +49,30 @@ func (a *Adapter) Catalog(ctx context.Context) ([]backend.ModelInfo, error) {
 	return CodexCatalog(ctx, a.config.CodexBin)
 }
 func (a *Adapter) Probe(ctx context.Context) backend.Health { return Probe(ctx, a.config) }
-func (a *Adapter) Execute(ctx context.Context, r lmbp.TaskRun, out *backend.Emitter) (*lmbp.TaskDone, error) {
+func (a *Adapter) Execute(ctx context.Context, r lmbp.TaskRun, out *backend.Emitter) (resultDone *lmbp.TaskDone, resultErr error) {
 	tools, err := backend.SelectClientTools(r, backend.FieldListToolArguments)
 	if err != nil {
+		return nil, err
+	}
+	w, models, detach, err := a.acquire(ctx, out.Connection)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+	defer func() {
+		reusable := resultDone != nil && resultErr == nil && ctx.Err() == nil && w.unsubscribe()
+		if detach() && reusable && ctx.Err() == nil {
+			a.park(w)
+		} else {
+			w.close()
+		}
+		if resultErr != nil && ctx.Err() != nil {
+			resultErr = ctx.Err()
+		}
+	}()
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	var result bytes.Buffer
@@ -58,7 +85,7 @@ func (a *Adapter) Execute(ctx context.Context, r lmbp.TaskRun, out *backend.Emit
 			return err
 		}
 	}
-	usage, err := runCodexWithPreview(ctx, r.Model, r.Messages, a.config.CodexBin, a.config.ReasoningEffort, tools, emitText, out.Preview)
+	usage, err := w.runTurn(models, r.Model, r.Messages, a.config.ReasoningEffort, tools, emitText, out)
 	if err != nil {
 		return nil, err
 	}

@@ -51,13 +51,16 @@ internal/backend/
 
 Codex、Grok Build、Antigravity 三个 CLI 后端共用以下执行约束：
 
-- **并发与隔离**：单方案并发上限均为 `1`。每次任务启动独立进程与私有工作区（结束后清理），提示词经私有文件或 stdin 传入，环境变量按白名单传递。
+- **并发与隔离**：单方案并发上限均为 `1`。每个任务使用独立的临时工作区，结束后清理。提示词经私有文件或 stdin 传入，环境变量按白名单传递。Grok Build 和 Antigravity 每次启动单独的推理进程。
 - **消息与工具**：三个后端都支持调用配对应用提供的工具，并按 `tool_call_id` 关联历史结果。Codex 还按模型目录声明图片输入能力。
 - **进程树清理**：Unix 下子进程自成进程组，回收前向整个进程组发信号（防止 PID 复用误杀）；Windows 下挂起启动后加入带 `KILL_ON_JOB_CLOSE` 的 Job Object。取消、超时、回调失败或检测到非法工具调用时都会终止整棵进程树。
 - **停止原因与错误映射**：`end_turn` → `stop`，`max_tokens` → `length`，`cancelled` → `CANCELLED`，其余归为上游错误；限流、配额耗尽、未登录分别映射为 `PROVIDER_RATE_LIMITED`、`QUOTA_EXHAUSTED`、`AUTH_REQUIRED`。
 
 ### Codex
 
+- Avora 与 Codex App Server 通过 stdio 通信。推理线程指定进程内的 `avora_openai_http` 提供方，使用 CLI 管理的 ChatGPT 登录和固定的 `https://chatgpt.com/backend-api/codex` 地址，通过 HTTPS 流式获取 Responses，关闭该提供方的 WebSocket 升级。不会写入用户的 Codex 配置，也不会修改网关和设备之间的 LMBP 连接。
+- 每个方案最多保留一个空闲 App Server，空闲两分钟后回收。每次任务重新核对账户类型和模型目录，在独立目录创建新的临时线程，成功结束后用 `thread/unsubscribe` 取消订阅。仅复用确认取消订阅的进程，忽略其他线程和轮次的延迟事件。方案变更、登录切换、退出登录及内核关闭时释放对应进程。
+- 若复用进程的只读检查因通信故障失败，可重新启动一次。Avora 不重发 `thread/start` 或 `turn/start`。取消、执行失败和取消订阅失败时丢弃进程。清理失败不影响已经返回的结果。
 - 客户端提供工具时，Avora 使用 `turn/start.outputSchema` 约束最终回复。Codex 返回参数的键和值，脚本作为普通字符串传输。Avora 在整轮成功后还原参数对象、校验调用，再交给配对应用执行。
 - 通过 `codex app-server` 执行，禁用 shell、应用、hooks、多代理、远程插件、网页搜索与 MCP，线程只读且不审批；来自 App Server 的反向请求一律拒绝。
 - 读取 `model/list` 的 `inputModalities`，仅为声明 `image` 的模型对外发布 `vision`。收到的图片写入私有工作区并以 `localImage` 传给 `turn/start`（拒绝远程图片 URL）。

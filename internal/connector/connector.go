@@ -76,6 +76,7 @@ type Connector struct {
 	cipher          *durable.Cipher
 	mu              sync.Mutex
 	adapters        map[string]AdapterConfig
+	runtimes        map[string]backend.Managed
 	health          map[string]AdapterHealth
 	running         map[string]runSlot // linkID+"\x00"+taskID → slot
 	live            *liveTaskHub       // in-memory streaming previews of running/recent tasks
@@ -118,6 +119,7 @@ func New(cfg Config) (*Connector, error) {
 	x := &Connector{
 		cfg: cfg, cipher: c,
 		adapters:    map[string]AdapterConfig{},
+		runtimes:    map[string]backend.Managed{},
 		health:      map[string]AdapterHealth{},
 		running:     map[string]runSlot{},
 		live:        newLiveTaskHub(),
@@ -568,7 +570,7 @@ func (x *Connector) execute(ctx context.Context, l *link, run lmbp.TaskRun, emit
 	}
 	ctx, cancel := context.WithTimeout(ctx, 600*time.Second)
 	defer cancel()
-	b, err := backendRegistry.Open(a, backend.Dependencies{ProbeClient: x.client, ModelClient: x.modelClient})
+	b, err := x.executionBackend(a)
 	if err != nil {
 		return nil, backend.ErrorBody(err)
 	}
@@ -582,6 +584,9 @@ func (x *Connector) execute(ctx context.Context, l *link, run lmbp.TaskRun, emit
 	}
 	done, err := b.Execute(ctx, run, &backend.Emitter{
 		Emit: liveEmit,
+		Connection: func(phase backend.ConnectionPhase) {
+			x.live.connection(key, phase)
+		},
 		Preview: func(kind, text string) {
 			x.live.preview(key, kind, text)
 		},

@@ -1102,9 +1102,14 @@ func codexLoginCall(action, path string) string {
 			}
 			runtime.Unlock()
 		}
+		if complete {
+			core.ResetRuntimes()
+		}
 		return result(map[string]any{"complete": complete, "models": models}, err)
 	case "codex_logout":
-		return result(nil, codex.LogoutCodex(path))
+		err := codex.LogoutCodex(path)
+		core.ResetRuntimes()
+		return result(nil, err)
 	}
 	return result(nil, nil)
 }

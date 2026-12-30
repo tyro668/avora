@@ -38,6 +38,9 @@ func (o rpcOut) notify(method string, params any) {
 }
 
 func fakeAppServer() int {
+	if os.Getenv("CODEX_HOME") == "worker-test" {
+		return serveWorkerTest()
+	}
 	out := rpcOut{os.Stdout}
 	scan := bufio.NewScanner(os.Stdin)
 	scan.Buffer(make([]byte, 64<<10), 1<<20)
@@ -58,7 +61,7 @@ func fakeAppServer() int {
 			// "open" predates supportedReasoningEfforts in the catalog.
 			result(json.RawMessage(`{"data":[{"id":"m","defaultReasoningEffort":"low","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"high"}]},{"id":"open"}]}`))
 		case "thread/start":
-			result(map[string]any{"thread": map[string]string{"id": "thread_1"}, "modelProvider": "openai"})
+			result(map[string]any{"thread": map[string]string{"id": "thread_1"}, "modelProvider": "avora_openai_http"})
 		case "turn/start":
 			var p struct {
 				Effort *string         `json:"effort"`
@@ -170,8 +173,8 @@ func TestConformance(t *testing.T) {
 		},
 		NotApplicable: map[string]string{
 			"length":       "a Codex turn has no max-token status",
-			"after_end":    "Execute stops reading at turn/completed and closes the app-server",
-			"exit_failure": "the app-server is closed by Avora after turn/completed; its exit status is not a result",
+			"after_end":    "turn/completed commits the result, later notifications cannot change it",
+			"exit_failure": "the app-server process can outlive a successful turn",
 			"unknown":      "app-server notifications are open-ended; unknown ones are ignored by design",
 			"exposed":      "Codex has no tool inventory event; tools are disabled by -c flags",
 			"no_manifest":  "Codex has no tool inventory event; tools are disabled by -c flags",

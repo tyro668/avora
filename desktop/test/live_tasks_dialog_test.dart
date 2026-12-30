@@ -83,6 +83,27 @@ void main() {
     NativeApi.debugGate = null;
   });
 
+  test('连接重试期间保留已收到的正文，后续增量恢复生成状态', () {
+    final task = LiveTaskState.fromSnapshot({
+      'started_at': 1000,
+      'delta': 'A',
+      'next_offset': 1,
+    });
+    task.applySnapshot({
+      'connection_phase': 'retrying',
+      'offset': 1,
+      'next_offset': 1,
+    });
+    expect(task.phaseAt(2000), LiveTaskPhase.retrying);
+    expect(task.previewSnippet(2000), '连接重试中…');
+    expect(task.text, 'A');
+    task.applySnapshot({'delta': 'B', 'offset': 1, 'next_offset': 2});
+    expect(task.phaseAt(2100), LiveTaskPhase.generating);
+    expect(task.text, 'AB');
+    task.applySnapshot({'status': 'cancelled', 'connection_phase': 'retrying'});
+    expect(task.phaseAt(2500), isNull);
+  });
+
   test('任务阶段按任务开始时间计算，生成和终态优先于推理信号', () {
     final task = LiveTaskState.fromSnapshot({'started_at': 1000});
     expect(task.phaseAt(3999), LiveTaskPhase.waiting);
@@ -153,6 +174,13 @@ void main() {
     }
 
     await checkPhase('等待响应');
+    task['connection_phase'] = 'connecting';
+    await checkPhase('连接中');
+    task['connection_phase'] = 'processing';
+    await checkPhase('模型处理中');
+    task['connection_phase'] = 'retrying';
+    await checkPhase('连接重试中');
+    task.remove('connection_phase');
     task['started_at'] = DateTime.now().millisecondsSinceEpoch - 5000;
     await checkPhase('模型处理中');
     task['thought_started'] = true;

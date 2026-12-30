@@ -53,7 +53,7 @@ func codexInput(dir string, messages []lmbp.Message, supportsImages bool, tools 
 	return input, nil
 }
 
-// The task owns dir and removes it when the app-server exits. Passing a
+// The task owns dir and removes it when the turn ends. Passing a
 // private file keeps full-size screenshots out of the bounded JSON-RPC frame.
 func writeInputImage(dir, uri string) (string, error) {
 	if !strings.HasPrefix(uri, "data:") {

@@ -22,6 +22,7 @@
   "previewLine": "预览：{text}",
   "thinkingLine": "思考：{text}",
   "waitingForResponse": "等待响应",
+  "retryingConnection": "连接重试中",
   "modelProcessing": "模型处理中",
   "thinking": "思考中",
   "liveProgress": "{phase}…",

@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tyro668/avora/internal/backend"
 	"github.com/tyro668/avora/internal/lmbp"
 )
 
@@ -158,4 +159,44 @@ func TestLiveTaskHubTruncationAndShutdown(t *testing.T) {
 	if len(after.Tasks) != 0 {
 		t.Fatalf("expected shutdown to clear live tasks, got %+v", after.Tasks)
 	}
+}
+
+func TestLiveConnectionPhases(t *testing.T) {
+	h := newLiveTaskHub()
+	defer h.shutdown()
+	h.start("k", "task", "", "", "a", "name", "codex_app_server", "m")
+	var seq uint64
+	check := func(phase backend.ConnectionPhase, text string) {
+		t.Helper()
+		r := h.snapshot(context.Background(), seq, 0, LiveTaskOffsets{})
+		if !r.Changed || len(r.Tasks) != 1 {
+			t.Fatalf("missing update for %q", phase)
+		}
+		row := r.Tasks[0]
+		if row.ConnectionPhase != phase || row.Delta != text || row.TotalBytes != len(text) {
+			t.Fatalf("bad phase or bytes: %+v", row)
+		}
+		seq = r.Seq
+	}
+	for _, phase := range []backend.ConnectionPhase{backend.Connecting, backend.Processing, backend.Retrying} {
+		h.connection("k", phase)
+		check(phase, "")
+		h.connection("k", phase)
+		if h.snapshot(context.Background(), seq, 0, LiveTaskOffsets{}).Changed {
+			t.Fatal("duplicate phase caused update")
+		}
+	}
+	h.preview("k", "thought", "")
+	check("", "")
+	h.connection("k", backend.Retrying)
+	h.preview("k", "raw", "{")
+	check("", "")
+	h.connection("k", backend.Retrying)
+	h.delta("k", lmbp.TaskDelta{Text: "A"})
+	check("", "A")
+	h.connection("k", backend.Retrying)
+	check(backend.Retrying, "A")
+	h.finish("k", nil, nil, 0)
+	h.connection("k", backend.Connecting)
+	check("", "A")
 }

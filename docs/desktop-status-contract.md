@@ -88,10 +88,15 @@ Dart 侧解析实现位于 `desktop/lib/status_contract.dart`（测试：`deskto
 
 `live_tasks` 的三组偏移量按任务 `key` 分别记录 UTF-8 字节数。`thought_started` 表示任务已收到推理信号，首次出现时即使没有文字也会唤醒长轮询。可见的思考内容通过 `thought_delta` 在本机预览。下一轮用 `thought_next_offset` 更新对应任务的 `thought_offsets`，正文的 `offsets` 单独推进。
 
+`connection_phase` 是本机临时状态。Codex 在启动或检查进程时报告 `connecting`，接受本轮任务后报告 `processing`。复用进程连接失败需重建，或当前轮次明确发出 `willRetry` 时，报告 `retrying`。后续推理、正文、草稿或工具增量会清除该标记。重试时保留已收到的内容。连接状态只唤醒界面，不写入审计、不推进内容偏移量，也不计入首个输出增量。
+
 列表和详情共用以下运行阶段，按表中优先级从上到下判断。完成、取消或出错后直接展示最终状态。
 
 | 运行中任务的条件 | 显示阶段 |
 |---|---|
+| `connection_phase` 为 `connecting` | 连接中 |
+| `connection_phase` 为 `retrying` | 连接重试中 |
+| `connection_phase` 为 `processing` | 模型处理中 |
 | 已有正文、工具调用或结构化草稿 | 生成中 |
 | 已收到推理信号或可见思考内容 | 思考中 |
 | 无上述信号且距 `started_at` 已满 3 秒 | 模型处理中 |

@@ -41,34 +41,35 @@ type LiveToolCall struct {
 // LiveTaskSnapshot is a point-in-time view of one running or recently finished
 // task, carrying only the text delta appended after the caller's offset.
 type LiveTaskSnapshot struct {
-	Key               string         `json:"key"`
-	TaskID            string         `json:"task_id"`
-	ConnectionID      string         `json:"connection_id,omitempty"`
-	SaaSName          string         `json:"saas_name,omitempty"`
-	AdapterID         string         `json:"adapter_id"`
-	SchemeName        string         `json:"scheme_name"`
-	AdapterType       string         `json:"adapter_type"`
-	Model             string         `json:"model"`
-	Status            string         `json:"status"` // running | done | error | cancelled
-	StartedAt         int64          `json:"started_at"`
-	FinishedAt        int64          `json:"finished_at,omitempty"`
-	Offset            int            `json:"offset"`
-	NextOffset        int            `json:"next_offset"`
-	TotalBytes        int            `json:"total_bytes"`
-	Truncated         bool           `json:"truncated,omitempty"`
-	Delta             string         `json:"delta"`
-	ThoughtStarted    bool           `json:"thought_started,omitempty"`
-	ThoughtOffset     int            `json:"thought_offset,omitempty"`
-	ThoughtNextOffset int            `json:"thought_next_offset,omitempty"`
-	ThoughtDelta      string         `json:"thought_delta,omitempty"`
-	RawOffset         int            `json:"raw_offset,omitempty"`
-	RawNextOffset     int            `json:"raw_next_offset,omitempty"`
-	RawDelta          string         `json:"raw_delta,omitempty"`
-	ToolCalls         []LiveToolCall `json:"tool_calls,omitempty"`
-	FinishReason      string         `json:"finish_reason,omitempty"`
-	Error             string         `json:"error,omitempty"`
-	PromptTokens      int            `json:"prompt_tokens,omitempty"`
-	CompletionTokens  int            `json:"completion_tokens,omitempty"`
+	Key               string                  `json:"key"`
+	TaskID            string                  `json:"task_id"`
+	ConnectionID      string                  `json:"connection_id,omitempty"`
+	SaaSName          string                  `json:"saas_name,omitempty"`
+	AdapterID         string                  `json:"adapter_id"`
+	SchemeName        string                  `json:"scheme_name"`
+	AdapterType       string                  `json:"adapter_type"`
+	Model             string                  `json:"model"`
+	Status            string                  `json:"status"` // running | done | error | cancelled
+	StartedAt         int64                   `json:"started_at"`
+	FinishedAt        int64                   `json:"finished_at,omitempty"`
+	Offset            int                     `json:"offset"`
+	NextOffset        int                     `json:"next_offset"`
+	TotalBytes        int                     `json:"total_bytes"`
+	Truncated         bool                    `json:"truncated,omitempty"`
+	Delta             string                  `json:"delta"`
+	ConnectionPhase   backend.ConnectionPhase `json:"connection_phase,omitempty"`
+	ThoughtStarted    bool                    `json:"thought_started,omitempty"`
+	ThoughtOffset     int                     `json:"thought_offset,omitempty"`
+	ThoughtNextOffset int                     `json:"thought_next_offset,omitempty"`
+	ThoughtDelta      string                  `json:"thought_delta,omitempty"`
+	RawOffset         int                     `json:"raw_offset,omitempty"`
+	RawNextOffset     int                     `json:"raw_next_offset,omitempty"`
+	RawDelta          string                  `json:"raw_delta,omitempty"`
+	ToolCalls         []LiveToolCall          `json:"tool_calls,omitempty"`
+	FinishReason      string                  `json:"finish_reason,omitempty"`
+	Error             string                  `json:"error,omitempty"`
+	PromptTokens      int                     `json:"prompt_tokens,omitempty"`
+	CompletionTokens  int                     `json:"completion_tokens,omitempty"`
 }
 
 // LiveTasksResponse is the payload returned by Connector.LiveTasks and the
@@ -92,6 +93,7 @@ type liveTask struct {
 	startedAt        time.Time
 	finishedAt       time.Time
 	buf              strings.Builder
+	connectionPhase  backend.ConnectionPhase
 	thoughtStarted   bool
 	thoughtBuf       strings.Builder
 	rawBuf           strings.Builder
@@ -185,6 +187,10 @@ func (h *liveTaskHub) delta(key string, d lmbp.TaskDelta) {
 		return
 	}
 	changed := false
+	if (d.Text != "" || len(d.ToolCalls) > 0) && t.connectionPhase != "" {
+		t.connectionPhase = ""
+		changed = true
+	}
 	if d.Text != "" {
 		t.totalBytes += len(d.Text)
 		if !t.truncated {
@@ -280,6 +286,20 @@ func appendCappedUTF8(buf *strings.Builder, s string, limit int) (appended, hitC
 	return false, true
 }
 
+func (h *liveTaskHub) connection(key string, phase backend.ConnectionPhase) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	t := h.tasks[key]
+	if t == nil || t.status != "running" || t.connectionPhase == phase {
+		return
+	}
+	t.connectionPhase = phase
+	h.broadcastLocked()
+}
+
 func (h *liveTaskHub) preview(key, kind, text string) {
 	if h == nil || (text == "" && kind != "thought") {
 		return
@@ -294,18 +314,20 @@ func (h *liveTaskHub) preview(key, kind, text string) {
 	if h.maxBytes > 0 && h.maxBytes < limit {
 		limit = h.maxBytes
 	}
-	var changed bool
+	changed := t.connectionPhase != ""
+	t.connectionPhase = ""
 	switch kind {
 	case "thought":
 		// An explicit event can wake the UI without adding any preview bytes.
-		changed = !t.thoughtStarted
+		changed = changed || !t.thoughtStarted
 		t.thoughtStarted = true
 		if text != "" {
 			appended, _ := appendCappedUTF8(&t.thoughtBuf, text, limit)
 			changed = changed || appended
 		}
 	case "raw":
-		changed, _ = appendCappedUTF8(&t.rawBuf, text, limit)
+		appended, _ := appendCappedUTF8(&t.rawBuf, text, limit)
+		changed = changed || appended
 	}
 	if changed {
 		h.broadcastLocked()
@@ -322,6 +344,7 @@ func (h *liveTaskHub) finish(key string, done *lmbp.TaskDone, fail *lmbp.ErrorBo
 	if !ok {
 		return
 	}
+	t.connectionPhase = ""
 	t.finishedAt = h.now()
 	switch {
 	case fail != nil && fail.Code == lmbp.ErrCancelled:
@@ -505,6 +528,7 @@ func (h *liveTaskHub) snapshot(ctx context.Context, afterSeq uint64, wait time.D
 			TotalBytes:        t.totalBytes,
 			Truncated:         t.truncated,
 			Delta:             delta,
+			ConnectionPhase:   t.connectionPhase,
 			ThoughtStarted:    t.thoughtStarted,
 			ThoughtOffset:     thoughtOff,
 			ThoughtNextOffset: len(thoughtFull),

@@ -2,8 +2,18 @@ package backend
 
 import "github.com/tyro668/avora/internal/lmbp"
 
+// ConnectionPhase is local progress only. It never counts as a model delta.
+type ConnectionPhase string
+
+const (
+	Connecting ConnectionPhase = "connecting"
+	Retrying   ConnectionPhase = "retrying"
+	Processing ConnectionPhase = "processing"
+)
+
 type Emitter struct {
-	Emit func(lmbp.TaskDelta) error
+	Connection func(ConnectionPhase)
+	Emit       func(lmbp.TaskDelta) error
 	// Preview, when set, receives local-only observation chunks (such as CLI
 	// thought/reasoning deltas or unvalidated structured-output drafts) for the
 	// desktop live-tasks dialog. Never emitted over LMBP or persisted to disk.

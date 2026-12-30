@@ -95,21 +95,39 @@ func fakeCodex() {
 				efforts = append(efforts, map[string]string{"reasoningEffort": "none"})
 			}
 			result(map[string]any{"data": []map[string]any{{"id": "fake-model", "hidden": false, "defaultReasoningEffort": "low", "supportedReasoningEfforts": efforts}}})
+		case "thread/unsubscribe":
+			if !strings.HasPrefix(mode, "runtime:") {
+				return
+			}
+			result(map[string]string{"status": "unsubscribed"})
 		case "thread/start":
 			var p struct {
+				ModelProvider  string
+				Ephemeral      bool
 				Sandbox        string `json:"sandbox"`
 				ApprovalPolicy string `json:"approvalPolicy"`
 				Cwd            string `json:"cwd"`
 			}
 			_ = json.Unmarshal(msg.Params, &p)
-			if p.Sandbox != "read-only" || p.ApprovalPolicy != "never" || p.Cwd == "" {
+			if p.Sandbox != "read-only" || p.ApprovalPolicy != "never" || p.Cwd == "" || !p.Ephemeral || p.ModelProvider != "avora_openai_http" {
 				write(map[string]any{"id": msg.ID, "error": map[string]any{"code": -1, "message": "unsafe thread policy"}})
 				continue
 			}
+			if strings.HasPrefix(mode, "runtime:") {
+				wd, _ := os.Getwd()
+				f, err := os.OpenFile(strings.TrimPrefix(mode, "runtime:"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
+				if err != nil {
+					os.Exit(50)
+				}
+				fmt.Fprintln(f, wd)
+				f.Close()
+			}
 			if mode == "instructions" {
-				result(map[string]any{"thread": map[string]string{"id": "thread_1"}, "modelProvider": "openai", "instructionSources": []string{"/home/user/AGENTS.md"}})
+				result(map[string]any{"thread": map[string]string{"id": "thread_1"}, "modelProvider": "avora_openai_http", "instructionSources": []string{"/home/user/AGENTS.md"}})
+			} else if mode == "wrong-provider" {
+				result(map[string]any{"thread": map[string]string{"id": "thread_1"}, "modelProvider": "other"})
 			} else {
-				result(map[string]any{"thread": map[string]string{"id": "thread_1"}, "modelProvider": "openai"})
+				result(map[string]any{"thread": map[string]string{"id": "thread_1"}, "modelProvider": p.ModelProvider})
 			}
 		case "turn/start":
 			if mode == "vision" {
@@ -199,6 +217,7 @@ func fakeCodex() {
 // runCodex executes one fake-model task through the Codex backend.
 func runCodex(ctx context.Context, emit func(string) error) (*lmbp.Usage, error) {
 	b := codex.Definition().New(backend.Config{Type: "codex_app_server", CodexBin: os.Args[0], Enabled: true}, backend.Dependencies{})
+	defer b.(backend.Managed).Close()
 	done, err := b.Execute(ctx, lmbp.TaskRun{Model: "fake-model", Messages: fakeMessages()}, &backend.Emitter{Emit: func(d lmbp.TaskDelta) error { return emit(d.Text) }})
 	if err != nil {
 		return nil, err
@@ -245,7 +264,7 @@ func TestCodexFinalAnswerFromTurnSnapshot(t *testing.T) {
 }
 
 func TestCodexRejectsUnsupportedExecution(t *testing.T) {
-	for _, mode := range []string{"apikey", "tool", "toolcompleted", "instructions", "empty", "quota"} {
+	for _, mode := range []string{"apikey", "tool", "toolcompleted", "instructions", "wrong-provider", "empty", "quota"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("CODEX_HOME", mode)
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -258,7 +277,7 @@ func TestCodexRejectsUnsupportedExecution(t *testing.T) {
 			if mode == "apikey" && !strings.Contains(err.Error(), "AUTH_REQUIRED") {
 				t.Fatal(err)
 			}
-			if (mode == "tool" || mode == "toolcompleted" || mode == "instructions") && !strings.Contains(err.Error(), "POLICY_DENIED") {
+			if (mode == "tool" || mode == "toolcompleted" || mode == "instructions" || mode == "wrong-provider") && !strings.Contains(err.Error(), "POLICY_DENIED") {
 				t.Fatal(err)
 			}
 			if mode == "empty" && !strings.Contains(err.Error(), "PROTOCOL_MISMATCH") {
@@ -344,6 +363,7 @@ func TestCodexTaskThroughExecutor(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	defer x.Shutdown()
 	if caps := x.ModelCapabilities()["codex-local/fake-model"]; len(caps) != 2 || !has(caps, lmbp.ModelCapTools) || !has(caps, lmbp.ModelCapParams) {
 		t.Fatalf("unexpected capabilities before catalog probe: %v", caps)
 	}
@@ -434,4 +454,64 @@ func TestCodexCatalogPagination(t *testing.T) {
 	if err != nil || len(catalog) != 2 || catalog[0].ID != "page-one" || catalog[1].ID != "page-two" || !catalog[1].ReasoningKnown || len(catalog[1].ReasoningEfforts) != 0 {
 		t.Fatalf("catalog: %+v %v", catalog, err)
 	}
+}
+
+func TestConnectorCodexRuntimeScope(t *testing.T) {
+	trace := filepath.Join(t.TempDir(), "workspaces")
+	t.Setenv("CODEX_HOME", "runtime:"+trace)
+	cfg := AdapterConfig{ID: "test", Type: "codex_app_server", CodexBin: os.Args[0], Models: []string{"fake-model"}, Enabled: true}
+	other := cfg
+	other.ID = "other"
+	x, err := New(Config{DataKey: codexTestDataKey, AdapterFile: filepath.Join(t.TempDir(), "adapters.enc"), Adapters: []AdapterConfig{cfg, other}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(x.Shutdown)
+	run := func(id string) string {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, fail := x.Execute(ctx, lmbp.TaskRun{TaskID: "task", Model: id + "/fake-model", Messages: fakeMessages()}, func(lmbp.TaskDelta) error { return nil })
+		if fail != nil {
+			t.Fatal(fail)
+		}
+		traceBytes, err := os.ReadFile(trace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := strings.Split(strings.TrimSpace(string(traceBytes)), "\n")
+		return strings.TrimSpace(rows[len(rows)-1])
+	}
+	reaped := func(path string) {
+		t.Helper()
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("old runtime still present: %q (%v)", path, err)
+		}
+	}
+	first := run(cfg.ID)
+	if first != run(cfg.ID) {
+		t.Fatal("a completed task did not release its process for reuse")
+	}
+	second := run(other.ID)
+	if first == second {
+		t.Fatal("different schemes shared a process")
+	}
+	cfg.ReasoningEffort = "high"
+	if _, err := x.UpdateAdapter(cfg); err != nil {
+		t.Fatal(err)
+	}
+	reaped(first)
+	if second != run(other.ID) {
+		t.Fatal("updating a different scheme evicted this worker")
+	}
+	if err := x.DeleteAdapter(other.ID); err != nil {
+		t.Fatal(err)
+	}
+	reaped(second)
+	third := run(cfg.ID)
+	x.ResetRuntimes()
+	reaped(third)
+	last := run(cfg.ID)
+	x.Shutdown()
+	reaped(last)
 }

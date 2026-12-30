@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"runtime"
 	"slices"
 	"strings"
@@ -52,7 +51,6 @@ var errCodexInterrupted = fmt.Errorf("Codex interrupted the turn: %w", context.C
 
 type codexRPC struct {
 	proc             *cliruntime.Process
-	cmd              *exec.Cmd
 	stdin            io.WriteCloser
 	scan             *bufio.Scanner
 	writeMu          sync.Mutex
@@ -69,6 +67,12 @@ func limitedEnvironment() []string {
 	return cliruntime.EnvironmentFor(runtime.GOOS, os.Environ(), "CODEX_HOME")
 }
 
+// The built-in provider still negotiates WebSocket on the supported CLI.
+// Scope the HTTP provider to this process. The CLI keeps its own login and
+// model catalog, and inference is pinned to the official ChatGPT endpoint.
+const httpProvider = "avora_openai_http"
+const httpProviderConfig = "model_providers." + httpProvider + `={name="OpenAI",base_url="https://chatgpt.com/backend-api/codex",wire_api="responses",requires_openai_auth=true,supports_websockets=false}`
+
 func startCodex(ctx context.Context, bin string) (*codexRPC, func(), error) {
 	dir, err := cliruntime.Workspace("codex")
 	if err != nil {
@@ -76,6 +80,7 @@ func startCodex(ctx context.Context, bin string) (*codexRPC, func(), error) {
 	}
 	cleanup := func() { _ = os.RemoveAll(dir) }
 	args := []string{"app-server", "--stdio",
+		"-c", httpProviderConfig,
 		"-c", "features.shell_tool=false", "-c", "features.unified_exec=false",
 		"-c", "features.apps=false", "-c", "features.hooks=false",
 		"-c", "features.multi_agent=false", "-c", "features.remote_plugin=false",
@@ -93,7 +98,7 @@ func startCodex(ctx context.Context, bin string) (*codexRPC, func(), error) {
 		cleanup()
 		return nil, nil, err
 	}
-	s := &codexRPC{proc: proc, cmd: cmd, stdin: stdin, scan: bufio.NewScanner(stdout), nextID: 1, ctx: ctx}
+	s := &codexRPC{proc: proc, stdin: stdin, scan: bufio.NewScanner(stdout), nextID: 1, ctx: ctx}
 	s.scan.Buffer(make([]byte, 64<<10), 1<<20)
 	// Cancellation interrupts the turn first; the tree is killed 2s later.
 	cmd.Cancel = func() error {
@@ -186,6 +191,9 @@ func (s *codexRPC) read() (rpcMessage, error) {
 }
 
 func (s *codexRPC) request(method string, params any) (json.RawMessage, error) {
+	if err := s.ctx.Err(); err != nil {
+		return nil, err
+	}
 	id := s.nextID
 	s.nextID++
 	b, err := jsonrpc.Request("", id, method, params)
@@ -201,6 +209,10 @@ func (s *codexRPC) request(method string, params any) (json.RawMessage, error) {
 			return nil, err
 		}
 		if len(m.ID) == 0 {
+			// Only turn/start can race the notifications for the new turn.
+			if method != "turn/start" {
+				continue
+			}
 			if len(s.queued) >= 512 {
 				return nil, errors.New("Codex notification backlog exceeded")
 			}
@@ -318,33 +330,22 @@ func Probe(ctx context.Context, a backend.Config) backend.Health {
 	return h
 }
 
-func runCodexWithEffort(ctx context.Context, model string, msgs []lmbp.Message, bin, effort string, tools *backend.ClientTools, emitText func(string) error) (*lmbp.Usage, error) {
-	return runCodexWithPreview(ctx, model, msgs, bin, effort, tools, emitText, nil)
-}
-
-func runCodexWithPreview(ctx context.Context, model string, msgs []lmbp.Message, bin, effort string, tools *backend.ClientTools, emitText func(string) error, preview func(kind, text string)) (*lmbp.Usage, error) {
-	path, err := resolveCodex(bin)
-	if err != nil {
-		return nil, err
-	}
-	s, closeFn, err := startCodex(ctx, path)
-	if err != nil {
-		return nil, err
-	}
-	defer closeFn()
-	models, err := s.accountAndCatalog()
-	if err != nil {
-		return nil, err
-	}
+func (s *codexRPC) runTurn(models []backend.ModelInfo, model string, msgs []lmbp.Message, effort string, tools *backend.ClientTools, emitText func(string) error, out *backend.Emitter) (*lmbp.Usage, error) {
+	preview := out.Preview
 	selected := slices.IndexFunc(models, func(m backend.ModelInfo) bool { return m.ID == model })
 	if selected < 0 {
 		return nil, backend.Failure("CAPABILITY_UNSUPPORTED: selected Codex model is unavailable")
 	}
 	effort = Definition().Effort(effort)
-	if err = backend.CheckEffort(Definition(), models, model, effort); err != nil {
+	if err := backend.CheckEffort(Definition(), models, model, effort); err != nil {
 		return nil, err
 	}
-	input, err := codexInput(s.cmd.Dir, msgs, backend.Has(models[selected].InputModalities, "image"), tools)
+	dir, err := cliruntime.Workspace("codex-turn")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	input, err := codexInput(dir, msgs, backend.Has(models[selected].InputModalities, "image"), tools)
 	if err != nil {
 		return nil, err
 	}
@@ -354,7 +355,12 @@ func runCodexWithPreview(ctx context.Context, model string, msgs []lmbp.Message,
 	} else {
 		instructions += backend.ClientToolInstructions + " In the output schema, represent every arguments object and nested object as fields of key/value pairs. Use the actual JSON value of each field. Put command and file contents directly in string values. Workspace paths belong to the calling application. Request its tools to inspect attachments."
 	}
-	raw, err := s.request("thread/start", map[string]any{"model": model, "modelProvider": "openai", "cwd": s.cmd.Dir, "approvalPolicy": "never", "sandbox": "read-only", "ephemeral": true, "serviceName": "avora", "developerInstructions": instructions})
+	raw, err := s.request("thread/start", map[string]any{
+		"model": model, "modelProvider": httpProvider,
+		"cwd": dir, "ephemeral": true, "serviceName": "avora",
+		"approvalPolicy": "never", "sandbox": "read-only",
+		"developerInstructions": instructions,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -368,7 +374,7 @@ func runCodexWithPreview(ctx context.Context, model string, msgs []lmbp.Message,
 	if err := json.Unmarshal(raw, &thread); err != nil || thread.Thread.ID == "" {
 		return nil, backend.Failure("Codex thread/start returned no thread ID")
 	}
-	if thread.ModelProvider != "openai" {
+	if thread.ModelProvider != httpProvider {
 		return nil, backend.Failure("POLICY_DENIED: Codex selected a non-OpenAI model provider")
 	}
 	if len(thread.InstructionSources) > 0 {
@@ -399,6 +405,9 @@ func runCodexWithPreview(ctx context.Context, model string, msgs []lmbp.Message,
 	s.stateMu.Lock()
 	s.turnID = started.Turn.ID
 	s.stateMu.Unlock()
+	if out.Connection != nil {
+		out.Connection(backend.Processing)
+	}
 	var usage *lmbp.Usage
 	phase := map[string]string{}
 	buffers := map[string]*strings.Builder{}
@@ -465,7 +474,27 @@ func runCodexWithPreview(ctx context.Context, model string, msgs []lmbp.Message,
 		if len(m.ID) > 0 {
 			continue
 		}
+		// Ignore delayed events from another ephemeral thread, including
+		// those delivered while waiting for turn/start's response.
+		var scope struct {
+			ThreadID  string
+			TurnID    string
+			WillRetry bool
+		}
+		if json.Unmarshal(m.Params, &scope) == nil {
+			if scope.ThreadID != "" && scope.ThreadID != thread.Thread.ID {
+				continue
+			}
+			if scope.TurnID != "" && scope.TurnID != started.Turn.ID {
+				continue
+			}
+		}
 		switch m.Method {
+		case "error":
+			if out.Connection != nil && scope.WillRetry &&
+				scope.ThreadID == thread.Thread.ID && scope.TurnID == started.Turn.ID {
+				out.Connection(backend.Retrying)
+			}
 		case "item/started":
 			var p struct {
 				TurnID string `json:"turnId"`

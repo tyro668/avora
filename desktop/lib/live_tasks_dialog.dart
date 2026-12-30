@@ -31,12 +31,16 @@ class LiveToolCallView {
 }
 
 enum LiveTaskPhase {
+  connecting,
+  retrying,
   waiting,
   processing,
   thinking,
   generating;
 
   String get label => switch (this) {
+    connecting => l10n.connecting,
+    retrying => l10n.retryingConnection,
     waiting => l10n.waitingForResponse,
     processing => l10n.modelProcessing,
     thinking => l10n.thinking,
@@ -90,6 +94,7 @@ class LiveTaskState {
   int totalBytes;
   bool truncated;
   String text;
+  LiveTaskPhase? _connectionPhase;
   bool thoughtStarted;
   String thought;
   String raw;
@@ -114,6 +119,7 @@ class LiveTaskState {
 
   LiveTaskPhase? phaseAt(int nowMs) {
     if (!isRunning) return null;
+    if (_connectionPhase != null) return _connectionPhase;
     if (_hasGeneratedOutput) return LiveTaskPhase.generating;
     if (thoughtStarted || thought.isNotEmpty) return LiveTaskPhase.thinking;
     // Silence alone cannot distinguish inference from queue or network time.
@@ -126,6 +132,10 @@ class LiveTaskState {
   /// Short single-line summary used in the sidebar list so consecutive calls
   /// to the same scheme are immediately distinguishable.
   String previewSnippet(int nowMs) {
+    final phase = phaseAt(nowMs);
+    if (phase == LiveTaskPhase.retrying) {
+      return l10n.liveProgress(phase!.label);
+    }
     final trimmed = text.trim();
     if (trimmed.isNotEmpty) {
       return trimmed.replaceAll(RegExp(r'\s+'), ' ');
@@ -148,7 +158,6 @@ class LiveTaskState {
       return l10n.thinkingLine(thoughtTrimmed.replaceAll(RegExp(r'\s+'), ' '));
     }
     if (error.isNotEmpty) return error;
-    final phase = phaseAt(nowMs);
     if (phase != null) return l10n.liveProgress(phase.label);
     return l10n.noText;
   }
@@ -189,6 +198,12 @@ class LiveTaskState {
     startedAt = (m['started_at'] as num?)?.toInt() ?? startedAt;
     finishedAt = (m['finished_at'] as num?)?.toInt() ?? finishedAt;
     totalBytes = (m['total_bytes'] as num?)?.toInt() ?? totalBytes;
+    _connectionPhase = switch (m['connection_phase']) {
+      'connecting' => LiveTaskPhase.connecting,
+      'retrying' => LiveTaskPhase.retrying,
+      'processing' => LiveTaskPhase.processing,
+      _ => null,
+    };
     thoughtStarted = m['thought_started'] == true;
     truncated = m['truncated'] == true;
     finishReason = '${m['finish_reason'] ?? finishReason}';
@@ -1049,7 +1064,10 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
                         children: [
                           if (task.thought.isNotEmpty) _thoughtCard(t, task),
                           if (showRawDraft) _rawDraftCard(t, task),
-                          if (!task.hasAnyOutput && task.isRunning)
+                          if (task.isRunning &&
+                              (!task.hasAnyOutput ||
+                                  task.phaseAt(_nowMs) ==
+                                      LiveTaskPhase.retrying))
                             Row(
                               children: [
                                 const SpinnerArc(size: 14),

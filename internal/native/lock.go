@@ -43,13 +43,15 @@ func lockExistingDir(dir string) (*dirLock, error) {
 	return &dirLock{f: f}, nil
 }
 
-func (l *dirLock) release() {
+func (l *dirLock) release() { _ = l.releaseChecked() }
+
+func (l *dirLock) releaseChecked() error {
 	if l == nil || l.f == nil {
-		return
+		return os.ErrInvalid
 	}
-	_ = unlock(l.f)
-	_ = l.f.Close()
+	err := errors.Join(unlock(l.f), l.f.Close())
 	l.f = nil
+	return err
 }
 
 // LockConnectorFiles prevents a legacy connector and a local kernel from

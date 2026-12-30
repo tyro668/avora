@@ -199,6 +199,10 @@ func (x *Connector) beginMutLocked() error {
 	if x.closed {
 		return errCoreStopped
 	}
+	if x.update.draining {
+		return errUpdating
+	}
+	x.update.writes++
 	x.muts.Add(1)
 	return nil
 }
@@ -255,7 +259,7 @@ func (x *Connector) CreateAdapter(a AdapterConfig) (AdapterView, error) {
 		taken[id] = true
 	}
 	x.mu.Unlock()
-	defer x.muts.Done()
+	defer x.endMutation()
 	id, err := x.newAdapterID(a, taken)
 	if err != nil {
 		return AdapterView{}, err
@@ -402,7 +406,7 @@ func (x *Connector) updateAdapter(id string, build func(AdapterConfig) (AdapterC
 		x.mu.Unlock()
 		return AdapterView{}, err
 	}
-	defer x.muts.Done()
+	defer x.endMutation()
 	ver := x.cfgVer
 	old, exists := x.adapters[id]
 	if !exists {
@@ -492,7 +496,7 @@ func (x *Connector) DeleteAdapter(id string) error {
 		x.mu.Unlock()
 		return err
 	}
-	defer x.muts.Done()
+	defer x.endMutation()
 	old, exists := x.adapters[id]
 	if !exists {
 		x.mu.Unlock()

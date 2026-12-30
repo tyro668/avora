@@ -276,6 +276,10 @@ func (x *Connector) AddLink(c LinkConfig) error {
 		c.RemoteURL = "" // the gateway itself: its session state is the health signal
 	}
 	x.mu.Lock()
+	if x.closed || x.update.draining {
+		x.mu.Unlock()
+		return errUpdating
+	}
 	if _, dup := x.links[c.ID]; dup {
 		x.mu.Unlock()
 		return errors.New("duplicate connection id")
@@ -301,11 +305,11 @@ func closedChan() chan struct{} { c := make(chan struct{}); close(c); return c }
 
 func (x *Connector) launch(l *link) {
 	x.mu.Lock()
-	if x.base == nil || l.cancel != nil {
+	if x.closed || x.base == nil || l.cancel != nil {
 		x.mu.Unlock()
 		return
 	}
-	cl, err := client.New(client.Config{Executor: linkExec{x, l}, MaxConcurrency: x.linkCapLocked(l), Client: "avora-desktop/lmbp",
+	cl, err := client.New(client.Config{Drain: &x.update.sessions, Executor: linkExec{x, l}, MaxConcurrency: x.linkCapLocked(l), Client: "avora-desktop/lmbp",
 		OnState: func(ok bool) { x.mu.Lock(); l.gatewayOK = ok; x.mu.Unlock() }}, l.cfg.Identity)
 	if err != nil {
 		l.lastErr, l.err = err.Error(), err
@@ -382,6 +386,9 @@ func (x *Connector) BeginRemove(id string) error {
 	l, ok := x.links[id]
 	if !ok {
 		return errors.New("unknown connection")
+	}
+	if x.closed || x.update.draining {
+		return errUpdating
 	}
 	if l.closing {
 		return nil // retry after an uncertain save: still closing
@@ -475,6 +482,10 @@ func (x *Connector) SetPaused(id string, paused bool) error {
 		return err
 	}
 	x.mu.Lock()
+	if x.closed || x.update.draining {
+		x.mu.Unlock()
+		return errUpdating
+	}
 	if paused && x.linkRunningLocked(id) > 0 {
 		x.mu.Unlock()
 		return errors.New("tasks are still running on this connection")
@@ -501,6 +512,10 @@ func (x *Connector) SetPolicy(id string, p Policy) error {
 		return err
 	}
 	x.mu.Lock()
+	if x.closed || x.update.draining {
+		x.mu.Unlock()
+		return errUpdating
+	}
 	l.cfg.Policy = p.clone()
 	cl, capNow := l.cl, x.linkCapLocked(l)
 	x.mu.Unlock()

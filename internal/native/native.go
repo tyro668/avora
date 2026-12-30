@@ -37,6 +37,10 @@ type pairSession struct {
 
 var runtime struct {
 	sync.Mutex
+	update        *updateLease
+	writers       int
+	retired       map[string]error // transaction tombstones, scoped to the running kernel
+	committed     string
 	core          *connector.Connector
 	cancel        context.CancelFunc
 	dir           string
@@ -324,6 +328,8 @@ func statusLocked() map[string]any {
 func Start(raw string) string { return start(raw) }
 
 func start(raw string) string {
+	ffi.RLock()
+	defer ffi.RUnlock()
 	var input struct {
 		DataDir string `json:"data_dir"`
 	}
@@ -342,8 +348,14 @@ func start(raw string) string {
 	}
 	runtime.Lock()
 	defer runtime.Unlock()
+	if runtime.update != nil {
+		return result(nil, errUpdateBusy)
+	}
 	if runtime.core != nil {
 		return result(statusLocked(), nil)
+	}
+	if runtime.lock != nil {
+		return result(nil, errUpdateStop)
 	}
 	if err := MigrateDefaultDataDir(dir); err != nil {
 		return result(nil, err)
@@ -399,6 +411,7 @@ func start(raw string) string {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	runtime.core, runtime.cancel = core, cancel
+	runtime.committed, runtime.retired = "", nil
 	core.Start(ctx)
 	started = true
 	return result(statusLocked(), nil)
@@ -598,6 +611,15 @@ func call(raw string) string {
 	if err := json.Unmarshal([]byte(raw), &request); err != nil {
 		return result(nil, err)
 	}
+	switch request.Action {
+	case "prepare_update", "update_readiness", "cancel_update", "commit_update_stop":
+		return updateCall(raw, request.Action)
+	}
+	leave, ok := enterCall(request.Action)
+	if !ok {
+		return result(nil, errUpdateBusy)
+	}
+	defer leave()
 	if request.Action == "update_adapter" {
 		var r struct {
 			Adapter json.RawMessage `json:"adapter"`

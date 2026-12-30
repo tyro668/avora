@@ -30,7 +30,11 @@ type Handler func(req string) string
 
 // refused lists actions the channel never forwards, with the reason.
 var refused = map[string]string{
-	"stop": `stopping the kernel over the control channel is not supported; stop "avora serve" itself (Ctrl-C, SIGTERM or the service manager)`,
+	"prepare_update":     "update_local_only",
+	"update_readiness":   "update_local_only",
+	"cancel_update":      "update_local_only",
+	"commit_update_stop": "update_local_only",
+	"stop":               `stopping the kernel over the control channel is not supported; stop "avora serve" itself (Ctrl-C, SIGTERM or the service manager)`,
 }
 
 func reply(err error) string {

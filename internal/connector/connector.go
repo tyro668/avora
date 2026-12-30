@@ -58,6 +58,7 @@ type AdapterConfig = backend.Config
 type AdapterHealth = backend.Health
 
 type Connector struct {
+	update          updateBarrier
 	cfgVer          uint64            // bumped by every adapter-list change
 	invalid         map[string]string // adapter id → why its saved config failed validation (never served)
 	notes           map[string]string // adapter id → what the load repaired (served; shown until the scheme is edited)
@@ -431,9 +432,18 @@ func (x *Connector) serve(ctx context.Context, l *link, run lmbp.TaskRun, emit f
 		x.mu.Unlock()
 		return nil, &lmbp.ErrorBody{Code: lmbp.ErrDeviceBusy, Message: "Avora is shutting down", Retryable: true}
 	}
+	session, valid := x.update.sessions.Permit(ctx)
+	if (session && !valid) || (!session && x.update.draining) {
+		x.mu.Unlock()
+		return nil, &lmbp.ErrorBody{Code: lmbp.ErrDeviceBusy, Message: lmbp.ErrDeviceBusy, Retryable: true}
+	}
 	x.reqs.Add(1)
+	x.update.requests++
+	if !session {
+		x.update.local++
+	}
 	x.mu.Unlock()
-	defer x.reqs.Done()
+	defer x.endRequest(!session)
 	if x.cfg.Audit == nil {
 		return x.execute(ctx, l, run, emit, nil)
 	}
@@ -487,6 +497,9 @@ func (x *Connector) recordAudit(l *link, run lmbp.TaskRun, start, first time.Tim
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := x.cfg.Audit.Record(ctx, r); err != nil {
+		x.mu.Lock()
+		x.update.unsafe = true
+		x.mu.Unlock()
 		log.Printf("audit: %v", err)
 	}
 }
@@ -844,6 +857,9 @@ func loadRecoveryNotice(adapterFile string) map[string]any {
 func (x *Connector) AcknowledgeAdapterRecovery() error {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	if x.closed || x.update.draining {
+		return errUpdating
+	}
 	x.recovery = nil
 	if x.cfg.AdapterFile == "" {
 		return nil

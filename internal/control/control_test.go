@@ -82,3 +82,12 @@ func TestSecondListenerRefused(t *testing.T) {
 		t.Fatal("a second serve could take over the control channel")
 	}
 }
+
+func TestUpdateActionsNeverForwarded(t *testing.T) {
+	for _, action := range []string{"prepare_update", "update_readiness", "cancel_update", "commit_update_stop"} {
+		r := handle(`{"action":"`+action+`","transaction":"`+strings.Repeat("a", 32)+`"}`, func(string) string { t.Fatal("forwarded " + action); return "" })
+		if !strings.Contains(r, `"ok":false`) || !strings.Contains(r, "update_local_only") {
+			t.Fatalf("%s: %s", action, r)
+		}
+	}
+}

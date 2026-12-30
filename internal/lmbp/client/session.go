@@ -23,6 +23,7 @@ import (
 )
 
 type Config struct {
+	Drain          *DrainGate // optional connector-wide update barrier
 	Executor       Executor
 	MaxConcurrency int // tasks this device runs in parallel (default 1)
 	Client         string
@@ -198,7 +199,7 @@ func (c *Client) Run(ctx context.Context, ready chan<- error) error {
 	c.runDone = ctx.Done()
 	c.mu.Unlock()
 	backoff := 200 * time.Millisecond
-	for ctx.Err() == nil {
+	for ctx.Err() == nil && c.awaitAdmission(ctx) {
 		start := time.Now()
 		err := c.session(ctx, ready)
 		c.setState(false)
@@ -326,6 +327,7 @@ func (c *Client) abortTasks() {
 	c.mu.Lock()
 	var cs []context.CancelFunc
 	for _, t := range c.tasks {
+		c.cfg.Drain.forget(t, false)
 		if t.cancel != nil && !t.finished {
 			cs = append(cs, t.cancel)
 		}
@@ -410,6 +412,8 @@ func (c *Client) writeOn(gen uint64, conn *websocket.Conn, e lmbp.Envelope) bool
 // resetLocked aborts all local task state (the gateway did not resume us).
 func (c *Client) resetLocked() {
 	for _, t := range c.tasks {
+		c.cfg.Drain.forget(t, false)
+		t.finished = true
 		if t.abortDrain != nil {
 			t.abortDrain.Stop()
 		}
@@ -477,7 +481,15 @@ func (c *Client) session(ctx context.Context, ready chan<- error) error {
 		return err
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
-	defer func() { c.mu.Lock(); c.live = false; c.liveConn = nil; c.mu.Unlock() }()
+	defer func() {
+		c.mu.Lock()
+		if c.live {
+			c.cfg.Drain.failure(true)
+		}
+		c.live = false
+		c.liveConn = nil
+		c.mu.Unlock()
+	}()
 	if handshakeHook != nil {
 		handshakeHook()
 	}
@@ -530,7 +542,7 @@ func (c *Client) session(ctx context.Context, ready chan<- error) error {
 				if t.cancel != nil {
 					t.cancel()
 				}
-				c.forgetLocked(t)
+				c.forgetLocked(t, false)
 			}
 		}
 		c.in.ResetWindows()
@@ -560,9 +572,17 @@ func (c *Client) session(ctx context.Context, ready chan<- error) error {
 		c.mu.Unlock()
 	}()
 	for _, rt := range retransmit {
+		if rt.RecvSeq < 0 || rt.RecvSeq > out.LastSeq(rt.TaskID) {
+			c.cfg.Drain.failure(false)
+			return errors.New("invalid resume sequence")
+		}
 		if err := out.Retransmit(rt.TaskID, rt.RecvSeq); err != nil {
 			return err
 		}
+		// The resume position is itself a cumulative ACK, possibly the last.
+		c.mu.Lock()
+		c.reclaimLocked(rt.TaskID)
+		c.mu.Unlock()
 	}
 	if len(retransmit) > 0 || hello.Resume != nil {
 		c.cfg.Logger.Printf("lmbp: resumed session (%d task(s))", len(retransmit))
@@ -619,7 +639,9 @@ func (c *Client) session(ctx context.Context, ready chan<- error) error {
 				return errors.New("gateway exceeded flow-control window")
 			}
 			if e.Type == lmbp.TypeTaskRun {
-				c.onRun(e)
+				if !c.onRun(e) {
+					return context.Canceled
+				} // sealed: do not ACK unregistered work
 			} else {
 				c.onChunk(e)
 			}
@@ -643,7 +665,8 @@ func (c *Client) session(ctx context.Context, ready chan<- error) error {
 }
 
 // forgetLocked releases both windows. Call only for the current task, with c.mu held.
-func (c *Client) forgetLocked(t *ctask) {
+func (c *Client) forgetLocked(t *ctask, acknowledged bool) {
+	c.cfg.Drain.forget(t, acknowledged)
 	if t.abortDrain != nil {
 		t.abortDrain.Stop()
 	}
@@ -664,20 +687,21 @@ func (c *Client) cancelTask(id, reason string) {
 	switch reason {
 	case "unknown_task":
 		// The gateway has no consumer. Never send a terminal back (§8.6 N3).
-		c.forgetLocked(t)
+		c.forgetLocked(t, false)
 		collecting = false
 	case "protocol_error", "internal_error":
+		c.cfg.Drain.failure(false)
 		// N1 still calls for a CANCELLED terminal. Unlike normal cancellations,
 		// rejected or non-durable frames may never receive a cumulative ACK.
 		// Allow the reply to flush, but bound the wait if credit is exhausted.
 		if t.terminal {
-			c.forgetLocked(t)
+			c.forgetLocked(t, false)
 		} else if t.abortDrain == nil {
 			t.abortDrain = time.AfterFunc(5*time.Second, func() {
 				c.mu.Lock()
 				defer c.mu.Unlock()
 				if c.tasks[id] == t {
-					c.forgetLocked(t)
+					c.forgetLocked(t, false)
 				}
 			})
 		}
@@ -702,6 +726,10 @@ func (c *Client) ack(taskID string, seq int64) {
 func (c *Client) onAck(taskID string, seq int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.tasks[taskID] != nil && (seq < 1 || seq > c.out.LastSeq(taskID)) {
+		c.cfg.Drain.failure(false)
+		return
+	}
 	c.out.Ack(taskID, seq)
 	c.reclaimLocked(taskID)
 }
@@ -710,7 +738,7 @@ func (c *Client) onAck(taskID string, seq int64) {
 func (c *Client) reclaimLocked(taskID string) {
 	if t := c.tasks[taskID]; t != nil && t.terminal {
 		if n, _ := c.out.Unacked(taskID); n == 0 || t.abortDrain != nil {
-			c.forgetLocked(t)
+			c.forgetLocked(t, n == 0 && t.abortDrain == nil)
 		}
 	}
 }
@@ -753,16 +781,30 @@ func (c *Client) refreshLoop(ctx context.Context, exp int64) {
 }
 
 // onRun enforces the local policy before any model call.
-func (c *Client) onRun(e lmbp.Envelope) {
+func (c *Client) onRun(e lmbp.Envelope) bool {
 	c.mu.Lock()
 	out := c.out
 	if c.tasks[e.TaskID] != nil {
 		c.mu.Unlock()
-		return // at-most-once: never start a task twice
+		return true // at-most-once: never start a task twice
 	}
 	t := &ctask{id: e.TaskID, out: out}
+	busy, sealed := c.cfg.Drain.register(t)
+	if sealed {
+		c.mu.Unlock()
+		return false
+	}
 	c.tasks[e.TaskID] = t
 	c.mu.Unlock()
+	if busy {
+		c.finish(t, nil, &lmbp.ErrorBody{Code: lmbp.ErrDeviceBusy, Message: lmbp.ErrDeviceBusy, Retryable: true})
+	} else {
+		c.acceptRun(t, e)
+	}
+	return true
+}
+
+func (c *Client) acceptRun(t *ctask, e lmbp.Envelope) {
 	run, err := lmbp.VerifyTaskRun(c.gw, e.TaskID, e.JWS)
 	if err != nil {
 		c.finish(t, nil, &lmbp.ErrorBody{Code: lmbp.ErrBadSignature, Message: "task.run signature invalid"})
@@ -927,7 +969,11 @@ func (c *Client) maybeStart(t *ctask) {
 			}
 			return err
 		}
-		done, fail := c.cfg.Executor.Execute(ctx, run, emit)
+		execCtx := ctx
+		if c.cfg.Drain != nil {
+			execCtx = context.WithValue(ctx, permitKey{}, t)
+		}
+		done, fail := c.cfg.Executor.Execute(execCtx, run, emit)
 		if tooLarge {
 			done, fail = nil, &lmbp.ErrorBody{Code: lmbp.ErrInternal, Message: "model output frame exceeds max_frame_bytes and cannot be split"}
 		}
@@ -956,6 +1002,10 @@ func (c *Client) finishSealed(t *ctask, done *lmbp.TaskDone, fail *lmbp.ErrorBod
 		return
 	}
 	t.finished = true
+	c.cfg.Drain.pending(t)
+	if fail != nil && fail.Code == lmbp.ErrOutcomeUnknown {
+		c.cfg.Drain.failure(false)
+	}
 	if t.cancel != nil {
 		t.cancel()
 	}

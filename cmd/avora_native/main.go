@@ -9,10 +9,21 @@ package main
 import "C"
 
 import (
+	"encoding/json"
 	"unsafe"
 
 	"github.com/tyro668/avora/internal/native"
 )
+
+var kernelVersion, kernelBuild, kernelCommit string
+
+//export AVORA_Identity
+func AVORA_Identity(_ *C.char) *C.char {
+	out, _ := json.Marshal(map[string]any{"ok": true, "data": map[string]string{
+		"current": kernelVersion, "build": kernelBuild, "commit": kernelCommit, "product": "kernel",
+	}})
+	return C.CString(string(out))
+}
 
 //export AVORA_Start
 func AVORA_Start(raw *C.char) *C.char {

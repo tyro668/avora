@@ -9,9 +9,13 @@
 #   PACKAGE=1                   额外打包 dist/ 下的 .zip 与 .dmg
 #   NOTARIZE=1 + APPLE_ID/APPLE_TEAM_ID/APPLE_APP_PASSWORD  公证并 staple（需 Developer ID 签名）
 #   AVORA_SPARKLE_PUBLIC_ED_KEY  可选 Sparkle Ed25519 公钥；仅限 Developer ID + 打包 + 公证
+#   AVORA_ADHOC_PUBLIC_ED_KEY   独立归档公钥；需可信根、AVORA_UPDATE_SEED=yes、正构建号和 PACKAGE=1
 #   USE_LIPO_SHIM=1             启用 scripts/shims/lipo（Xcode 27 兼容；默认开启）
 set -eu
 repo_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+
+. "$repo_dir/desktop/macos/update-mode.sh"
+mac_update_mode
 
 # 1. 内核：FFI 共享库与 CLI（server/pairing 等设备侧命令），arm64 + x86_64 通用二进制
 version=${BUILD_NAME:-$(sed -n 's/^version: *\([^+]*\).*/\1/p' "$repo_dir/desktop/pubspec.yaml")}
@@ -31,7 +35,7 @@ lipo -create -output "$kernel_dir/avora" "$tmp_cli/arm64" "$tmp_cli/amd64"
 app="$repo_dir/desktop/build/macos/Build/Products/Release/Avora.app"
 rm -rf "$app"
 cd "$repo_dir/desktop"
-set -- --no-version-check build macos --release "--dart-define=AVORA_VERSION=$version" "--dart-define=AVORA_BUILD=${BUILD_NUMBER:-0}" "--dart-define=AVORA_COMMIT=$AVORA_COMMIT"
+set -- --no-version-check build macos --release "--dart-define=AVORA_MAC_UPDATE_MODE=$mac_mode" "--dart-define=AVORA_VERSION=$version" "--dart-define=AVORA_BUILD=${BUILD_NUMBER:-0}" "--dart-define=AVORA_COMMIT=$AVORA_COMMIT"
 [ -n "${BUILD_NAME:-}" ] && set -- "$@" --build-name "$BUILD_NAME"
 [ -n "${BUILD_NUMBER:-}" ] && set -- "$@" --build-number "$BUILD_NUMBER"
 . "$repo_dir/desktop/macos/sparkle.sh"
@@ -55,7 +59,7 @@ cp "$kernel_dir/avora" "$app/Contents/MacOS/avora-cli"
   cd "$repo_dir/tools/updater"
   for arch in arm64 amd64; do
     CGO_ENABLED=0 GOOS=darwin GOARCH=$arch go build -mod=readonly -trimpath \
-      -ldflags "-s -w -X main.product=desktop -X main.version=$version -X main.build=${BUILD_NUMBER:-0} -X main.commit=$AVORA_COMMIT -X main.official=${AVORA_UPDATE_SEED:-no}" \
+      -ldflags "-s -w -X main.product=desktop -X main.version=$version -X main.build=${BUILD_NUMBER:-0} -X main.commit=$AVORA_COMMIT -X main.official=${AVORA_UPDATE_SEED:-no} -X main.macMode=$mac_mode -X main.macPublicKey=${AVORA_ADHOC_PUBLIC_ED_KEY:-}" \
       -o "$tmp_cli/helper-$arch" .
   done
 )
@@ -75,6 +79,17 @@ if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
   codesign "$@" --entitlements "$entitlements" "$app"
   codesign --verify --deep --strict --verbose=2 "$app"
   sparkle_verify_identity
+elif [ "$mac_mode" = adhoc ]; then
+  plist="$app/Contents/Info.plist"
+  plutil -insert AvoraAdHocUpdates -bool YES "$plist"
+  plutil -insert AvoraAdHocPublicKey -string "$AVORA_ADHOC_PUBLIC_ED_KEY" "$plist"
+  find "$app/Contents/Frameworks" -depth \( -name '*.dylib' -o -name '*.framework' \) -print | while IFS= read -r item; do
+    codesign --force --sign - "$item"
+  done
+  codesign --force --sign - "$app/Contents/MacOS/avora-cli"
+  codesign --force --sign - "$app/Contents/MacOS/avora-updater"
+  codesign --force --sign - "$app"
+  codesign --verify --deep --strict --all-architectures "$app"
 else
   codesign --force --deep --sign - "$app"
 fi
@@ -99,7 +114,16 @@ if [ "${NOTARIZE:-0}" = 1 ]; then
   xcrun stapler staple "$app"
   if [ -n "${AVORA_SPARKLE_PUBLIC_ED_KEY:-}" ]; then xcrun stapler validate "$app"; fi
 fi
-ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
+if [ "$mac_mode" = adhoc ]; then
+  # The independent extractor only accepts the signed app tree, no AppleDouble.
+  ditto -c -k --norsrc --keepParent "$app" "$zip"
+  (
+    cd "$repo_dir/tools/updater"
+    AVORA_CHECK_ADHOC_ZIP="$zip" go test -mod=readonly -count=1 -run '^TestAdHocPackaging$' .
+  )
+else
+  ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
+fi
 
 stage="$tmp_cli/dmg"
 mkdir -p "$stage"

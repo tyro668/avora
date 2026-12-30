@@ -60,16 +60,13 @@ $env:CGO_ENABLED = '1'
 
 ## 发布检查与签名
 
-GitHub 构建不读取正式签名凭据，不要求签名环境或人工审批。macOS 使用 ad-hoc 签名，不做 Apple 公证；Windows 不做 Authenticode 签名。本地脚本仍可选择签名和公证。
+GitHub 构建不读取正式签名凭据，不要求签名环境或人工审批。macOS 使用 ad-hoc 签名，不做 Apple 公证；Windows 不做 Authenticode 签名。本地脚本仍可选择签名和公证。普通 ad-hoc 包不等于受信起始版本；要分发可更新的 macOS 版本，请按[双模式构建与验收](online-update.md#macos-双模式)操作。
 
 `checks`（包含 `scripts/verify-all.sh` 和并发回归）与各平台只读构建并行。手动开关仅控制额外快速测试。所有作业成功后，`checksums` 核对 10 个文件并生成 `SHA256SUMS.txt`。只有 tag push 的 `release` 作业有写权限，仅下载构建产物，复核校验和后发布。请限制能推送标签的人员，下载后先核对校验和；校验和不等同于发布者身份签名。
 
 ## 未签名构建的注意事项
 
-- **macOS**：首次打开被 Gatekeeper 拦截时，右键 App →「打开」，或前往「系统设置 → 隐私与安全性」点击「仍要打开」。若提示「已损坏」，在终端执行：
-  ```sh
-  xattr -dr com.apple.quarantine /Applications/Avora.app
-  ```
+- **macOS**：未公证版本可能被系统阻止。请先核对来源与完整性，按系统安全提示处理。不确定来源、提示文件损坏或受管理策略限制时停止安装，不要清除隔离标志。
 - **Windows**：触发 SmartScreen 拦截时，点击「更多信息」→「仍要运行」。
 
 ## Windows 平台说明

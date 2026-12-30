@@ -7,10 +7,14 @@ preparer cannot replace the protected signer's lock, recheck or trust policy.
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sys
 from xml.etree import ElementTree as ET
+
+
+MAC_DISTRIBUTIONS = ('sparkle', 'adhoc')
 
 
 def require(ok, message):
@@ -27,6 +31,22 @@ def version(text):
 
 def digest(text):
     require(re.fullmatch('[a-f0-9]{64}', text), 'invalid digest')
+    return text
+
+
+def zip_signature(spec):
+    # The protected signer verifies this detached Ed25519 signature over the raw ZIP
+    # bytes. Preflight evidence contains only the asset length and digest.
+    text = spec.get('edSignature')
+    language = os.getenv('AVORA_LANG', 'zh').strip().lower().replace('_', '-').split('-', 1)[0]
+    error = {'zh': 'macOS ZIP 的 edSignature 无效', 'en': 'Invalid macOS ZIP edSignature'}
+    message = error['zh' if language in ('zh', '') else 'en']
+    require(isinstance(text, str) and len(text) == 88, message)
+    try:
+        signature = base64.b64decode(text, validate=True)
+    except ValueError:
+        raise ValueError(message) from None
+    require(len(signature) == 64 and any(signature) and base64.b64encode(signature).decode() == text, message)
     return text
 
 
@@ -60,15 +80,13 @@ def route(info, spec, previous):
         require(re.fullmatch('(linux|windows|darwin)-(amd64|arm64)', platform), 'unknown CLI')
         name = f'avora-cli-{v}-{platform}.' + ('zip' if platform.startswith('windows-') else 'tar.gz')
         rule['product'] = 'cli'
-    elif scope == 'sparkle':
+    elif scope in MAC_DISTRIBUTIONS:
         keys.add('edSignature')
-        signature = base64.b64decode(spec['edSignature'], validate=True)
-        require(platform == 'macos-universal' and len(signature) == 64 and any(signature) and
-                base64.b64encode(signature).decode() == spec['edSignature'], 'invalid Sparkle parameters')
+        require(platform == 'macos-universal', 'unknown install')
         require(str(int(info['build'])) == info['build'] and previous['macBuild'] < int(info['build']) < 2**32,
                 'non-increasing macOS build')
         name = f'Avora-{v}-macos-universal.zip'
-        rule.update(build=info['build'], edSignature=spec['edSignature'])
+        rule.update(build=info['build'], edSignature=zip_signature(spec))
     else:
         require(scope in ('inno-user', 'inno-machine', 'portable') and platform == 'windows-x64', 'unknown install')
         keys.update({'manifestSHA256', 'fromManifests'})
@@ -100,13 +118,16 @@ def render(info, policy, previous):
         key = (rule['platform'], rule['distribution'])
         require(key not in seen, 'ambiguous route')
         seen.add(key)
+        if rule['distribution'] in MAC_DISTRIBUTIONS:
+            # Unlike the shared Inno installer, a ZIP belongs to one trust path only.
+            require(rule['target'] not in targets, 'ambiguous route')
+            ledger['macBuild'] = int(rule['build'])
         length, sha = asset['length'], digest(asset['sha256'])
         require(type(length) is int and 0 < length <= 512 << 20, 'invalid size')
         targets[rule['target']] = {'length': length, 'hashes': {'sha256': sha}}
         rules.append(rule)
         if rule['distribution'] == 'sparkle':
             outputs[f'sparkle/{sha}/appcast.unsigned.xml'] = appcast(rule, length)
-            ledger['macBuild'] = int(info['build'])
     stable = (json.dumps(rules, ensure_ascii=False, sort_keys=True, separators=(',', ':'))+'\n').encode()
     require(len(stable) <= 96 << 10, 'channel too large')
     targets['channels/stable.json'] = {'length': len(stable), 'hashes': {'sha256': hashlib.sha256(stable).hexdigest()}}

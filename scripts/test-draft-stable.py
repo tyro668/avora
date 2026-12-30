@@ -34,6 +34,7 @@ class Draft(unittest.TestCase):
         rules = json.loads(stable)
         self.assertEqual(len(rules), 5)
         self.assertEqual(len(targets), 5)
+        self.assertEqual(json.loads(files['ledger.proposed.json'])['macBuild'], 5)
         mac = rules[1]['target']
         feed = files['sparkle/'+targets[mac]['hashes']['sha256']+'/appcast.unsigned.xml']
         self.assertIn(mac.encode(), feed)
@@ -41,6 +42,57 @@ class Draft(unittest.TestCase):
         self.assertNotIn(b'.dmg', feed)
         with self.assertRaises(ValueError):
             render(self.info, self.policy, json.loads(files['ledger.proposed.json']))
+
+    def test_adhoc_zip_without_appcast(self):
+        mac = self.policy['routes'][1]
+        mac['distribution'] = 'adhoc'
+        files = render(self.info, self.policy, self.previous)
+        self.assertEqual(set(files), {'channels/stable.json', 'targets.unsigned.json', 'ledger.proposed.json'})
+        name = 'Avora-2.10.0-macos-universal.zip'
+        target = 'v2.10.0/' + name
+        rule = json.loads(files['channels/stable.json'])[1]
+        self.assertEqual(rule, dict(**mac, schema=2, channel='stable', product='desktop', version='2.10.0',
+                                    tag='v2.10.0', minUpdater=1, migration='compatible', installMode='adhoc',
+                                    build='5', target=target))
+        asset = self.info['assets'][name]
+        self.assertEqual(json.loads(files['targets.unsigned.json'])[target],
+                         {'length': asset['length'], 'hashes': {'sha256': asset['sha256']}})
+        self.assertEqual(json.loads(files['ledger.proposed.json']), {'version': '2.10.0', 'macBuild': 5})
+
+    def test_mac_zip_exclusive(self):
+        sparkle = self.policy['routes'][1]
+        adhoc = dict(sparkle, distribution='adhoc', edSignature=base64.b64encode(b'a'*64).decode())
+        for routes in ([sparkle, adhoc], [adhoc, sparkle], [adhoc, adhoc]):
+            order = [r['distribution'] for r in routes]
+            with self.subTest(order=order), self.assertRaisesRegex(ValueError, 'ambiguous route'):
+                render(self.info, dict(self.policy, routes=routes), self.previous)
+
+    def test_mac_policy_validation(self):
+        for scope in ('adhoc', 'sparkle'):
+            mac = dict(self.policy['routes'][1], distribution=scope)
+            policy = dict(self.policy, routes=[mac])
+            for build in ('4', '3', '05', str(2**32)):
+                with self.subTest(scope=scope, build=build), self.assertRaises(ValueError):
+                    render(dict(self.info, build=build), policy, self.previous)
+            for change in [dict(platform='darwin-arm64'), dict(minFrom='2.10.0'), dict(feedURL='extra')]:
+                with self.subTest(scope=scope, change=change), self.assertRaises(ValueError):
+                    render(self.info, dict(self.policy, routes=[mac | change]), self.previous)
+
+    def test_mac_signature_validation(self):
+        # Nonzero padding bits can decode to the same bytes but are not canonical Base64.
+        canonical = base64.b64encode(b'\xff'*64).decode()
+        invalid = [None, '', canonical[:-2], canonical + '\n', canonical[:-3] + 'x==',
+                   canonical.replace('/', '_'), base64.b64encode(bytes(64)).decode(),
+                   base64.b64encode(b'a'*63).decode(), base64.b64encode(b'a'*65).decode()]
+        for scope in ('adhoc', 'sparkle'):
+            mac = dict(self.policy['routes'][1], distribution=scope)
+            for signature in invalid:
+                with self.subTest(scope=scope, signature=signature), self.assertRaises(ValueError):
+                    route = dict(mac, edSignature=signature)
+                    render(self.info, dict(self.policy, routes=[route]), self.previous)
+            del mac['edSignature']
+            with self.subTest(scope=scope, missing=True), self.assertRaises(ValueError):
+                render(self.info, dict(self.policy, routes=[mac]), self.previous)
 
     def test_refuse(self):
         for wrong in [dict(commit='c'*40), dict(tag='2.10.0'), dict(routes=[]),

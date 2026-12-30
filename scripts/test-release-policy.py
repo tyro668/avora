@@ -1,4 +1,5 @@
 """Offline smoke checks. Requires PyYAML; never loads credentials or signs."""
+import base64
 import os
 import re
 from pathlib import Path
@@ -84,3 +85,39 @@ for stage in preflight['jobs'].values():
                 assert step['with']['ref'] == '${{ github.sha }}'
                 assert not step['with']['persist-credentials']
 print('Updates: isolated read-only preflight, no tag checkout or signing permission')
+
+
+def check_mac_modes():
+    """Exercise the real mode selector, isolated from the operator's environment."""
+    with tempfile.TemporaryDirectory() as repo:
+        root = Path(repo, 'tools', 'updater', 'trust', 'root.json')
+        root.parent.mkdir(parents=True)
+        key = base64.b64encode(bytes(range(32))).decode('ascii')  # format fixture
+        seed = dict(BUILD_NUMBER='42', AVORA_UPDATE_SEED='yes', PACKAGE='1',
+                    AVORA_ADHOC_PUBLIC_ED_KEY=key)
+        script = 'set -eu; . ./desktop/macos/update-mode.sh; mac_update_mode; echo "$mac_mode"'
+
+        def expect(mode, **values):
+            options = dict(PATH=os.environ['PATH'], repo_dir=repo, **values)
+            result = subprocess.run(['sh', '-c', script], env=options, capture_output=True, text=True)
+            if mode is None:
+                assert result.returncode != 0 and not result.stdout, result.stdout
+            else:
+                assert result.returncode == 0 and result.stdout.strip() == mode, result.stderr
+
+        expect('disabled')
+        expect('disabled', PACKAGE='1', BUILD_NUMBER='99')
+        expect('sparkle', AVORA_SPARKLE_PUBLIC_ED_KEY=key)
+        expect(None, **seed)
+        root.write_text('format fixture: mode selection only')
+        expect('adhoc', **seed)
+        for overrides in [dict(AVORA_ADHOC_PUBLIC_ED_KEY=''), dict(AVORA_ADHOC_PUBLIC_ED_KEY='invalid'),
+                          dict(AVORA_ADHOC_PUBLIC_ED_KEY=base64.b64encode(bytes(32)).decode('ascii')),
+                          dict(BUILD_NUMBER='0'), dict(BUILD_NUMBER='42.0'), dict(BUILD_NUMBER='4294967296'),
+                          dict(AVORA_SPARKLE_PUBLIC_ED_KEY=key), dict(MACOS_SIGN_IDENTITY='Developer ID'),
+                          dict(NOTARIZE='1'), dict(PACKAGE='0'), dict(AVORA_UPDATE_SEED='no')]:
+            expect(None, **(seed | overrides))
+    print('macOS: 16 checks for disabled, ad-hoc and Sparkle mode selection passed')
+
+
+check_mac_modes()

@@ -268,19 +268,18 @@ class _HomePageState extends State<HomePage> {
   Future<void> boot() async {
     try {
       if (NativeApi.isNative && !await updates.beforeKernel(dataDirPath())) {
-        if (mounted) {
-          setState(() {
-            kernelReady = false;
-            kernelError = l10n.updateRepair;
-          });
-        }
+        if (await updates.quitFailedReplacement() || !mounted) return;
+        setState(() {
+          kernelReady = false;
+          kernelError = l10n.updateRepair;
+        });
         return;
       }
       if (!mounted) return;
       final types = api.backends();
       if (types.isNotEmpty) loadBackendProfiles(types);
       api.start();
-      if (mounted && NativeApi.isNative) updates.kernelStarted();
+      if (mounted && NativeApi.isNative) await updates.kernelStarted();
       if (mounted) {
         setState(() {
           kernelReady = true;
@@ -290,6 +289,7 @@ class _HomePageState extends State<HomePage> {
     } catch (e) {
       if (mounted) {
         updates.kernelFailed();
+        if (await updates.quitFailedReplacement() || !mounted) return;
         setState(() {
           kernelReady = false;
           kernelError = e.toString();

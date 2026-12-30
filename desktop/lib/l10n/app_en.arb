@@ -502,6 +502,7 @@
   "updateDraining": "Draining: {active} tasks, {pending} results awaiting confirmation.",
   "@updateDraining": {"placeholders": {"active": {}, "pending": {}}},
   "updateIO": "Cannot stage the update. Check disk space and permissions.",
+  "updateAdHoc": "This build is not notarized by Apple. The helper verifies the download before replacing the app. macOS may block the new version. If launch fails, the helper will try to restore the previous version.",
   "updateMac": "Avora will download and install via Sparkle after stopping the service.",
   "updateDeferred": "Update reminder dismissed. You can still check manually.",
   "updateResumed": "Update not completed. Service has resumed on the previous version.",

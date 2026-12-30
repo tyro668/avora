@@ -156,7 +156,7 @@ void main() {
           },
         );
         expect(await u.beforeKernel('${temp.path}/avora'), isTrue);
-        u.kernelStarted();
+        await u.kernelStarted();
         await u.check();
         await u.install(idle: false);
         expect(actions, [
@@ -235,6 +235,167 @@ void main() {
       final old = {...ok, 'last': last, 'current': '2.9.0'};
       expect(windowsStartupOutcome(p, old, tx, '2.9.0'), 'resumed');
       expect(windowsStartupOutcome(p, old, tx, '2.10.0'), isNull);
+    }
+  });
+  for (final outcome in [
+    'armed',
+    'untrusted',
+    'ambiguous',
+    'badExit',
+    'badZip',
+  ]) {
+    test('Ad-hoc: explicit handoff / $outcome', () async {
+      const channel = MethodChannel('avora/update');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final temp = Directory.systemTemp.createTempSync();
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(channel, null);
+        temp.deleteSync(recursive: true);
+      });
+      final target = {...candidate, 'distribution': 'adhoc', 'build': '56'};
+      String? tx;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        actions.add(call.method);
+        if (call.method == 'reserve') tx = call.arguments as String;
+        expect(call.arguments, tx);
+        if (call.method == 'exitAdHoc' && outcome == 'badExit') {
+          throw PlatformException(code: 'unavailable');
+        }
+        return true;
+      });
+      u.dispose();
+      u = UpdateController(
+        canStart: () => true,
+        onStop: () => actions.add('stop'),
+        restart: () async {
+          actions.add('restart');
+        },
+        kernel: (op, token) async {
+          actions.add(op);
+          expect(token, tx);
+          return {'ready': true};
+        },
+        runner: (args) async {
+          actions.add(args.first);
+          switch (args.first) {
+            case 'check':
+              return {'state': 'available', 'candidate': target};
+            case 'download':
+              return outcome == 'badZip'
+                  ? {'state': 'untrusted'}
+                  : {'state': 'downloaded', 'candidate': target};
+            case 'handoff':
+              expect(args, [
+                'handoff',
+                '--id',
+                'target',
+                '--transaction',
+                tx,
+                '--pid',
+                '$pid',
+              ]);
+              if (outcome == 'untrusted') return {'state': 'untrusted'};
+              if (outcome == 'ambiguous') return {'state': 'armed'};
+              return {'state': 'armed', 'candidate': target};
+            default:
+              throw StateError('unexpected command');
+          }
+        },
+      );
+      expect(await u.beforeKernel('${temp.path}/avora'), isTrue);
+      await u.kernelStarted();
+      await u.check();
+      await u.install(idle: false);
+      if (outcome == 'badZip') {
+        expect(actions, ['check', 'download']);
+        expect(u.state, 'untrusted');
+        return;
+      }
+      expect(actions, [
+        'check',
+        'download',
+        'reserve',
+        'prepare_update',
+        'check',
+        'commit_update_stop',
+        'handoff',
+        if (outcome == 'armed' || outcome == 'badExit') 'exitAdHoc',
+        if (outcome != 'armed') ...[
+          outcome == 'untrusted' ? 'restart' : 'stop',
+          'release',
+        ],
+      ]);
+      if (outcome == 'armed') {
+        expect(AppTray.instance.updateOwnsExit, isTrue);
+        expect(u.handingOff, isTrue);
+        AppTray.instance.updateOwnsExit = false;
+      } else {
+        expect(
+          u.state,
+          outcome == 'untrusted' ? 'cancelled' : 'repair_required',
+        );
+      }
+    });
+  }
+  test('Ad-hoc receipt binds both phases and both version/build pairs', () {
+    final tx = 'd' * 32;
+    final id = 'a' * 64;
+    final prefs = {
+      'target': '2.10.0',
+      'from': '2.9.0',
+      'distribution': 'adhoc',
+      'targetBuild': '56',
+      'fromBuild': '55',
+      'transaction': tx,
+      'candidateID': id,
+    };
+    for (final phase in ['mac-start', 'mac-confirm']) {
+      final ok = {
+        'state': 'status',
+        'current': '2.10.0',
+        'build': '56',
+        'transaction': tx,
+        'candidateID': id,
+        'last': phase,
+      };
+      expect(adHocOutcome(prefs, ok, tx, phase, '2.10.0', '56'), 'installed');
+      expect(
+        adHocOutcome(
+          prefs,
+          {...ok, 'current': '2.9.0', 'build': '55'},
+          tx,
+          phase,
+          '2.9.0',
+          '55',
+        ),
+        'resumed',
+      );
+      for (final field in ok.keys) {
+        expect(
+          adHocOutcome(
+            prefs,
+            {...ok, field: 'invalid'},
+            tx,
+            phase,
+            '2.10.0',
+            '56',
+          ),
+          isNull,
+        );
+      }
+      expect(adHocOutcome(prefs, ok, null, phase, '2.10.0', '56'), isNull);
+      expect(
+        adHocOutcome(
+          {...prefs, 'distribution': 'sparkle'},
+          ok,
+          tx,
+          phase,
+          '2.10.0',
+          '56',
+        ),
+        isNull,
+      );
     }
   });
 }

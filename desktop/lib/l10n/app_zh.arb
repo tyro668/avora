@@ -422,6 +422,7 @@
   "updateDraining": "正在排空：{active} 个任务，{pending} 个结果待确认。",
   "@updateDraining": {"placeholders": {"active": {}, "pending": {}}},
   "updateIO": "暂存更新失败。请检查磁盘空间和权限。",
+  "updateAdHoc": "此版本未通过 Apple 公证。助手会先验证更新包，再替换应用。macOS 可能阻止打开新版；若确认启动失败，助手会尝试恢复旧版。",
   "updateMac": "安若拉将在停止服务后通过 Sparkle 下载并安装更新。",
   "updateDeferred": "已关闭此提醒，仍可随时手动检查。",
   "updateResumed": "更新未完成，已恢复原版本服务。",

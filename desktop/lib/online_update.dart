@@ -97,6 +97,39 @@ String? windowsStartupOutcome(
   return null;
 }
 
+// A macOS handoff is valid for exactly one installed distribution. Only the
+// independent helper can acknowledge both phases of an ad-hoc launch.
+const macUpdateMode = String.fromEnvironment('AVORA_MAC_UPDATE_MODE');
+String? adHocOutcome(
+  UpdateData prefs,
+  UpdateData reply,
+  String? token,
+  String phase,
+  String version,
+  String build,
+) {
+  if (prefs['distribution'] != 'adhoc' ||
+      token == null ||
+      !RegExp(r'^[0-9a-f]{32}$').hasMatch(token) ||
+      prefs['transaction'] != token ||
+      reply['transaction'] != token ||
+      prefs['candidateID'] is! String ||
+      !RegExp(r'^[0-9a-f]{64}$').hasMatch(prefs['candidateID'] as String) ||
+      prefs['candidateID'] != reply['candidateID'] ||
+      reply['last'] != phase ||
+      reply['state'] != 'status' ||
+      reply['current'] != version ||
+      reply['build'] != build ||
+      prefs['target'] == prefs['from']) {
+    return null;
+  }
+  if (prefs['target'] == version && prefs['targetBuild'] == build) {
+    return 'installed';
+  }
+  if (prefs['from'] == version && prefs['fromBuild'] == build) return 'resumed';
+  return null;
+}
+
 class UpdateController extends ChangeNotifier {
   UpdateController({
     required this.canStart,
@@ -126,9 +159,27 @@ class UpdateController extends ChangeNotifier {
       'transaction',
       'candidateID',
       'targetBuild',
+      'fromBuild',
+      'distribution',
     ]) {
       _prefs.remove(key);
     }
+  }
+
+  String? _launchToken;
+  RandomAccessFile? _running;
+  Future<String?> _adHocReceipt(String phase) async {
+    final tx = _launchToken;
+    if (tx == null || tx != _prefs['transaction']) return null;
+    final info = await runner([phase, tx, _prefs['candidateID'] as String]);
+    return adHocOutcome(
+      _prefs,
+      info,
+      tx,
+      phase,
+      appVersion,
+      const String.fromEnvironment('AVORA_BUILD'),
+    );
   }
 
   Future<String?> _startup() async {
@@ -137,6 +188,9 @@ class UpdateController extends ChangeNotifier {
       return null;
     }
     if (Platform.isMacOS) {
+      if (_prefs['distribution'] != macUpdateMode) return null;
+      if (macUpdateMode == 'adhoc') return _adHocReceipt('mac-start');
+      if (macUpdateMode != 'sparkle') return null;
       return _prefs['target'] == appVersion &&
               _prefs['targetBuild'] ==
                   const String.fromEnvironment('AVORA_BUILD')
@@ -163,12 +217,12 @@ class UpdateController extends ChangeNotifier {
   File? _file;
   UpdateData _prefs = {};
   final Random _rng = Random.secure();
-  static const _sparkle = MethodChannel('avora/update');
+  static const _macChannel = MethodChannel('avora/update');
   double? downloadFraction;
   bool _macCanCancel = false;
 
   Future<void> _macInstall(UpdateData target) async {
-    _sparkle.setMethodCallHandler((call) async {
+    _macChannel.setMethodCallHandler((call) async {
       if (call.method != 'progress' || _disposed || !handingOff) return;
       final data = call.arguments as Map;
       final stage = data['stage'];
@@ -186,19 +240,19 @@ class UpdateController extends ChangeNotifier {
       });
     });
     try {
-      await _sparkle.invokeMethod<void>('install', target);
+      await _macChannel.invokeMethod<void>('install', target);
       // A clean restart never returns to this process.
       throw const _Stop('repair_required');
     } finally {
       _macCanCancel = false;
       downloadFraction = null;
-      _sparkle.setMethodCallHandler(null);
+      _macChannel.setMethodCallHandler(null);
     }
   }
 
   Future<void> _cancelMac() async {
     try {
-      await _sparkle.invokeMethod<bool>('cancel');
+      await _macChannel.invokeMethod<bool>('cancel');
     } on PlatformException {
       // Only the install completion can disarm Sparkle and resume service.
     }
@@ -245,6 +299,21 @@ class UpdateController extends ChangeNotifier {
     if (dataDir.isEmpty) return false;
     _file ??= File('${Directory(dataDir).parent.path}/avora-updates/ui.json');
     try {
+      if (macUpdateMode == 'adhoc' && Platform.isMacOS && _running == null) {
+        _file!.parent.createSync(recursive: true);
+        final file = File('${_file!.parent.path}/mac-running.lock');
+        final handle = file.openSync(mode: FileMode.append);
+        try {
+          handle.lockSync();
+          _running = handle;
+        } catch (_) {
+          handle.closeSync();
+          rethrow;
+        }
+        _launchToken = await _macChannel.invokeMethod<String>(
+          'launchTransaction',
+        );
+      }
       _prefs = _file!.existsSync()
           ? jsonDecode(_file!.readAsStringSync()) as UpdateData
           : {};
@@ -254,7 +323,7 @@ class UpdateController extends ChangeNotifier {
       return false;
     }
     automatic = _prefs['automatic'] != false;
-    if (_prefs['target'] == null) return true;
+    if (_prefs['target'] == null && _launchToken == null) return true;
     receipt = true;
     working = true;
     _show('verify');
@@ -267,18 +336,53 @@ class UpdateController extends ChangeNotifier {
     return _startupOutcome != null && !_disposed;
   }
 
+  // When a helper-launched replacement cannot even start, release it via
+  // the normal quit path. Never kill or swap beneath a live kernel.
+  bool get _failedReplacement =>
+      _launchToken != null &&
+      _launchToken == _prefs['transaction'] &&
+      _prefs['target'] == appVersion &&
+      _prefs['distribution'] == 'adhoc';
+
+  Future<bool> quitFailedReplacement() async {
+    if (!_failedReplacement) return false;
+    try {
+      // Route through applicationShouldTerminate. Closing the last window
+      // alone leaves this menu-bar application alive on macOS.
+      return await _macChannel.invokeMethod<bool>(
+            'rejectLaunch',
+            _launchToken,
+          ) ==
+          true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   void kernelFailed() {
     if (!receipt) return;
     working = false;
     _show('repair_required');
   }
 
-  void kernelStarted() {
+  Future<void> kernelStarted() async {
     if (_prefs['target'] != null) {
       if (_startupOutcome == null) {
         kernelFailed();
         return;
       }
+      if (_prefs['distribution'] == 'adhoc') {
+        try {
+          if (await _adHocReceipt('mac-confirm') != _startupOutcome) {
+            kernelFailed();
+            return;
+          }
+        } catch (_) {
+          kernelFailed();
+          return;
+        }
+      }
+      _launchToken = null;
       _clearTransaction();
       working = false;
       _show(_save() ? _startupOutcome! : 'repair_required');
@@ -355,6 +459,9 @@ class UpdateController extends ChangeNotifier {
       if (state == 'available') {
         final c = data['candidate'] as UpdateData;
         if (c['product'] != 'desktop' ||
+            (Platform.isMacOS &&
+                runner == runUpdater &&
+                c['distribution'] != macUpdateMode) ||
             c['id'] is! String ||
             c['length'] is! int ||
             c['notes'] is! Map) {
@@ -412,7 +519,8 @@ class UpdateController extends ChangeNotifier {
       (_) => _rng.nextInt(256).toRadixString(16).padLeft(2, '0'),
     ).join();
     final elapsed = Stopwatch()..start();
-    final mac = c['distribution'] == 'sparkle';
+    final sparkle = c['distribution'] == 'sparkle';
+    final adHoc = c['distribution'] == 'adhoc';
     bool lease = false, committed = false, reserved = false;
     working = true;
     _cancel = false;
@@ -430,7 +538,7 @@ class UpdateController extends ChangeNotifier {
         throw const _Stop('repair_required');
       }
       guard();
-      if (!mac) {
+      if (!sparkle) {
         _show('download');
         final r = await runner(['download', '--id', id]);
         guard();
@@ -449,8 +557,8 @@ class UpdateController extends ChangeNotifier {
         }
       }
       guard();
-      if (mac) {
-        reserved = await _sparkle.invokeMethod<bool>('reserve', tx) == true;
+      if (sparkle || adHoc) {
+        reserved = await _macChannel.invokeMethod<bool>('reserve', tx) == true;
         if (!reserved) throw const _Stop('busy');
         guard();
       }
@@ -484,6 +592,8 @@ class UpdateController extends ChangeNotifier {
       lease = false;
       _prefs['target'] = c['version'];
       _prefs['from'] = appVersion;
+      _prefs['distribution'] = c['distribution'];
+      _prefs['fromBuild'] = const String.fromEnvironment('AVORA_BUILD');
       _prefs['targetBuild'] = c['build'];
       _prefs['candidateID'] = id;
       _prefs['transaction'] = tx;
@@ -512,9 +622,13 @@ class UpdateController extends ChangeNotifier {
         }
         throw const _Stop('repair_required');
       }
-      if (mac && r['state'] == 'ready') {
+      if (sparkle && r['state'] == 'ready') {
         await _macInstall({...c, 'transaction': tx});
-      } else if (!mac && r['state'] == 'armed') {
+      } else if (adHoc && r['state'] == 'armed') {
+        if (await _macChannel.invokeMethod<bool>('exitAdHoc', tx) != true) {
+          throw const _Stop('repair_required');
+        }
+      } else if (!sparkle && !adHoc && r['state'] == 'armed') {
         await AppTray.instance.exitForUpdate();
       } else {
         throw const _Stop('repair_required');
@@ -523,11 +637,13 @@ class UpdateController extends ChangeNotifier {
     } on _Stop catch (e) {
       state = e.state;
     } on PlatformException catch (e) {
-      state = switch (e.code) {
-        'cancelled' => 'cancelled',
-        'failed' || 'timeout' || 'mismatch' || 'unavailable' => 'resumed',
-        _ => 'repair_required',
-      };
+      state = adHoc && committed
+          ? 'repair_required'
+          : switch (e.code) {
+              'cancelled' => 'cancelled',
+              'failed' || 'timeout' || 'mismatch' || 'unavailable' => 'resumed',
+              _ => 'repair_required',
+            };
     } catch (_) {
       state = committed ? 'repair_required' : 'failed';
     }
@@ -541,8 +657,8 @@ class UpdateController extends ChangeNotifier {
     if (committed) {
       if (state == 'cancelled' || state == 'resumed') {
         _clearTransaction();
-        _save();
         try {
+          if (!_save()) throw const _Stop('repair_required');
           if (runner == runUpdater && !await verifyInstallation()) {
             throw const _Stop('repair_required');
           }
@@ -559,7 +675,7 @@ class UpdateController extends ChangeNotifier {
     }
     if (reserved) {
       try {
-        if (await _sparkle.invokeMethod<bool>('release', tx) != true) {
+        if (await _macChannel.invokeMethod<bool>('release', tx) != true) {
           state = 'repair_required';
         }
       } catch (_) {
@@ -576,6 +692,7 @@ class UpdateController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _running?.closeSync();
     _timer?.cancel();
     super.dispose();
   }
@@ -616,6 +733,7 @@ class UpdateDialog extends StatelessWidget {
               const SizedBox(height: 14),
               Text(l10n.updateConfirm),
               if (c['distribution'] == 'sparkle') Text(l10n.updateMac),
+              if (c['distribution'] == 'adhoc') Text(l10n.updateAdHoc),
             ],
             if (!u.working) ...[
               const SizedBox(height: 12),

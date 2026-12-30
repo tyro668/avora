@@ -46,6 +46,7 @@ pub fn status_badge(
             .px(8)
             .gap(4)
             .items_center()
+            .layout_priority(2.0)
             .bg(c.bg)
             .border(1, c.border)
             .rounded(6),
@@ -57,7 +58,11 @@ pub fn status_badge(
         if let Some(ic) = icon {
             ui.icon(ic).size(12).text_color(c.fg);
         }
-        ui.text(text).text_size(12).font_medium().text_color(c.fg);
+        ui.text(text)
+            .text_size(12)
+            .font_medium()
+            .text_color(c.fg)
+            .truncate();
     });
 }
 

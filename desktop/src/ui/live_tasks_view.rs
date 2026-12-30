@@ -407,32 +407,48 @@ fn sidebar_item(
                 )
                 .children(|ui| {
                     ui.row().w_fill().gap(6).items_center().children(|ui| {
-                        if task.is_running() {
-                            ui.spinner().size(11);
-                        } else {
-                            status_dot(ui, t, dot_tone, 7.0);
-                        }
-                        type_mark(ui, t, Some(&task.adapter_type), 18.0);
-                        let txt = ui
-                            .text(task.display_title())
-                            .text_size(12)
-                            .text_color(if selected { t.brand } else { t.fg })
-                            .truncate();
-                        if selected {
-                            let _ = txt.font_semibold();
-                        } else {
-                            let _ = txt.font_medium();
-                        }
-                        ui.spacer();
+                        ui.container(Style::row().w(Sizing::FILL).gap(6).items_center())
+                            .children(|ui| {
+                                if task.is_running() {
+                                    ui.spinner().size(11);
+                                } else {
+                                    status_dot(ui, t, dot_tone, 7.0);
+                                }
+                                type_mark(ui, t, Some(&task.adapter_type), 18.0);
+                                let txt = ui
+                                    .text(task.display_title())
+                                    .text_size(12)
+                                    .text_color(if selected { t.brand } else { t.fg })
+                                    .truncate();
+                                if selected {
+                                    let _ = txt.font_semibold();
+                                } else {
+                                    let _ = txt.font_medium();
+                                }
+                            });
                         if !clock.is_empty() {
-                            ui.text(&clock).text_size(11).mono().text_color(t.fg3);
+                            ui.container(Style::row().layout_priority(2.0))
+                                .children(|ui| {
+                                    ui.text(&clock)
+                                        .text_size(11)
+                                        .mono()
+                                        .text_color(t.fg3)
+                                        .truncate();
+                                });
                         }
                     });
 
                     ui.row().w_fill().gap(4).items_center().children(|ui| {
                         if !elapsed.is_empty() {
-                            ui.text(&elapsed).text_size(11).mono().text_color(t.fg2);
-                            ui.text("·").text_size(11).text_color(t.fg3);
+                            ui.container(Style::row().gap(4).items_center().layout_priority(2.0))
+                                .children(|ui| {
+                                    ui.text(&elapsed)
+                                        .text_size(11)
+                                        .mono()
+                                        .text_color(t.fg2)
+                                        .truncate();
+                                    ui.text("·").text_size(11).text_color(t.fg3).truncate();
+                                });
                         }
                         ui.text(task.preview_snippet(now_ms, i18n))
                             .text_size(11)
@@ -441,6 +457,7 @@ fn sidebar_item(
                             } else {
                                 t.fg2
                             })
+                            .w(Sizing::FILL)
                             .truncate();
                     });
                 });
@@ -472,75 +489,92 @@ fn render_detail_pane(
 
     ui.container(Style::column().w(Sizing::FILL).h_fill().bg(t.surface))
         .children(|ui| {
-            // Detail header
+            // Detail header: keep left metadata in a flexible container so the
+            // right status badge, clock, elapsed time, and copy action never
+            // get compressed or wrap onto multiple lines.
             ui.container(
                 Style::row()
                     .w_fill()
                     .padding(Edges::xy(16, 10))
-                    .gap(8)
+                    .gap(10)
                     .items_center()
                     .bg(t.surface),
             )
             .children(|ui| {
-                type_mark(ui, t, Some(&task.adapter_type), 20.0);
-                ui.text(task.display_title())
-                    .text_size(13)
-                    .font_semibold()
-                    .text_color(t.fg)
-                    .truncate();
-                if !task.model.is_empty() && task.model != task.display_title() {
-                    ui.container(
-                        Style::row()
-                            .px(6)
-                            .py(2)
-                            .bg(t.subtle)
-                            .border(1, t.border)
-                            .rounded(6),
-                    )
+                ui.container(Style::row().w(Sizing::FILL).gap(8).items_center())
                     .children(|ui| {
-                        ui.text(&task.model)
-                            .text_size(12)
-                            .mono()
-                            .text_color(t.fg2)
+                        type_mark(ui, t, Some(&task.adapter_type), 20.0);
+                        ui.text(task.display_title())
+                            .text_size(13)
+                            .font_semibold()
+                            .text_color(t.fg)
                             .truncate();
+                        if !task.model.is_empty() && task.model != task.display_title() {
+                            ui.container(
+                                Style::row()
+                                    .px(6)
+                                    .py(2)
+                                    .bg(t.subtle)
+                                    .border(1, t.border)
+                                    .rounded(6),
+                            )
+                            .children(|ui| {
+                                ui.text(&task.model)
+                                    .text_size(12)
+                                    .mono()
+                                    .text_color(t.fg2)
+                                    .truncate();
+                            });
+                        }
+                        if !task.saas_name.is_empty() {
+                            ui.text(i18n.fmt1("fromApp", "app", &task.saas_name))
+                                .text_size(12)
+                                .text_color(t.fg2)
+                                .truncate();
+                        }
                     });
-                }
-                if !task.saas_name.is_empty() {
-                    ui.text(i18n.fmt1("fromApp", "app", &task.saas_name))
-                        .text_size(12)
-                        .text_color(t.fg2)
-                        .truncate();
-                }
-                if !clock.is_empty() {
-                    ui.text(&clock).text_size(12).mono().text_color(t.fg3);
-                }
-                ui.spacer();
-                render_task_status_badge(ui, t, i18n, now_ms, task);
-                if !elapsed.is_empty() {
-                    ui.text(&elapsed).text_size(12).mono().text_color(t.fg3);
-                }
-                let copy_tip = if copied {
-                    i18n.t("copied")
-                } else {
-                    i18n.t("copyOutput")
-                };
-                if ui
-                    .button(&copy_tip)
-                    .icon(if copied {
-                        IconName::Check
-                    } else {
-                        IconName::Copy
-                    })
-                    .icon_only()
-                    .tooltip(&copy_tip)
-                    .outline()
-                    .small()
-                    .disabled(!task.has_any_output())
-                    .clicked()
-                {
-                    ui.copy_text(task.copyable_output(i18n));
-                    state.copied_until = Some(Instant::now() + std::time::Duration::from_secs(2));
-                }
+
+                ui.container(Style::row().gap(8).items_center().layout_priority(2.0))
+                    .children(|ui| {
+                        if !clock.is_empty() {
+                            ui.text(&clock)
+                                .text_size(12)
+                                .mono()
+                                .text_color(t.fg3)
+                                .truncate();
+                        }
+                        render_task_status_badge(ui, t, i18n, now_ms, task);
+                        if !elapsed.is_empty() {
+                            ui.text(&elapsed)
+                                .text_size(12)
+                                .mono()
+                                .text_color(t.fg3)
+                                .truncate();
+                        }
+                        let copy_tip = if copied {
+                            i18n.t("copied")
+                        } else {
+                            i18n.t("copyOutput")
+                        };
+                        if ui
+                            .button(&copy_tip)
+                            .icon(if copied {
+                                IconName::Check
+                            } else {
+                                IconName::Copy
+                            })
+                            .icon_only()
+                            .tooltip(&copy_tip)
+                            .outline()
+                            .small()
+                            .disabled(!task.has_any_output())
+                            .clicked()
+                        {
+                            ui.copy_text(task.copyable_output(i18n));
+                            state.copied_until =
+                                Some(Instant::now() + std::time::Duration::from_secs(2));
+                        }
+                    });
             });
             hairline_h(ui, t);
 
@@ -666,6 +700,7 @@ fn render_task_status_badge(
                     .px(8)
                     .gap(5)
                     .items_center()
+                    .layout_priority(2.0)
                     .bg(t.brand50)
                     .border(1, t.brand100)
                     .rounded(6),
@@ -675,7 +710,8 @@ fn render_task_status_badge(
                 ui.text(phase_label)
                     .text_size(12)
                     .font_medium()
-                    .text_color(t.brand);
+                    .text_color(t.brand)
+                    .truncate();
             });
         }
         "done" => status_badge(ui, t, &i18n.t("completed"), UiTone::Success, true, None),

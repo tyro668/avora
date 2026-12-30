@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Cross-build the headless CLI (avora) for Linux, macOS and Windows,
 # amd64 and arm64, into dist/: tar.gz for Linux/macOS, zip for Windows.
-#   scripts/build-cli.sh [version]      # default: desktop/pubspec.yaml version
+#   scripts/build-cli.sh [version]      # default: desktop/Cargo.toml version
 # Pure Go (CGO_ENABLED=0): no C toolchain needed for any target.
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo"
-version=${1:-$(sed -n 's/^version: *\([^+]*\).*/\1/p' desktop/pubspec.yaml)}
+version=${1:-$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' desktop/Cargo.toml | head -n 1)}
 commit=$(git rev-parse HEAD 2>/dev/null || echo local)
 build=${GITHUB_RUN_NUMBER:-0}
 out=$repo/dist

@@ -1,5 +1,5 @@
 // Command avora_native is the kernel as a C shared library for the
-// desktop app (Flutter FFI). The JSON API lives in internal/native and is
+// desktop app (Rust FFI). The JSON API lives in internal/native and is
 // shared with the headless CLI (`avora serve`).
 package main
 

@@ -66,7 +66,7 @@ func TestLoginStatusAction(t *testing.T) {
 	}
 }
 
-// The desktop tests draw scheme forms from desktop/test/fixtures/backends.json;
+// The desktop tests draw scheme forms from desktop/tests/fixtures/backends.json;
 // it must be exactly what this build answers. AVORA_UPDATE_FIXTURES=1 rewrites it.
 func TestDesktopBackendsFixture(t *testing.T) {
 	var response struct {
@@ -80,7 +80,7 @@ func TestDesktopBackendsFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	pretty.WriteByte('\n')
-	path := filepath.Join("..", "..", "desktop", "test", "fixtures", "backends.json")
+	path := filepath.Join("..", "..", "desktop", "tests", "fixtures", "backends.json")
 	if os.Getenv("AVORA_UPDATE_FIXTURES") == "1" {
 		if err := os.WriteFile(path, pretty.Bytes(), 0o644); err != nil {
 			t.Fatal(err)

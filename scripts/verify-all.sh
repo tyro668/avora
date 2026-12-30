@@ -33,7 +33,7 @@
 #   6. scripts/chat-ui-e2e.sh: headless-browser chat page on go/node/python/java/rust
 #
 # Not in the matrix (no code to run, by design): the integration guide's Java
-# snippets are illustrative (the Java SDK in sdk/java is tested); the Flutter desktop shell
+# snippets are illustrative (the Java SDK in sdk/java is tested); the Rust desktop shell
 # (desktop/) is not part of LMBP. Passing this matrix shows the
 # implementations agree with each other and with the shared vectors; it is
 # not a proof of protocol compliance.

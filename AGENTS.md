@@ -5,7 +5,7 @@
 ## 项目概览
 
 - `cmd/`、`internal/`：Go 核心实现（LMBP 2.0 协议与参考网关、设备连接器、模型后端、本机 FFI 内核、审计日志与无界面 CLI）。
-- `desktop/`：macOS / Windows Flutter 桌面端（通过 FFI 调用 Go 内核，运行分析与测试请加 `--no-pub` 以避免改写 `desktop/pubspec.lock`）。
+- `desktop/`：macOS / Windows Rust（CPUI）桌面端（通过 FFI 调用 Go 内核，运行检查与测试请使用 `cargo clippy --locked --all-targets -- -D warnings && cargo test --locked`）。
 - `sdk/`、`examples/`、`mock/`、`spec/`：Go / Node.js / Python / Java SDK、接入示例、模拟网关与 LMBP 协议规范及测试向量。
 - `scripts/`、`packaging/`：各平台构建、打包、验证与发布脚本（全量回归见 `scripts/verify-all.sh`）。
 
@@ -32,5 +32,5 @@
 ## 改动验证
 
 - Go 改动：`go vet ./...` 与对应包的 `go test`（并发/状态机改动应加 `-race`）。
-- 桌面端改动：在 `desktop/` 下执行 `flutter analyze --no-pub && flutter test --no-pub`。
+- 桌面端改动：在 `desktop/` 下执行 `cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked`。
 - 协议 / 多语言 SDK 改动：运行对应 SDK 单测及 `scripts/verify-all.sh` 相关校验。

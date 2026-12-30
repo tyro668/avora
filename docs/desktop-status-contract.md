@@ -1,11 +1,11 @@
 # 桌面端内核 ↔ UI 契约（多 SaaS）
 
-Flutter 桌面端通过 FFI（`AVORA_Start(json)` / `AVORA_Call(json)` / `AVORA_Free(ptr)`）调用 Go 内核（`cmd/avora_native`）。所有响应统一为：
+Rust（CPUI）桌面端通过 FFI（`AVORA_Start(json)` / `AVORA_Call(json)` / `AVORA_Free(ptr)`）调用 Go 内核（`cmd/avora_native`）。所有响应统一为：
 
 - 成功：`{"ok": true, "data": ...}`
 - 失败：`{"ok": false, "error": "..."}`
 
-Dart 侧解析实现位于 `desktop/lib/status_contract.dart`（测试：`desktop/test/status_contract_test.dart`）。
+Rust 侧解析实现位于 `desktop/src/status_contract.rs`（含单元测试与 `desktop/tests/desktop_integration.rs`）。
 
 ## 多连接模型
 
@@ -134,7 +134,7 @@ Dart 侧解析实现位于 `desktop/lib/status_contract.dart`（测试：`deskto
 
 ## 线程模型与方案命名
 
-- **非阻塞轮询**：`status` 与 `list_adapters` 在后台 Isolate 轮询，不阻塞 UI 线程；`test_adapter`、模型探测与 `pair_approve` 网络请求均在内核全局锁外执行。
+- **非阻塞轮询**：`status` 与 `list_adapters` 在后台工作线程轮询，不阻塞 UI 线程；`test_adapter`、模型探测与 `pair_approve` 网络请求均在内核全局锁外执行。
 - **方案名唯一性**：去除首尾空白后大小写不敏感判重，冲突返回 `scheme name already exists`；留空时默认取首个模型名（重名自动加 `_2`、`_3`）。名称仅用于展示（设备通过 `model_names` 通告给网关），`allow` 与推理请求始终使用 `adapter/model` ID。
 - **审计标记**：即使任务在执行前已解密，端到端加密任务的审计记录仍标记 `e2ee: true`。
 

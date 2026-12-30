@@ -39,7 +39,7 @@ cd tools/updater
 
 在受保护、已核准的独立构建中提供 `tools/updater/trust/root.json` **公开**根（建议离线 2/3 门限）和 `AVORA_UPDATE_SEED=yes`；不允许通过运行时参数或环境变量切换根或源。`root.json.disabled` 只是占位文本。所有后续被推荐的目标也要保留受信更新能力。现有普通标签构建不等于可信起始构建，不能用未启用的包替换可信安装。
 
-- macOS 正式版：`desktop/macos/sparkle.sh` 仅在配置 `AVORA_SPARKLE_PUBLIC_ED_KEY` 和签名、公证条件后启用锁定的 Sparkle 2.11.0。DMG 供初装；更新为 universal ZIP。需实机验证签名 feed、选中条目、拒绝额外条目、取消、退出竞争、公证和重启后回执。
+- macOS 桌面版：Rust 桌面端使用内置独立助手的 Ad-hoc 更新模式（`packaging/macos/update-mode.sh`）；DMG 供初装，更新为 universal ZIP。暂不链接 Sparkle 框架。
 - Windows：安装范围、安装登记和完整的 `avora-install.json` 用于区分安装版与便携版。同卷暂存，外部助手核验父进程、事务及受信清单。需 Windows 环境验证 Inno、UAC 取消、锁文件、断电恢复、跨用户隔离及便携目录切换。只有原文件清单和登记都匹配时才会在取消或恢复后拉起旧版；新旧两条启动路径都检查事务号、目标 ID、文件清单和本地组件身份。启动进程不等于升级成功。待系统重启、事务丢失或身份不明时转人工核查。
 - Linux：受管安装使用用户目录和 `current` 指针，不提升权限。`systemd --user` 只接管符合示例布局的 `avora.service`。通过用户、进程、可执行文件、控制组、参数及本地套接字确认身份；若曾运行，切换后通过新助手确认运行版、磁盘版、内核响应及数据目录。新程序在打开业务数据前自检失败可恢复旧入口；启动后若状态不确定，保留现场并提示修复。需在真实用户会话中演练停机与恢复。
 - 更新前等待空闲和暂停接单是两个不同阶段。后者保护接收中、执行中、已完成待确认的任务及审计写入，最长 10 分钟；失败则不安装，不能用普通退出兜底。尚未在本机登记的远端新请求可能短暂不可用，并非零停机。普通 CLI 控制接口不能发起更新停核。
@@ -80,7 +80,7 @@ cd tools/updater
 go vet ./... && go test ./...
 go test -race ./cmd/avora ./internal/native ./internal/control ./internal/connector ./internal/lmbp/client
 (cd tools/updater && go mod verify && go vet ./... && go test -race ./...)
-(cd desktop && flutter analyze --no-pub && flutter test --no-pub)
+(cd desktop && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked)
 python3 scripts/test-release-policy.py  # 需要 PyYAML
 python3 scripts/test-update-candidate.py
 python3 scripts/test-draft-stable.py

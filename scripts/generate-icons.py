@@ -1,24 +1,26 @@
 #!/usr/bin/env python3
-"""Render the shared SVG mark into macOS and Windows app/tray resources.
+"""Render the shared SVG mark into desktop, macOS, and Windows icon resources.
 
-Requires rsvg-convert and Pillow. Run from any working directory.
+Requires rsvg-convert and Pillow (plus iconutil on macOS for AppIcon.icns).
+Run from any working directory.
 """
 
 from copy import deepcopy
 from io import BytesIO
 from pathlib import Path
+import shutil
 import subprocess
+import tempfile
 import xml.etree.ElementTree as ET
 
 from PIL import Image
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DESKTOP = ROOT / "desktop"
-SOURCE = DESKTOP / "assets/brand/avora.svg"
-MAC_APP = DESKTOP / "macos/Runner/Assets.xcassets/AppIcon.appiconset"
-MAC_TRAY = DESKTOP / "macos/Runner/Assets.xcassets/TrayIcon.imageset"
-WINDOWS_APP = DESKTOP / "windows/runner/resources/app_icon.ico"
+BRAND = ROOT / "desktop/assets/brand"
+SOURCE = BRAND / "avora.svg"
+MAC_ICNS = ROOT / "packaging/macos/AppIcon.icns"
+WINDOWS_ICO = ROOT / "packaging/windows/app_icon.ico"
 SVG_NS = "http://www.w3.org/2000/svg"
 
 
@@ -53,19 +55,46 @@ def save_ico(source: bytes, destination: Path, sizes: list[int]) -> None:
     image.save(destination, format="ICO", sizes=[(size, size) for size in sizes])
 
 
+def save_icns(source: bytes, destination: Path) -> None:
+    if shutil.which("iconutil") is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        iconset = Path(tmp) / "AppIcon.iconset"
+        iconset.mkdir()
+        entries = [
+            ("icon_16x16.png", 16),
+            ("icon_16x16@2x.png", 32),
+            ("icon_32x32.png", 32),
+            ("icon_32x32@2x.png", 64),
+            ("icon_128x128.png", 128),
+            ("icon_128x128@2x.png", 256),
+            ("icon_256x256.png", 256),
+            ("icon_256x256@2x.png", 512),
+            ("icon_512x512.png", 512),
+            ("icon_512x512@2x.png", 1024),
+        ]
+        rendered: dict[int, bytes] = {}
+        for filename, size in entries:
+            data = rendered.setdefault(size, render(source, size))
+            (iconset / filename).write_bytes(data)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            ["iconutil", "-c", "icns", str(iconset), "-o", str(destination)],
+            check=True,
+        )
+
+
 def main() -> None:
     source = SOURCE.read_bytes()
-    for size in (16, 32, 64, 128, 256, 512, 1024):
-        (MAC_APP / f"app_icon_{size}.png").write_bytes(render(source, size))
-
     mark = template_svg(source)
-    MAC_TRAY.mkdir(parents=True, exist_ok=True)
-    (MAC_TRAY / "tray_mark.png").write_bytes(render(mark, 18))
-    (MAC_TRAY / "tray_mark@2x.png").write_bytes(render(mark, 36))
-    (DESKTOP / "assets/brand/tray_mark.svg").write_bytes(mark)
-    (DESKTOP / "assets/brand/avora_mark.png").write_bytes(render(source, 128))
 
-    save_ico(source, WINDOWS_APP, [16, 24, 32, 48, 64, 128, 256])
+    (BRAND / "tray_mark.svg").write_bytes(mark)
+    (BRAND / "tray_mark@2x.png").write_bytes(render(mark, 36))
+    (BRAND / "avora_mark.png").write_bytes(render(source, 128))
+    (BRAND / "app_icon_512.png").write_bytes(render(source, 512))
+
+    save_icns(source, MAC_ICNS)
+    save_ico(source, WINDOWS_ICO, [16, 24, 32, 48, 64, 128, 256])
 
 
 if __name__ == "__main__":

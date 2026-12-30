@@ -16,7 +16,7 @@ import (
 
 const (
 	contents  = "Avora.app/Contents/"
-	framework = contents + "Frameworks/FlutterMacOS.framework/"
+	framework = contents + "Frameworks/Sample.framework/"
 )
 
 type member struct {
@@ -31,14 +31,14 @@ func link(name, target string) member { return member{name, fs.ModeSymlink | 077
 
 var mainExe = member{contents + "MacOS/Avora", 0755, "not code"}
 
-func flutterBundle() []member {
+func sampleBundle() []member {
 	return []member{
 		dir(bundle), mainExe,
 		file(contents + "Info.plist"),
-		link(framework+"FlutterMacOS", "Versions/Current/FlutterMacOS"),
+		link(framework+"Sample", "Versions/Current/Sample"),
 		link(framework+"Resources", "Versions/Current/Resources"),
 		link(framework+"Versions/Current", "A"),
-		member{framework + "Versions/A/FlutterMacOS", 0755, "framework"},
+		member{framework + "Versions/A/Sample", 0755, "framework"},
 		file(framework + "Versions/A/Resources/Info.plist"),
 		dir(framework + "Versions/A"),
 		link(contents+"Resources/Info", "../Info.plist"),
@@ -90,12 +90,12 @@ func reject(t *testing.T, data []byte) {
 	}
 }
 
-func checkFlutter(t *testing.T, dest string) {
+func checkSampleBundle(t *testing.T, dest string) {
 	t.Helper()
 	if entries, err := os.ReadDir(dest); err != nil || len(entries) != 1 || !entries[0].IsDir() || entries[0].Name() != bundle {
 		t.Fatalf("unexpected tree: %v, %v", entries, err)
 	}
-	for _, m := range flutterBundle() {
+	for _, m := range sampleBundle() {
 		name := filepath.Join(dest, m.name)
 		info, err := os.Lstat(name)
 		if err != nil || info.Mode().Type() != m.mode.Type() {
@@ -112,21 +112,21 @@ func checkFlutter(t *testing.T, dest string) {
 			t.Fatalf("%s: %v", m.name, info.Mode())
 		}
 	}
-	if b, err := os.ReadFile(filepath.Join(dest, framework+"FlutterMacOS")); err != nil || string(b) != "framework" {
+	if b, err := os.ReadFile(filepath.Join(dest, framework+"Sample")); err != nil || string(b) != "framework" {
 		t.Fatalf("framework: %s, %v", b, err)
 	}
 }
 
-func TestFlutterBundle(t *testing.T) {
-	a, d := staging(t, makeZip(t, flutterBundle()...))
+func TestSampleBundle(t *testing.T) {
+	a, d := staging(t, makeZip(t, sampleBundle()...))
 	if err := extractFile(a, d); err != nil {
 		t.Fatal(err)
 	}
-	checkFlutter(t, d)
+	checkSampleBundle(t, d)
 	if err := extractFile(a, d); err == nil {
 		t.Fatal("overwrote existing app")
 	}
-	checkFlutter(t, d)
+	checkSampleBundle(t, d)
 }
 
 func TestMacStoredEntry(t *testing.T) {

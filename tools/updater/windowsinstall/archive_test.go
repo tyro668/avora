@@ -13,7 +13,7 @@ import (
 func testPackage(version, distribution string) map[string]string {
 	files := map[string]string{}
 	hashes := map[string]string{}
-	for _, name := range []string{"Avora.exe", updater, "avora-cli.exe", "avora.dll", "flutter_windows.dll", "data/app.so", "data/icudtl.dat", "data/flutter_assets/fonts/icon.ttf"} {
+	for _, name := range []string{"Avora.exe", updater, "avora-cli.exe", "avora.dll", "resources/notice.txt"} {
 		files[name] = version + name
 		hashes[name] = hashBytes([]byte(files[name]))
 	}
@@ -85,11 +85,11 @@ func TestCompleteTree(t *testing.T) {
 func TestBadPackages(t *testing.T) {
 	files := testPackage("2.1.2", "portable")
 	pin := hashBytes([]byte(files[marker]))
-	for _, name := range []string{"../user", `data\..\..\escape`, "/x", "//host/x", "C:/x", "data/COM1.txt", "lpt2", "CON .cfg", "aux", "x. ", "x.", "foo~1.bar", "a:x", "data/\x00", "a//b", "data/./foo", "DATA/app.so", "DATA/name", "data", "unlisted.dll", "avora.dll", "Avora.exe", "data/new/", "avora-install.json"} {
+	for _, name := range []string{"../user", `resources\..\..\escape`, "/x", "//host/x", "C:/x", "resources/COM1.txt", "lpt2", "CON .cfg", "aux", "x. ", "x.", "foo~1.bar", "a:x", "resources/\x00", "a//b", "resources/./foo", "RESOURCES/notice.txt", "RESOURCES/name", "resources", "unlisted.dll", "avora.dll", "Avora.exe", "resources/new/", "avora-install.json"} {
 		t.Run(name, func(t *testing.T) {
 			bad := maps.Clone(files)
 			bad[name] = "changed"
-			if name == "data/new/" {
+			if name == "resources/new/" {
 				bad[name] = ""
 			}
 			if err := installFixture(t, bad, t.TempDir(), pin); err == nil {
@@ -97,7 +97,7 @@ func TestBadPackages(t *testing.T) {
 			}
 		})
 	}
-	for _, name := range []string{marker, "data/app.so", updater} {
+	for _, name := range []string{marker, "avora.dll", updater} {
 		bad := maps.Clone(files)
 		delete(bad, name)
 		if err := installFixture(t, bad, t.TempDir(), pin); err == nil {
@@ -208,8 +208,8 @@ func TestInnoSnapshot(t *testing.T) {
 func TestWindowsPathsAndArchiveFooter(t *testing.T) {
 	files := testPackage("2.1.2", "portable")
 	pin := hashBytes([]byte(files[marker]))
-	files[`data\app.so`] = files["data/app.so"]
-	delete(files, "data/app.so")
+	files[`resources\notice.txt`] = files["resources/notice.txt"]
+	delete(files, "resources/notice.txt")
 	if err := installFixture(t, files, t.TempDir(), pin); err != nil {
 		t.Fatal(err)
 	}

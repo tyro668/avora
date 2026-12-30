@@ -19,7 +19,7 @@ git tag -a v2.1.23 -m 'Avora 2.1.23'
 git push github refs/tags/v2.1.23
 ```
 
-`[v]x.y.z[-pre]` 标签去掉 `v` 后作为 `--build-name` 与 `AVORA_VERSION`，含预发布后缀时公开为 prerelease。其他 tag 仍按原名发布，但用 `desktop/pubspec.yaml` 版本构建，避免把标签原文传给 shell、安装器或文件路径。手动版本须符合上述格式。版本最多 96 字符，主、次、修订号各不超过 65535。
+`[v]x.y.z[-pre]` 标签去掉 `v` 后作为 `BUILD_NAME` 与 `AVORA_VERSION`，含预发布后缀时公开为 prerelease。其他 tag 仍按原名发布，但用 `desktop/Cargo.toml` 版本构建，避免把标签原文传给 shell、安装器或文件路径。手动版本须符合上述格式。版本最多 96 字符，主、次、修订号各不超过 65535。
 
 ## LMBP 2.0 升级
 
@@ -43,15 +43,15 @@ LMBP 2.0 不兼容 1.x 且无降级模式：网关（参考网关或各语言 SD
 
 ## 本地构建
 
-工具链要求：Go ≥ 1.27（更新器独立模块，核心模块仍为 1.24.6）、Flutter 3.47.7（版本号默认读取 `desktop/pubspec.yaml`，可通过参数覆盖）。
+工具链要求：Go ≥ 1.27（更新器独立模块，核心模块仍为 1.24.6）、Rust 1.101.0（macOS 需安装 `aarch64-apple-darwin` 与 `x86_64-apple-darwin` 目标；版本号默认读取 `desktop/Cargo.toml`，可通过参数覆盖）。
 
 ```sh
-# macOS（需 Xcode；产物输出至 dist/）
+# macOS（需 Xcode Command Line Tools；产物输出至 dist/）
 PACKAGE=1 BUILD_NAME=2.1.11 ./scripts/build-macos.sh
 ```
 
 ```powershell
-# Windows（需 VS 2022 C++ 工作负载、mingw-w64 gcc、Inno Setup 6；产物输出至 dist\）
+# Windows（需 VS 2022 C++ / Windows SDK、mingw-w64 gcc、Inno Setup 6；产物输出至 dist\）
 $env:CGO_ENABLED = '1'
 ./scripts/build-windows.ps1 -BuildName 2.1.11 -Package
 ```

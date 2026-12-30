@@ -38,9 +38,12 @@ assert options['tag_name'] == '${{ github.ref_name }}' and options['draft'] is F
 assert options['fail_on_unmatched_files'] is True
 assert 'scripts/verify-all.sh' in str(jobs['checks'])
 
-fallback = next(line.split()[1].split('+')[0] for line in
-                Path('desktop/pubspec.yaml').read_text().splitlines() if line.startswith('version:'))
-assert f"defaultValue: '{fallback}'" in Path('desktop/lib/app_version.dart').read_text()
+fallback = next(
+    m.group(1)
+    for line in Path('desktop/Cargo.toml').read_text().splitlines()
+    if (m := re.match(r'^version\s*=\s*"([^"]+)"', line))
+)
+assert 'env!("CARGO_PKG_VERSION")' in Path('desktop/src/version.rs').read_text()
 version = next(step['run'] for step in jobs['version']['steps'] if step.get('id') == 'v')
 
 
@@ -95,7 +98,7 @@ def check_mac_modes():
         key = base64.b64encode(bytes(range(32))).decode('ascii')  # format fixture
         seed = dict(BUILD_NUMBER='42', AVORA_UPDATE_SEED='yes', PACKAGE='1',
                     AVORA_ADHOC_PUBLIC_ED_KEY=key)
-        script = 'set -eu; . ./desktop/macos/update-mode.sh; mac_update_mode; echo "$mac_mode"'
+        script = 'set -eu; . ./packaging/macos/update-mode.sh; mac_update_mode; echo "$mac_mode"'
 
         def expect(mode, **values):
             options = dict(PATH=os.environ['PATH'], repo_dir=repo, **values)
@@ -107,7 +110,7 @@ def check_mac_modes():
 
         expect('disabled')
         expect('disabled', PACKAGE='1', BUILD_NUMBER='99')
-        expect('sparkle', AVORA_SPARKLE_PUBLIC_ED_KEY=key)
+        expect(None, AVORA_SPARKLE_PUBLIC_ED_KEY=key)
         expect(None, **seed)
         root.write_text('format fixture: mode selection only')
         expect('adhoc', **seed)
@@ -117,7 +120,7 @@ def check_mac_modes():
                           dict(AVORA_SPARKLE_PUBLIC_ED_KEY=key), dict(MACOS_SIGN_IDENTITY='Developer ID'),
                           dict(NOTARIZE='1'), dict(PACKAGE='0'), dict(AVORA_UPDATE_SEED='no')]:
             expect(None, **(seed | overrides))
-    print('macOS: 16 checks for disabled, ad-hoc and Sparkle mode selection passed')
+    print('macOS: 16 checks for disabled and ad-hoc mode selection passed')
 
 
 check_mac_modes()

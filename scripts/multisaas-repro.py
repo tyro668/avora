@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Multi-SaaS repro against the native kernel library (no Flutter needed).
+"""Multi-SaaS repro against the native kernel library (no desktop UI needed).
 
   go build -buildmode=c-shared -o /tmp/libavora.so ./cmd/avora_native   # macOS: libavora.dylib
   LMBP_MOCK_GATEWAYS=2 scripts/mock-start.sh go 8080

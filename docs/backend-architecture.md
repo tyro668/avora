@@ -51,8 +51,8 @@ internal/backend/
 
 Codex、Grok Build、Antigravity 三个 CLI 后端共用以下执行约束：
 
-- **并发与隔离**：单方案并发上限均为 `1`。每个任务使用独立的临时工作区，结束后清理。提示词经私有文件或 stdin 传入，环境变量按白名单传递。Grok Build 和 Antigravity 每次启动单独的推理进程。
-- **消息与工具**：三个后端都支持调用配对应用提供的工具，并按 `tool_call_id` 关联历史结果。Codex 还按模型目录声明图片输入能力。
+- **并发与隔离**：单方案并发上限均为 `1`。每个任务使用独立的临时工作区，结束后清理。提示词经私有文件或 stdin 传入，环境变量按白名单传递。Grok Build 为每个任务启动单独的推理进程。Codex 和 Antigravity 可在同一方案内复用进程。
+- **消息与工具**：三个后端都支持调用配对应用提供的工具，并按 `tool_call_id` 关联历史结果。Codex 按模型目录、Antigravity 按 ACP 初始化时声明的能力提供内联图片输入。
 - **进程树清理**：Unix 下子进程自成进程组，回收前向整个进程组发信号（防止 PID 复用误杀）；Windows 下挂起启动后加入带 `KILL_ON_JOB_CLOSE` 的 Job Object。取消、超时、回调失败或检测到非法工具调用时都会终止整棵进程树。
 - **停止原因与错误映射**：`end_turn` → `stop`，`max_tokens` → `length`，`cancelled` → `CANCELLED`，其余归为上游错误；限流、配额耗尽、未登录分别映射为 `PROVIDER_RATE_LIMITED`、`QUOTA_EXHAUSTED`、`AUTH_REQUIRED`。
 
@@ -73,12 +73,14 @@ Codex、Grok Build、Antigravity 三个 CLI 后端共用以下执行约束：
 - 携带客户端工具时通过 `--json-schema` 约束终态 `structuredOutput`，校验通过后转换为 LMBP `tool_calls` 交由客户端执行。
 - Token 用量：`prompt = input_tokens + cache_read_input_tokens + cache_creation_input_tokens`。
 
-### Antigravity
+### Antigravity ACP
 
-- 模型列举、登录检查、健康探测与推理统一使用独立的临时 `--gemini_dir`（位于工作区外）与私有工作区，结束后清理；个人 Gemini 配置中的全局 MCP、hooks、插件与规则不受影响。
-- 目录查询执行 `agy --gemini_dir=<目录> models`（参数须位于子命令前）；推理使用私有 `avora-inference` agent（仅保留 `finish`）、`--disable-slash-commands --sandbox --input-format stream-json --output-format stream-json`，校验 `init` 选中目标 agent 与工作目录后再写入请求并关闭 stdin。
-- 携带客户端工具时通过 `--json-schema` 约束结构化回复；遇到独立的 `finish` 步骤后继续等待同会话 `result` 与进程正常退出，再校验 `result.structured_output` 输出回复与 `tool_calls`。
-- **隔离边界**：凭据由 AGY 管理（若采用文件登录则仅将已有 `antigravity-oauth-token` 链接到临时目录）；若仍上报越权工具步骤会立即中止，但 CLI 内部已执行的动作无法撤回。隔离依赖官方 CLI 语义，CLI 升级后需重新验证。
+- 启动时由 `internal/connector/adapter_migration.go` 将旧类型 `antigravity_cli` 一次性迁移到 `antigravity_acp`。原方案 ID、配对授权、模型和可执行文件路径保持不变。
+- 使用 `agy --gemini_dir=<临时目录> acp --stdio --agent avora-inference --sandbox --disable-telemetry`。初始化时检查 ACP v1、服务端标识和关闭会话的能力。模型目录、登录与健康检查均使用独立的短期会话，不提交提示词。
+- 同一方案最多保留一个空闲进程，两分钟后回收。每次任务用新的工作目录调用 `session/new`，从响应读取可用模型与思考强度变体。需要切换模型时先调用 `session/set_model`。仅当复用进程在新建会话时断开，才重新启动一次。已提交的 `session/prompt` 不重发。
+- 仅处理当前会话的输出。正文通过 `agent_message_chunk` 流式传递，思考预览仅限本机。图片使用 ACP 内联内容块，不取远端 URL。终态读取 `stopReason` 与 `usage`。任务取消时发送 `session/cancel`，无响应时结束进程树。只有成功关闭会话且清理工作区后才复用进程。
+- 客户端提供工具时，提示词携带输出结构。Avora 在成功结束后校验完整 JSON、工具名、调用要求与严格参数，才交给配对应用执行。不完整或不合规的提议不会下发。ACP 不提供原命令行的 `--json-schema` 强制解码。
+- 代理只保留 `finish`，不加载个人 MCP、插件或规则。Avora 不声明文件或终端权限，拒绝反向请求和本机工具调用。凭据由 AGY 管理，文件登录仅链接已有的 `antigravity-oauth-token`。隔离依赖官方实现，升级后应重新验证。
 
 ## Token 限制
 
@@ -107,5 +109,5 @@ Codex、Grok Build、Antigravity 三个 CLI 后端共用以下执行约束：
 go vet ./...
 go test -short ./...
 go test -short -race ./internal/backend/... ./internal/connector
-cd desktop && flutter analyze && flutter test
+cd desktop && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
 ```

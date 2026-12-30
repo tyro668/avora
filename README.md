@@ -2,7 +2,7 @@
 
 **安若拉**，如极光般绚丽，安静而充满力量。
 
-Avora 是一款 macOS / Windows 桌面应用（同时提供跨平台无界面 CLI），让你授权的远端服务（SaaS）安全调用本机模型——支持 **ChatGPT 订阅**、**Grok Build**、**Antigravity CLI**、本地 **Ollama**，以及 **OpenAI / Anthropic 兼容 API**。
+Avora 是一款 macOS / Windows 桌面应用（同时提供跨平台无界面 CLI），让你授权的远端服务（SaaS）安全调用本机模型——支持 **ChatGPT 订阅**、**Grok Build**、**Antigravity ACP**、本地 **Ollama**，以及 **OpenAI / Anthropic 兼容 API**。
 
 API 密钥与订阅凭据始终留在本机，本机无需开放端口，SaaS 只能调用你显式授权的模型。
 
@@ -19,7 +19,7 @@ API 密钥与订阅凭据始终留在本机，本机无需开放端口，SaaS �
 1. **安装**：从 [Releases](https://github.com/tyro668/avora/releases) 下载对应安装包（macOS `.dmg` / Windows `setup.exe`）。首次打开如遇未签名拦截，见 [未签名构建处理方式](docs/release.md#未签名构建的注意事项)。
 2. **添加方案**：点击「添加方案」，选择模型服务并填写配置，点击「测试连接」通过后保存。
    - **ChatGPT 订阅**：先在本机安装 Codex CLI，点击「连接订阅」并在浏览器中登录 ChatGPT。
-   - **Grok Build / Antigravity CLI**：需先在本机使用官方 CLI 完成登录（如 `grok login`、`agy`），再在方案中「获取模型」。
+   - **Grok Build / Antigravity ACP**：需先在本机使用官方 CLI 完成登录（如 `grok login`、`agy`），再在方案中「获取模型」。
    - **OpenAI / Anthropic / Ollama**：填写 API 地址（及密钥）并获取模型。
 
    ![测试连接通过的方案](docs/images/guide/03-openai-tested.png)
@@ -42,7 +42,7 @@ API 密钥与订阅凭据始终留在本机，本机无需开放端口，SaaS �
 | Ollama（本地模型） | 无需密钥 | 本机模型推理、工具调用、自动检测上下文窗口 |
 | ChatGPT 订阅 | 通过 Codex CLI 登录 ChatGPT | 文本；模型目录声明图片能力时支持图片上传 |
 | Grok Build（CLI） | `grok login` | 文本与客户端工具调用（需 CLI 支持 `--json-schema`） |
-| Antigravity CLI | `agy` 登录 | 文本与客户端工具调用（需 CLI 支持 `--json-schema`） |
+| Antigravity ACP | `agy` 登录，需支持 `agy acp` | 流式文本、内联图片（依服务端能力）、客户端工具调用 |
 
 CLI 方案的隔离边界与限制见 [本地后端架构](docs/backend-architecture.md#cli-后端)，参数支持见 [规范 §16.4](docs/lmbp-spec.md#164-请求参数能力)。
 
@@ -74,5 +74,5 @@ CLI 方案的隔离边界与限制见 [本地后端架构](docs/backend-architec
 
 ## 从源码构建与验证
 
-- **桌面端构建**：macOS `./scripts/build-macos.sh`，Windows `.\scripts\build-windows.ps1`（需 Go ≥ 1.27（更新器独立模块，核心模块仍为 1.24.6）、Flutter），详见 [docs/release.md](docs/release.md)。
+- **桌面端构建**：macOS `./scripts/build-macos.sh`，Windows `.\scripts\build-windows.ps1`（需 Go ≥ 1.27（更新器独立模块，核心模块仍为 1.24.6）、Rust 1.101+），详见 [docs/release.md](docs/release.md)。
 - **全量校验**：`scripts/verify-all.sh`（覆盖路由检查、规范与测试向量、全语言 SDK / mock、互通测试及聊天页 E2E，任何跳过均判失败）。

@@ -7,7 +7,7 @@
   #define AppVersionNumeric AppVersion
 #endif
 #ifndef SourceDir
-  #define SourceDir "..\..\desktop\build\windows\x64\runner\Release"
+  #define SourceDir "..\..\build\desktop\windows\release"
 #endif
 #ifndef OutputDir
   #define OutputDir "..\..\dist"
@@ -29,7 +29,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutputDir}
 OutputBaseFilename=Avora-{#AppVersion}-windows-x64-setup
-SetupIconFile=..\..\desktop\windows\runner\resources\app_icon.ico
+SetupIconFile=app_icon.ico
 UninstallDisplayIcon={app}\Avora.exe
 Compression=lzma2
 SolidCompression=yes

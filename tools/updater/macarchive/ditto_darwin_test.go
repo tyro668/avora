@@ -12,7 +12,7 @@ import (
 // invoked; the fixture's executable files contain inert text.
 func TestDittoNoResourceForks(t *testing.T) {
 	base := t.TempDir()
-	for _, m := range flutterBundle() {
+	for _, m := range sampleBundle() {
 		p := filepath.Join(base, m.name)
 		if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
 			t.Fatal(err)
@@ -47,5 +47,5 @@ func TestDittoNoResourceForks(t *testing.T) {
 	if err := extractFile(archive, dest); err != nil {
 		t.Fatal(err)
 	}
-	checkFlutter(t, dest)
+	checkSampleBundle(t, dest)
 }

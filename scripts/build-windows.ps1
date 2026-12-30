@@ -1,6 +1,6 @@
-﻿# 发布构建：内核（Go FFI DLL + CLI）与 UI（Flutter）分别构建，然后整合到同一输出目录。
+﻿# 发布构建：内核（Go FFI DLL + CLI）与 UI（Rust / CPUI）分别构建，然后整合到同一输出目录。
 # 本地与 GitHub Actions（.github/workflows/desktop-release.yml）共用。
-#   -BuildName / -BuildNumber  传给 flutter --build-name/--build-number（默认取 pubspec）
+#   -BuildName / -BuildNumber  注入 AVORA_VERSION / AVORA_BUILD（默认取 desktop\Cargo.toml）
 #   -Package                   额外生成 dist\ 下的便携 .zip 与 Inno Setup 安装包（需要 iscc）
 #   环境变量 WINDOWS_CERT_PFX_PATH + WINDOWS_CERT_PASSWORD 存在时用 signtool 签名 exe/dll/安装包
 param([string]$BuildName = "", [string]$BuildNumber = "", [switch]$Package)
@@ -8,6 +8,12 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 
 function Invoke-Checked([scriptblock]$Block) { & $Block; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+
+function Get-CargoVersion([string]$CargoToml) {
+  $match = Select-String -Path $CargoToml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+  if (-not $match) { throw "Could not determine version from $CargoToml" }
+  return $match.Matches[0].Groups[1].Value
+}
 
 function Invoke-Sign([string[]]$Files) {
   $pfx = $env:WINDOWS_CERT_PFX_PATH
@@ -19,7 +25,8 @@ function Invoke-Sign([string[]]$Files) {
 }
 
 # 1. 内核：FFI DLL 与 CLI（server/pairing 等设备侧命令）
-$version = if ($BuildName) { $BuildName } else { ((Select-String -Path (Join-Path $repo 'desktop\pubspec.yaml') -Pattern '^version:\s*([^+\s]+)').Matches[0].Groups[1].Value) }
+$cargoToml = Join-Path $repo 'desktop\Cargo.toml'
+$version = if ($BuildName) { $BuildName } else { Get-CargoVersion $cargoToml }
 if (-not $BuildNumber) { $BuildNumber = '0' }
 $commit = git -C $repo rev-parse HEAD 2>$null
 if (-not $commit) { $commit = 'local' }
@@ -30,19 +37,22 @@ Push-Location $repo
 try { Invoke-Checked { go build -trimpath -ldflags "-X main.cliVersion=$version -X main.cliBuild=$BuildNumber -X main.cliCommit=$commit" -o (Join-Path $kernel 'avora.exe') ./cmd/avora } }
 finally { Pop-Location }
 
-# 2. UI：Flutter 发布构建
-$out = Join-Path $repo 'desktop\build\windows\x64\runner\Release'
-Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $out 'Avora.exe')
-$flutterArgs = @('--no-version-check', 'build', 'windows', '--release', "--dart-define=AVORA_VERSION=$version", "--dart-define=AVORA_BUILD=$BuildNumber", "--dart-define=AVORA_COMMIT=$commit")
-if ($BuildName) { $flutterArgs += @('--build-name', $BuildName) }
-if ($BuildNumber) { $flutterArgs += @('--build-number', $BuildNumber) }
+# 2. UI：Rust (CPUI) 发布构建
+$env:AVORA_VERSION = $version
+$env:AVORA_BUILD = $BuildNumber
+$env:AVORA_COMMIT = $commit
 Push-Location (Join-Path $repo 'desktop')
-try { Invoke-Checked { flutter @flutterArgs } }
+try { Invoke-Checked { cargo build --release --locked --target x86_64-pc-windows-msvc } }
 finally { Pop-Location }
-if (-not (Test-Path (Join-Path $out 'Avora.exe'))) { throw 'Flutter build did not produce Avora.exe' }
+$builtExe = Join-Path $repo 'desktop\target\x86_64-pc-windows-msvc\release\avora-desktop.exe'
+if (-not (Test-Path $builtExe)) { throw 'Cargo build did not produce avora-desktop.exe' }
 
-# 3. 整合：DLL 放到 Avora.exe 同目录（native_api.dart 的加载路径），CLI 一并输出
-Copy-Item -Force (Join-Path $kernel 'avora.dll') $out
+# 3. 整合：将 Avora.exe、avora.dll、avora-cli.exe 与 avora-updater.exe 输出到干净目录
+$out = Join-Path $repo 'build\desktop\windows\release'
+if (Test-Path $out) { Remove-Item -Recurse -Force $out }
+New-Item -ItemType Directory -Force -Path $out | Out-Null
+Copy-Item -Force $builtExe (Join-Path $out 'Avora.exe')
+Copy-Item -Force (Join-Path $kernel 'avora.dll') (Join-Path $out 'avora.dll')
 Copy-Item -Force (Join-Path $kernel 'avora.exe') (Join-Path $out 'avora-cli.exe')
 # Keep installer, CLI and desktop on the same build. Do not inherit the SDK's CGO settings.
 $seed = if ($env:AVORA_UPDATE_SEED -eq 'yes') { 'yes' } else { 'no' }
@@ -59,9 +69,7 @@ Write-Output "Built $out"
 if (-not $Package) { exit 0 }
 
 # 4. 打包：便携 zip + Inno Setup 安装包
-if (-not $BuildName) {
-  $BuildName = ((Select-String -Path (Join-Path $repo 'desktop\pubspec.yaml') -Pattern '^version:\s*([^+\s]+)').Matches[0].Groups[1].Value)
-}
+if (-not $BuildName) { $BuildName = $version }
 $dist = Join-Path $repo 'dist'
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 $zip = Join-Path $dist "Avora-$BuildName-windows-x64.zip"

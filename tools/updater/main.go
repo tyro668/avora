@@ -134,6 +134,9 @@ func run(args []string) result {
 	if len(args) > 0 && args[0] == "status" && (len(args) == 1 || len(args) == 2 && args[1] == "--json") {
 		return status(dir)
 	}
+	if product == "desktop" && len(args) > 0 && (args[0] == "mac-start" || args[0] == "mac-confirm") {
+		return macReceipt(dir, args)
+	}
 	if len(args) > 0 && args[0] == "resume-install" && product == "desktop" {
 		return result{State: resumeInstall(context.Background(), dir, args[1:])}
 	}
@@ -194,6 +197,11 @@ func run(args []string) result {
 		if e != nil {
 			return result{State: reason(e)}
 		}
+	}
+	// Fail before quiescing the kernel. TUF authenticates the route and hash;
+	// the second approval covers the exact ZIP, not its extracted file list.
+	if dist == "adhoc" && !signedArchive(path, c, macPublicKey) {
+		return result{State: string(untrusted)}
 	}
 	if opt.op == "download" {
 		r.State = "downloaded"

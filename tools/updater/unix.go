@@ -3,7 +3,6 @@
 package main
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -38,9 +37,6 @@ func lock(path string) (func(), error) {
 	}
 	return func() { f.Close() }, nil
 }
-func desktopDistribution() string                                { return "sparkle" }
-func handoff(_ string, _ *candidate, _ string, _ options) string { return "ready" }
-func resumeInstall(context.Context, string, []string) string     { return "usage" }
 func paths() (string, string) {
 	h, _ := os.UserHomeDir()
 	return filepath.Join(h, ".local/share/avora"), filepath.Join(h, ".local/bin/avora")

@@ -123,18 +123,19 @@ func (r rule) allowed(i identity) bool {
 		}
 		name = fmt.Sprintf("avora-cli-%s-%s.%s", r.Version, r.Platform, ext)
 		mode = "user-cli"
-	case "sparkle":
+	case "sparkle", "adhoc":
 		if r.Product != "desktop" || r.Platform != "macos-universal" {
 			return false
 		}
 		n, e := strconv.ParseUint(r.Build, 10, 32)
 		before, e2 := strconv.ParseUint(i.build, 10, 32)
 		sig, e3 := base64.StdEncoding.DecodeString(r.Signature)
-		if e != nil || e2 != nil || e3 != nil || len(sig) != 64 || n <= before {
+		if e != nil || e2 != nil || e3 != nil || len(sig) != 64 || n <= before || before == 0 ||
+			strconv.FormatUint(n, 10) != r.Build || base64.StdEncoding.EncodeToString(sig) != r.Signature {
 			return false
 		}
 		name = "Avora-" + r.Version + "-macos-universal.zip"
-		mode = "sparkle"
+		mode = r.Distribution
 	case "portable", "inno-user", "inno-machine":
 		if r.Product != "desktop" || r.Platform != "windows-x64" {
 			return false

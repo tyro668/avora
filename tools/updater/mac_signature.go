@@ -22,12 +22,34 @@ func macKey(encoded string) ed25519.PublicKey {
 }
 
 func signedArchive(path string, c *candidate, encoded string) bool {
-	return authenticatedZip(path, c, encoded) != nil
+	f, err := openMacZip(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	return authenticatedZip(f, c, encoded) != nil
 }
 
-// Hand the extractor the same immutable bytes we verified. Do not reopen a
-// cache pathname between authentication and extraction.
-func authenticatedZip(path string, c *candidate, encoded string) []byte {
+// Keep the same file open for signature checks and macOS download metadata.
+func openMacZip(path string) (*os.File, error) {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, untrusted
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	st, err := f.Stat()
+	if err != nil || !os.SameFile(info, st) || !st.Mode().IsRegular() || st.Size() > maxPackage {
+		f.Close()
+		return nil, untrusted
+	}
+	return f, nil
+}
+
+// Hand the extractor the same immutable bytes we verified.
+func authenticatedZip(f *os.File, c *candidate, encoded string) []byte {
 	key := macKey(encoded)
 	if key == nil || c.Distribution != "adhoc" || c.Length <= 0 || c.Length > maxPackage {
 		return nil
@@ -36,17 +58,8 @@ func authenticatedZip(path string, c *candidate, encoded string) []byte {
 	if err != nil || len(sig) != ed25519.SignatureSize || base64.StdEncoding.EncodeToString(sig) != c.Signature {
 		return nil
 	}
-	file, err := os.Lstat(path)
-	if err != nil || !file.Mode().IsRegular() || file.Size() != c.Length {
-		return nil
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
 	st, err := f.Stat()
-	if err != nil || !os.SameFile(st, file) {
+	if err != nil || !st.Mode().IsRegular() || st.Size() != c.Length {
 		return nil
 	}
 	// Standard Ed25519 (not Ed25519ph) signs the release bytes verbatim.

@@ -66,7 +66,26 @@ func (o *OpenAIExecutor) Execute(ctx context.Context, run lmbp.TaskRun, emit fun
 	if resp.StatusCode != 200 {
 		return nil, &lmbp.ErrorBody{Code: lmbp.ErrUpstream, Message: fmt.Sprintf("local model returned HTTP %d", resp.StatusCode)}
 	}
-	return RelayOpenAIStream(ctx, resp.Body, emit)
+	return RelayOpenAIStream(ctx, resp.Body, emit, nil)
+}
+
+// OpenAIOutput is the provider's streamed delta or complete assistant message.
+// Reasoning belongs to the local preview only, never to an LMBP task delta.
+type OpenAIOutput struct {
+	Content          string          `json:"content"`
+	ToolCalls        []lmbp.ToolCall `json:"tool_calls"`
+	ReasoningContent json.RawMessage `json:"reasoning_content"`
+}
+
+func (o OpenAIOutput) PreviewReasoning(preview func(string)) {
+	if preview == nil || len(o.ReasoningContent) == 0 {
+		return
+	}
+	// An unsupported preview format must not discard a valid answer.
+	var text string
+	if json.Unmarshal(o.ReasoningContent, &text) == nil && text != "" {
+		preview(text)
+	}
 }
 
 // RelayOpenAIStream converts an OpenAI chat.completion.chunk SSE stream into
@@ -78,7 +97,12 @@ func (o *OpenAIExecutor) Execute(ctx context.Context, run lmbp.TaskRun, emit fun
 // Parse policy: a data line that is not valid JSON, or an in-stream
 // {"error":...} object, fails the task with UPSTREAM_ERROR; non-data SSE
 // lines (comments, event:, id:) are ignored.
-func RelayOpenAIStream(ctx context.Context, r io.Reader, emit func(lmbp.TaskDelta) error) (*lmbp.TaskDone, *lmbp.ErrorBody) {
+func RelayOpenAIStream(
+	ctx context.Context,
+	r io.Reader,
+	emit func(lmbp.TaskDelta) error,
+	previewThought func(string),
+) (*lmbp.TaskDone, *lmbp.ErrorBody) {
 	done := &lmbp.TaskDone{FinishReason: "stop"}
 	complete := false
 	sc := bufio.NewScanner(lmbp.BoundedStream(r))
@@ -113,11 +137,8 @@ func RelayOpenAIStream(ctx context.Context, r io.Reader, emit func(lmbp.TaskDelt
 		}
 		var ch struct {
 			Choices []struct {
-				Delta struct {
-					Content   string          `json:"content"`
-					ToolCalls []lmbp.ToolCall `json:"tool_calls"`
-				} `json:"delta"`
-				FinishReason *string `json:"finish_reason"`
+				Delta        OpenAIOutput `json:"delta"`
+				FinishReason *string      `json:"finish_reason"`
 			} `json:"choices"`
 			Usage *lmbp.Usage `json:"usage"`
 		}
@@ -131,6 +152,7 @@ func RelayOpenAIStream(ctx context.Context, r io.Reader, emit func(lmbp.TaskDelt
 			done.Usage = ch.Usage
 		}
 		for _, x := range ch.Choices {
+			x.Delta.PreviewReasoning(previewThought)
 			if x.Delta.Content != "" || len(x.Delta.ToolCalls) > 0 {
 				if emit(lmbp.TaskDelta{Text: x.Delta.Content, ToolCalls: x.Delta.ToolCalls}) != nil {
 					return nil, &lmbp.ErrorBody{Code: lmbp.ErrDeviceOffline, Message: "session lost"}

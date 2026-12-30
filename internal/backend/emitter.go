@@ -11,9 +11,10 @@ type Emitter struct {
 	total   int
 }
 
-// PreviewThought emits a local-only reasoning/thinking observation chunk.
+// PreviewThought reports an explicit reasoning event. Empty text means the
+// provider signaled thinking without sharing any preview text.
 func (l *Emitter) PreviewThought(s string) {
-	if l != nil && l.Preview != nil && s != "" {
+	if l != nil && l.Preview != nil {
 		l.Preview("thought", s)
 	}
 }

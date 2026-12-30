@@ -67,11 +67,8 @@ func (x *Adapter) callOpenAI(ctx context.Context, model string, run lmbp.TaskRun
 	if strings.HasPrefix(res.Header.Get("Content-Type"), "application/json") {
 		var completion struct {
 			Choices []struct {
-				Message struct {
-					Content   string          `json:"content"`
-					ToolCalls []lmbp.ToolCall `json:"tool_calls"`
-				} `json:"message"`
-				FinishReason string `json:"finish_reason"`
+				Message      client.OpenAIOutput `json:"message"`
+				FinishReason string              `json:"finish_reason"`
 			} `json:"choices"`
 			Usage *lmbp.Usage `json:"usage"`
 		}
@@ -82,6 +79,7 @@ func (x *Adapter) callOpenAI(ctx context.Context, model string, run lmbp.TaskRun
 			return nil, errors.New("provider returned no choices")
 		}
 		ch := completion.Choices[0]
+		ch.Message.PreviewReasoning(out.PreviewThought)
 		for i := range ch.Message.ToolCalls {
 			idx := i
 			ch.Message.ToolCalls[i].Index = &idx
@@ -98,7 +96,7 @@ func (x *Adapter) callOpenAI(ctx context.Context, model string, run lmbp.TaskRun
 	done, fail := client.RelayOpenAIStream(ctx, res.Body, func(d lmbp.TaskDelta) error {
 		emitErr = out.Delta(d)
 		return emitErr
-	})
+	}, out.PreviewThought)
 	if emitErr != nil {
 		return nil, emitErr
 	}

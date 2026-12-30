@@ -22,6 +22,7 @@ func TestRelayOpenAIStreamCompletion(t *testing.T) {
 		{"finish reason then EOF", chunk + fin, true, "length", ""},
 		{"no-space data prefix", "data:" + strings.TrimPrefix(chunk, "data: ") + "data:[DONE]\n", true, "stop", ""},
 		{"comments ignored", ": ping\n\nevent: x\n" + chunk + "data: [DONE]\n", true, "stop", ""},
+		{"no local preview", `data: {"choices":[{"delta":{"reasoning_content":"preview"}}]}` + "\n\n" + fin, true, "length", ""},
 		{"EOF before done", chunk, false, "", "ended before completion"},
 		{"empty stream", "", false, "", "ended before completion"},
 		{"malformed chunk", chunk + "data: {not json\n\ndata: [DONE]\n", false, "", "malformed"},
@@ -29,7 +30,7 @@ func TestRelayOpenAIStreamCompletion(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			done, fail := RelayOpenAIStream(context.Background(), strings.NewReader(c.in), func(lmbp.TaskDelta) error { return nil })
+			done, fail := RelayOpenAIStream(context.Background(), strings.NewReader(c.in), func(lmbp.TaskDelta) error { return nil }, nil)
 			if c.ok {
 				if fail != nil || done == nil || done.FinishReason != c.finish {
 					t.Fatalf("want done(%s), got %+v %+v", c.finish, done, fail)

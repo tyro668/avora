@@ -57,6 +57,7 @@ type LiveTaskSnapshot struct {
 	TotalBytes        int            `json:"total_bytes"`
 	Truncated         bool           `json:"truncated,omitempty"`
 	Delta             string         `json:"delta"`
+	ThoughtStarted    bool           `json:"thought_started,omitempty"`
 	ThoughtOffset     int            `json:"thought_offset,omitempty"`
 	ThoughtNextOffset int            `json:"thought_next_offset,omitempty"`
 	ThoughtDelta      string         `json:"thought_delta,omitempty"`
@@ -91,6 +92,7 @@ type liveTask struct {
 	startedAt        time.Time
 	finishedAt       time.Time
 	buf              strings.Builder
+	thoughtStarted   bool
 	thoughtBuf       strings.Builder
 	rawBuf           strings.Builder
 	totalBytes       int
@@ -279,7 +281,7 @@ func appendCappedUTF8(buf *strings.Builder, s string, limit int) (appended, hitC
 }
 
 func (h *liveTaskHub) preview(key, kind, text string) {
-	if h == nil || text == "" {
+	if h == nil || (text == "" && kind != "thought") {
 		return
 	}
 	h.mu.Lock()
@@ -295,7 +297,13 @@ func (h *liveTaskHub) preview(key, kind, text string) {
 	var changed bool
 	switch kind {
 	case "thought":
-		changed, _ = appendCappedUTF8(&t.thoughtBuf, text, limit)
+		// An explicit event can wake the UI without adding any preview bytes.
+		changed = !t.thoughtStarted
+		t.thoughtStarted = true
+		if text != "" {
+			appended, _ := appendCappedUTF8(&t.thoughtBuf, text, limit)
+			changed = changed || appended
+		}
 	case "raw":
 		changed, _ = appendCappedUTF8(&t.rawBuf, text, limit)
 	}
@@ -497,6 +505,7 @@ func (h *liveTaskHub) snapshot(ctx context.Context, afterSeq uint64, wait time.D
 			TotalBytes:        t.totalBytes,
 			Truncated:         t.truncated,
 			Delta:             delta,
+			ThoughtStarted:    t.thoughtStarted,
 			ThoughtOffset:     thoughtOff,
 			ThoughtNextOffset: len(thoughtFull),
 			ThoughtDelta:      thoughtDelta,

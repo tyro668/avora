@@ -37,6 +37,16 @@ internal/backend/
 - **思考强度**：`default` 存为空值（不覆盖模型默认）。OpenAI 兼容支持 `off|low|medium|high`；Anthropic / Ollama 仅支持默认；Codex 支持 `off|none|minimal|low|medium|high|xhigh|max|ultra`（`off` 规范为 `none`）；Grok 支持 `none` 至 `max`；Antigravity 支持 `none` 至 `ultra`。订阅模型的实际可选档位仍以模型目录为准。
 - **存量方案升级**：启动时由 `internal/connector/adapter_migration.go` 在加载前一次性将 Grok Build 和 Antigravity 的历史 `off` 转成默认值（不是 `none`）。新建和修改必须使用当前目录中的值。迁移保留未知字段；写入失败不把可读配置当作损坏文件清空。
 
+## 本机思考状态和预览
+
+桌面端的“实时任务输出”将推理信号与可见文本分开处理。后端只有收到明确的推理事件或文本才调用 `PreviewThought`。如果事件没有可见文本，传入空字符串即可通知界面，不填充任何占位内容。
+
+- OpenAI 兼容接口读取流式响应的 `delta.reasoning_content` 和整包响应的 `message.reasoning_content`。缺失、空值或不支持的格式均不触发推理状态。
+- Anthropic 兼容接口识别 `thinking`、`thinking_delta` 和 `redacted_thinking`。隐藏块只提供状态，不读取其数据或签名作为文本。
+- Ollama 读取 `message.thinking`，Grok Build 识别 `thought` 事件。Codex 在当前轮次的 `reasoning` 项开始时即可通知界面，随后按可见内容更新预览。
+
+思考内容仅保留在本机的任务预览内存中，每个任务最多保留 256 KiB。它不进入 LMBP 的 `task.delta` 或审计日志。审计的 `ttft_ms` 仍从任务开始计至首段正文或工具调用。
+
 ## CLI 后端
 
 Codex、Grok Build、Antigravity 三个 CLI 后端共用以下执行约束：

@@ -105,13 +105,16 @@ class AppDelegate: FlutterAppDelegate {
   /// Upper bound for the Dart quit flow (its own kernel stop timeout is 5 s).
   private static let quitFallbackSeconds: TimeInterval = 8
 
+  func registerUpdateChannel(with controller: FlutterViewController) {
+    updateChannel = FlutterMethodChannel(
+      name: "avora/update", binaryMessenger: controller.engine.binaryMessenger)
+    updateChannel?.setMethodCallHandler { [weak self] call, result in
+      self?.handleUpdate(call, result: result)
+    }
+  }
+
   override func applicationDidFinishLaunching(_ notification: Notification) {
     if let controller = mainFlutterWindow?.contentViewController as? FlutterViewController {
-      updateChannel = FlutterMethodChannel(
-        name: "avora/update", binaryMessenger: controller.engine.binaryMessenger)
-      updateChannel?.setMethodCallHandler { [weak self] call, result in
-        self?.handleUpdate(call, result: result)
-      }
       trayChannel = FlutterMethodChannel(
         name: "avora/tray", binaryMessenger: controller.engine.binaryMessenger)
       trayChannel?.setMethodCallHandler { [weak self] call, result in

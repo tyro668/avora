@@ -130,6 +130,30 @@ func macReceipt(dir string, args []string) result {
 	return result{State: "status", Transaction: args[1], CandidateID: args[2], Build: build, Last: args[0]}
 }
 
+// Keep any download metadata macOS supplied with this ZIP. An in-app
+// update does not create a new quarantine event or inherit the old app's
+// approval. Launch Services still decides whether the new app may run.
+func stageMacZip(f *os.File, data []byte, work string) error {
+	const attr = "com.apple.quarantine"
+	var value [4096]byte
+	n, err := unix.Fgetxattr(int(f.Fd()), attr, value[:])
+	if err != nil && err != unix.ENOATTR {
+		return err
+	}
+	if err := macarchive.Extract(data, work); err != nil {
+		return err
+	}
+	if n <= 0 {
+		return nil
+	}
+	app := filepath.Join(work, "Avora.app")
+	err = unix.Setxattr(app, attr, value[:n], unix.XATTR_CREATE)
+	if err == unix.EEXIST {
+		return nil // Preserve a system-assigned attribute on the staged app.
+	}
+	return err
+}
+
 func resumeInstall(ctx context.Context, dir string, args []string) string {
 	var t macTicket
 	if len(args) != 0 || desktopDistribution() != "adhoc" || !owned(dir) || json.NewDecoder(io.LimitReader(os.Stdin, 4096)).Decode(&t) != nil || !macToken.MatchString(t.Transaction) || !digestPattern.MatchString(t.ID) || !t.ownerAlive() || t.Until.After(time.Now().Add(3*time.Minute)) {
@@ -152,7 +176,12 @@ func resumeInstall(ctx context.Context, dir string, args []string) string {
 		return string(revoked)
 	}
 	zip := filepath.Join(dir, candidate.SHA256+".zip")
-	data := authenticatedZip(zip, candidate, macPublicKey)
+	archive, err := openMacZip(zip)
+	if err != nil {
+		return string(untrusted)
+	}
+	defer archive.Close()
+	data := authenticatedZip(archive, candidate, macPublicKey)
 	if data == nil || !spaceAvailable(filepath.Dir(root), 1<<30) {
 		return string(untrusted)
 	}
@@ -168,7 +197,7 @@ func resumeInstall(ctx context.Context, dir string, args []string) string {
 	}()
 	staged := filepath.Join(work, "Avora.app")
 	before, after := macVersion{version, build}, macVersion{candidate.Version, candidate.Build}
-	if macarchive.Extract(data, work) != nil || markDownload(staged) != nil || !checkBundle(staged, after) || !checkBundle(root, before) {
+	if stageMacZip(archive, data, work) != nil || !checkBundle(staged, after) || !checkBundle(root, before) {
 		return string(untrusted)
 	}
 	old, e1 := os.Lstat(root)

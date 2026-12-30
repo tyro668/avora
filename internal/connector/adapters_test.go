@@ -113,6 +113,37 @@ func TestAnthropicMapping(t *testing.T) {
 	}
 }
 
+func TestAnthropicThinkingSignals(t *testing.T) {
+	for _, tc := range []struct{ name, block, delta, want string }{
+		{"omitted", `{"type":"thinking","thinking":""}`, `{"type":"thinking_delta","thinking":""}`, ""},
+		{"redacted", `{"type":"redacted_thinking","data":"opaque"}`, `{"type":"signature_delta","signature":"opaque"}`, ""},
+		{"summary", `{"type":"thinking","thinking":""}`, `{"type":"thinking_delta","thinking":"summary"}`, "summary"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprintf(w, "data: {\"type\":\"content_block_start\",\"content_block\":%s}\n\n", tc.block)
+				fmt.Fprintf(w, "data: {\"type\":\"content_block_delta\",\"delta\":%s}\n\n", tc.delta)
+				fmt.Fprint(w, `data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"answer"}}`+"\n\n")
+				fmt.Fprint(w, `data: {"type":"message_stop"}`+"\n\n")
+			}))
+			defer srv.Close()
+			x := newX(t, AdapterConfig{ID: "an", Type: "anthropic_compatible", BaseURL: srv.URL, APIKey: "k", Models: []string{"m"}})
+			defer x.live.shutdown()
+			ctx := context.Background()
+			var remote collected
+			_, fail := x.Execute(ctx, run("an/m", []lmbp.Message{{Role: "user", Content: lmbp.Text("test")}}, nil), remote.emit)
+			if fail != nil || remote.text.String() != "answer" {
+				t.Fatalf("unexpected response: %v %q", fail, remote.text.String())
+			}
+			task := x.LiveTasks(ctx, 0, 0, LiveTaskOffsets{}).Tasks[0]
+			if !task.ThoughtStarted || task.ThoughtDelta != tc.want || task.Delta != "answer" {
+				t.Fatalf("wrong thinking signal or preview: %+v", task)
+			}
+		})
+	}
+}
+
 func TestOllamaMapping(t *testing.T) {
 	var got map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -124,6 +155,7 @@ func TestOllamaMapping(t *testing.T) {
 		got = nil
 		_ = json.Unmarshal(b, &got)
 		if _, ok := got["tools"]; ok && len(got["messages"].([]any)) == 1 {
+			fmt.Fprintln(w, `{"message":{"thinking":"local preview"},"done":false}`)
 			fmt.Fprintln(w, `{"message":{"content":"","tool_calls":[{"function":{"name":"get_weather","arguments":{"city":"Paris"}}}]},"done":false}`)
 			fmt.Fprintln(w, `{"message":{"content":""},"done":true,"done_reason":"stop","prompt_eval_count":5,"eval_count":3}`)
 			return
@@ -138,6 +170,10 @@ func TestOllamaMapping(t *testing.T) {
 	done, fail := x.Execute(ctx, run("ol/llava", []lmbp.Message{{Role: "user", Content: lmbp.Text("weather?")}}, weather), c.emit)
 	if fail != nil || done.FinishReason != "tool_calls" || c.name != "get_weather" || c.args.String() != `{"city":"Paris"}` || c.calls != 1 {
 		t.Fatalf("ollama tool call: %v %v %q", done, fail, c.args.String())
+	}
+	task := x.LiveTasks(ctx, 0, 0, LiveTaskOffsets{}).Tasks[0]
+	if !task.ThoughtStarted || task.ThoughtDelta != "local preview" || c.text.Len() != 0 {
+		t.Fatalf("Ollama reasoning was not isolated: %+v", task)
 	}
 	c = collected{}
 	if _, fail := x.Execute(ctx, run("ol/llava", toolRound(), weather), c.emit); fail != nil {
@@ -157,13 +193,75 @@ func TestOllamaMapping(t *testing.T) {
 	}
 }
 
+func TestOpenAIStreamsReasoningToLocalPreview(t *testing.T) {
+	srv := httptest.NewUnstartedServer(nil)
+	x := newX(t, AdapterConfig{
+		ID: "oa", Type: "openai_compatible", BaseURL: "http://" + srv.Listener.Addr().String(),
+		APIKey: "k", Models: []string{"flash"},
+	})
+	defer x.live.shutdown()
+
+	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		initial := x.LiveTasks(r.Context(), 0, 0, LiveTaskOffsets{})
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `data: {"choices":[{"delta":{"reasoning_content":"本机预览","content":null}}]}`+"\n\n")
+		w.(http.Flusher).Flush()
+
+		// Wait for the local preview before sending any answer.
+		snap := x.LiveTasks(r.Context(), initial.Seq, 3*time.Second, LiveTaskOffsets{})
+		if len(snap.Tasks) != 1 || snap.Tasks[0].Status != "running" || snap.Tasks[0].ThoughtDelta != "本机预览" || snap.Tasks[0].Delta != "" {
+			t.Errorf("unexpected first preview: %+v", snap)
+		}
+		fmt.Fprint(w, `data: {"choices":[{"delta":{"reasoning_content":"片段","content":"正文"}}]}`+"\n\n")
+		fmt.Fprint(w, `data: {"choices":[{"delta":{"reasoning_content":null},"finish_reason":"stop"}]}`+"\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	})
+	srv.Start()
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	request := run("oa/flash", []lmbp.Message{{Role: "user", Content: lmbp.Text("test")}}, nil)
+	var remote []lmbp.TaskDelta
+	done, fail := x.Execute(ctx, request, func(d lmbp.TaskDelta) error {
+		remote = append(remote, d)
+		return nil
+	})
+	if fail != nil || done == nil || done.FinishReason != "stop" {
+		t.Fatalf("completion: %+v, failure: %+v", done, fail)
+	}
+	if len(remote) != 1 || remote[0].Text != "正文" || len(remote[0].ToolCalls) != 0 {
+		t.Fatalf("unexpected remote deltas: %+v", remote)
+	}
+	last := x.LiveTasks(ctx, 0, 0, LiveTaskOffsets{})
+	if len(last.Tasks) != 1 || last.Tasks[0].ThoughtDelta != "本机预览片段" || last.Tasks[0].Delta != "正文" {
+		t.Fatalf("unexpected final preview: %+v", last)
+	}
+}
+
+func TestOpenAIJSONReasoningStaysLocal(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"choices":[{"message":{"reasoning_content":"preview","content":"answer"}}]}`)
+	}))
+	defer srv.Close()
+	x := newX(t, AdapterConfig{ID: "oa", Type: "openai_compatible", BaseURL: srv.URL, APIKey: "k", Models: []string{"flash"}})
+	defer x.live.shutdown()
+	var remote collected
+	ctx := context.Background()
+	_, fail := x.Execute(ctx, run("oa/flash", []lmbp.Message{{Role: "user", Content: lmbp.Text("test")}}, nil), remote.emit)
+	snap := x.LiveTasks(ctx, 0, 0, LiveTaskOffsets{})
+	if fail != nil || remote.text.String() != "answer" || len(snap.Tasks) != 1 || snap.Tasks[0].ThoughtDelta != "preview" {
+		t.Fatalf("failure: %v, output: %q, preview: %+v", fail, remote.text.String(), snap)
+	}
+}
+
 func TestOpenAIPassthroughAndCapabilities(t *testing.T) {
 	var got map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(b, &got)
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprint(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_9","type":"function","function":{"name":"get_weather","arguments":"{\"ci"}}]}}]}`+"\n\n")
+		fmt.Fprint(w, `data: {"choices":[{"delta":{"reasoning_content":"preview","tool_calls":[{"index":0,"id":"call_9","type":"function","function":{"name":"get_weather","arguments":"{\"ci"}}]}}]}`+"\n\n")
 		fmt.Fprint(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"ty\":\"Paris\"}"}}]},"finish_reason":"tool_calls"}]}`+"\n\n")
 		fmt.Fprint(w, `data: {"choices":[],"usage":{"prompt_tokens":9,"completion_tokens":4}}`+"\n\ndata: [DONE]\n\n")
 	}))
@@ -175,8 +273,11 @@ func TestOpenAIPassthroughAndCapabilities(t *testing.T) {
 	r := run("oa/gpt", imageMsgs("https://example.com/cat.png"), weather)
 	r.ToolChoice = json.RawMessage(`"required"`)
 	done, fail := x.Execute(ctx, r, c.emit)
-	if fail != nil || done.FinishReason != "tool_calls" || c.args.String() != `{"city":"Paris"}` || done.Usage.CompletionTokens != 4 {
+	if fail != nil || done.FinishReason != "tool_calls" || c.text.Len() != 0 || c.args.String() != `{"city":"Paris"}` || done.Usage.CompletionTokens != 4 {
 		t.Fatalf("openai: %v %v", done, fail)
+	}
+	if snap := x.LiveTasks(ctx, 0, 0, LiveTaskOffsets{}); len(snap.Tasks) != 1 || snap.Tasks[0].ThoughtDelta != "preview" {
+		t.Fatalf("missing local preview alongside tool calls: %+v", snap)
 	}
 	if got["tool_choice"] != "required" || got["messages"].([]any)[1].(map[string]any)["content"].([]any)[1].(map[string]any)["image_url"].(map[string]any)["url"] != "https://example.com/cat.png" {
 		t.Fatalf("openai passthrough: %v", got)

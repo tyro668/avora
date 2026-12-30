@@ -30,6 +30,20 @@ class LiveToolCallView {
   );
 }
 
+enum LiveTaskPhase {
+  waiting,
+  processing,
+  thinking,
+  generating;
+
+  String get label => switch (this) {
+    waiting => l10n.waitingForResponse,
+    processing => l10n.modelProcessing,
+    thinking => l10n.thinking,
+    generating => l10n.generating,
+  };
+}
+
 class LiveTaskState {
   LiveTaskState({
     required this.key,
@@ -49,6 +63,7 @@ class LiveTaskState {
     this.totalBytes = 0,
     this.truncated = false,
     this.text = '',
+    this.thoughtStarted = false,
     this.thought = '',
     this.raw = '',
     this.toolCalls = const [],
@@ -75,6 +90,7 @@ class LiveTaskState {
   int totalBytes;
   bool truncated;
   String text;
+  bool thoughtStarted;
   String thought;
   String raw;
   List<LiveToolCallView> toolCalls;
@@ -89,15 +105,27 @@ class LiveTaskState {
       ? schemeName
       : (model.isNotEmpty ? model : adapterId);
 
-  bool get hasAnyOutput =>
-      text.isNotEmpty ||
-      toolCalls.isNotEmpty ||
-      thought.isNotEmpty ||
-      raw.isNotEmpty;
+  bool get _hasGeneratedOutput =>
+      text.isNotEmpty || toolCalls.isNotEmpty || raw.isNotEmpty;
+
+  bool get hasAnyOutput => _hasGeneratedOutput || thought.isNotEmpty;
+
+  static const _responseWait = Duration(seconds: 3);
+
+  LiveTaskPhase? phaseAt(int nowMs) {
+    if (!isRunning) return null;
+    if (_hasGeneratedOutput) return LiveTaskPhase.generating;
+    if (thoughtStarted || thought.isNotEmpty) return LiveTaskPhase.thinking;
+    // Silence alone cannot distinguish inference from queue or network time.
+    if (startedAt > 0 && nowMs - startedAt >= _responseWait.inMilliseconds) {
+      return LiveTaskPhase.processing;
+    }
+    return LiveTaskPhase.waiting;
+  }
 
   /// Short single-line summary used in the sidebar list so consecutive calls
   /// to the same scheme are immediately distinguishable.
-  String get previewSnippet {
+  String previewSnippet(int nowMs) {
     final trimmed = text.trim();
     if (trimmed.isNotEmpty) {
       return trimmed.replaceAll(RegExp(r'\s+'), ' ');
@@ -120,7 +148,8 @@ class LiveTaskState {
       return l10n.thinkingLine(thoughtTrimmed.replaceAll(RegExp(r'\s+'), ' '));
     }
     if (error.isNotEmpty) return error;
-    if (isRunning) return l10n.waitingForOutput;
+    final phase = phaseAt(nowMs);
+    if (phase != null) return l10n.liveProgress(phase.label);
     return l10n.noText;
   }
 
@@ -160,6 +189,7 @@ class LiveTaskState {
     startedAt = (m['started_at'] as num?)?.toInt() ?? startedAt;
     finishedAt = (m['finished_at'] as num?)?.toInt() ?? finishedAt;
     totalBytes = (m['total_bytes'] as num?)?.toInt() ?? totalBytes;
+    thoughtStarted = m['thought_started'] == true;
     truncated = m['truncated'] == true;
     finishReason = '${m['finish_reason'] ?? finishReason}';
     error = '${m['error'] ?? ''}';
@@ -235,7 +265,7 @@ class LiveTaskState {
   }
 }
 
-/// Master-detail dialog that streams live LLM output (and local-only CLI
+/// Master-detail dialog that streams live LLM output (and local-only
 /// thought / structured-draft previews) without persisting any text to disk.
 class LiveTasksDialog extends StatefulWidget {
   const LiveTasksDialog({super.key});
@@ -253,6 +283,7 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
 
   String? _selectedKey;
   int _seq = 0;
+  int _nowMs = DateTime.now().millisecondsSinceEpoch;
   bool _loading = true;
   bool _polling = false;
   bool _autoScroll = true;
@@ -271,7 +302,7 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
     if (NativeApi.isNative) {
       _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
         if (mounted && _tasksByKey.values.any((t) => t.isRunning)) {
-          setState(() {});
+          setState(() => _nowMs = DateTime.now().millisecondsSinceEpoch);
         }
       });
     }
@@ -405,6 +436,7 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
       }
 
       setState(() {
+        _nowMs = DateTime.now().millisecondsSinceEpoch;
         _seq = nextSeq;
         _loading = false;
         _pollError = null;
@@ -471,9 +503,7 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
 
   String _formatElapsed(LiveTaskState task) {
     if (task.startedAt <= 0) return '';
-    final endMs = task.finishedAt > 0
-        ? task.finishedAt
-        : DateTime.now().millisecondsSinceEpoch;
+    final endMs = task.finishedAt > 0 ? task.finishedAt : _nowMs;
     final ms = (endMs - task.startedAt).clamp(0, 86400000);
     if (ms < 1000) return '${ms}ms';
     final sec = ms / 1000.0;
@@ -508,7 +538,7 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
               const SpinnerArc(size: 11),
               const SizedBox(width: 5),
               Text(
-                l10n.generating,
+                task.phaseAt(_nowMs)!.label,
                 style: AppText.xs.copyWith(
                   color: t.brand,
                   fontWeight: AppText.medium,
@@ -668,7 +698,7 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
                   ],
                   Expanded(
                     child: Text(
-                      task.previewSnippet,
+                      task.previewSnippet(_nowMs),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: AppText.xs.copyWith(
@@ -806,11 +836,7 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
 
   Widget _thoughtCard(AppTokens t, LiveTaskState task) {
     final collapsed = _collapsedThoughts.contains(task.key);
-    final activelyThinking =
-        task.isRunning &&
-        task.text.isEmpty &&
-        task.raw.isEmpty &&
-        task.toolCalls.isEmpty;
+    final activelyThinking = task.phaseAt(_nowMs) == LiveTaskPhase.thinking;
     return Container(
       key: const ValueKey('live-task-thought-box'),
       margin: const EdgeInsets.only(bottom: 12),
@@ -1029,7 +1055,9 @@ class _LiveTasksDialogState extends State<LiveTasksDialog> {
                                 const SpinnerArc(size: 14),
                                 const SizedBox(width: 8),
                                 Text(
-                                  l10n.waitingForModel,
+                                  l10n.liveProgress(
+                                    task.phaseAt(_nowMs)!.label,
+                                  ),
                                   style: AppText.sm.copyWith(color: t.fg2),
                                 ),
                               ],

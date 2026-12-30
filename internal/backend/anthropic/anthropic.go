@@ -172,11 +172,12 @@ func (x *Adapter) callAnthropic(ctx context.Context, model string, run lmbp.Task
 	if strings.HasPrefix(res.Header.Get("Content-Type"), "application/json") {
 		var msg struct {
 			Content []struct {
-				Type  string          `json:"type"`
-				Text  string          `json:"text"`
-				ID    string          `json:"id"`
-				Name  string          `json:"name"`
-				Input json.RawMessage `json:"input"`
+				Type     string          `json:"type"`
+				Thinking string          `json:"thinking"`
+				Text     string          `json:"text"`
+				ID       string          `json:"id"`
+				Name     string          `json:"name"`
+				Input    json.RawMessage `json:"input"`
 			} `json:"content"`
 			StopReason string `json:"stop_reason"`
 			Usage      struct {
@@ -190,6 +191,10 @@ func (x *Adapter) callAnthropic(ctx context.Context, model string, run lmbp.Task
 		idx := 0
 		for _, b := range msg.Content {
 			switch b.Type {
+			case "thinking":
+				out.PreviewThought(b.Thinking)
+			case "redacted_thinking":
+				out.PreviewThought("")
 			case "text":
 				err = out.Text(b.Text)
 			case "tool_use":
@@ -219,12 +224,14 @@ func (x *Adapter) callAnthropic(ctx context.Context, model string, run lmbp.Task
 			Type         string `json:"type"`
 			Index        int    `json:"index"`
 			ContentBlock struct {
-				Type string `json:"type"`
-				ID   string `json:"id"`
-				Name string `json:"name"`
+				Type     string `json:"type"`
+				Thinking string `json:"thinking"`
+				ID       string `json:"id"`
+				Name     string `json:"name"`
 			} `json:"content_block"`
 			Delta struct {
 				Type        string `json:"type"`
+				Thinking    string `json:"thinking"`
 				Text        string `json:"text"`
 				PartialJSON string `json:"partial_json"`
 				StopReason  string `json:"stop_reason"`
@@ -245,13 +252,20 @@ func (x *Adapter) callAnthropic(ctx context.Context, model string, run lmbp.Task
 		case "message_start":
 			done.Usage.PromptTokens = ev.Message.Usage.InputTokens
 		case "content_block_start":
-			if ev.ContentBlock.Type == "tool_use" {
+			switch ev.ContentBlock.Type {
+			case "thinking":
+				out.PreviewThought(ev.ContentBlock.Thinking)
+			case "redacted_thinking":
+				out.PreviewThought("")
+			case "tool_use":
 				i := len(toolIndex)
 				toolIndex[ev.Index] = i
 				return out.Delta(lmbp.TaskDelta{ToolCalls: []lmbp.ToolCall{{Index: &i, ID: ev.ContentBlock.ID, Type: "function", Function: lmbp.FunctionCall{Name: ev.ContentBlock.Name}}}})
 			}
 		case "content_block_delta":
 			switch ev.Delta.Type {
+			case "thinking_delta":
+				out.PreviewThought(ev.Delta.Thinking)
 			case "text_delta":
 				return out.Text(ev.Delta.Text)
 			case "input_json_delta":

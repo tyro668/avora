@@ -54,7 +54,10 @@ func TestMacSignedZip(t *testing.T) {
 	}
 	path := filepath.Join(t.TempDir(), "update.zip")
 	must(t, os.WriteFile(path, pkg, 0600))
-	data := authenticatedZip(path, c, key)
+	archive, err := openMacZip(path)
+	must(t, err)
+	data := authenticatedZip(archive, c, key)
+	must(t, archive.Close())
 	if !bytes.Equal(data, pkg) {
 		t.Fatal("signed archive denied")
 	}
@@ -272,7 +275,11 @@ func TestMacRealExchange(t *testing.T) {
 			must(t, os.MkdirAll(filepath.Dir(filepath.Join(current, exe)), 0700))
 			must(t, os.WriteFile(filepath.Join(current, exe), []byte(i.current), 0700))
 			must(t, os.Mkdir(work, 0700))
-			must(t, macarchive.Extract(authenticatedZip(path, c, key), work))
+			archive, err := openMacZip(path)
+			must(t, err)
+			data := authenticatedZip(archive, c, key)
+			must(t, archive.Close())
+			must(t, macarchive.Extract(data, work))
 			next := filepath.Join(work, "Avora.app")
 			before, after := macVersion{i.current, i.build}, macVersion{c.Version, c.Build}
 			old, err := os.Lstat(current)

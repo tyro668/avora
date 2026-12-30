@@ -484,6 +484,9 @@ func runCodexWithPreview(ctx context.Context, model string, msgs []lmbp.Message,
 			if p.TurnID != started.Turn.ID {
 				continue
 			}
+			if p.Item.Type == "reasoning" && preview != nil {
+				preview("thought", "")
+			}
 			phase[p.Item.ID] = p.Item.Phase
 		case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
 			if preview == nil {

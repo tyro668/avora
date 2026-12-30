@@ -12,6 +12,8 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    // Dart 可能在 applicationDidFinishLaunching 前就请求启动回执。
+    (NSApp.delegate as? AppDelegate)?.registerUpdateChannel(with: flutterViewController)
 
     super.awakeFromNib()
   }

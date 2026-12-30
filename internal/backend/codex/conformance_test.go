@@ -105,6 +105,11 @@ func fakeAppServer() int {
 			if d, ok := clitest.Find(text); ok {
 				return clitest.Play(d, os.Stdout, &wire{})
 			}
+			if strings.Contains(text, "signal-only") {
+				for _, turn := range []string{"other", "turn_1"} {
+					out.notify("item/started", map[string]any{"turnId": turn, "item": map[string]string{"id": "r", "type": "reasoning"}})
+				}
+			}
 			if _, want, ok := strings.Cut(text, "expect-effort="); ok {
 				got := "default"
 				if p.Effort != nil {
@@ -195,6 +200,29 @@ func TestEffortPassthroughWithoutCatalogEfforts(t *testing.T) {
 	}
 	if err := execute(t, "m", "medium", "x"); err == nil || !strings.Contains(err.Error(), "CAPABILITY_UNSUPPORTED") {
 		t.Fatalf("an effort the catalog refuses was sent: %v", err)
+	}
+}
+
+func TestReasoningStartWithoutSummary(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	run := lmbp.TaskRun{Model: "open", Messages: []lmbp.Message{{Role: "user", Content: lmbp.Text("signal-only")}}}
+	var signals int
+	var answer strings.Builder
+	_, err := fixture("").Execute(ctx, run, &backend.Emitter{
+		Preview: func(kind, text string) {
+			if kind != "thought" || text != "" || answer.Len() > 0 {
+				t.Errorf("unexpected preview: %q %q", kind, text)
+			}
+			signals++
+		},
+		Emit: func(d lmbp.TaskDelta) error {
+			answer.WriteString(d.Text)
+			return nil
+		},
+	})
+	if err != nil || signals != 1 || answer.String() != "ok" {
+		t.Fatalf("signals=%d answer=%q err=%v", signals, answer.String(), err)
 	}
 }
 

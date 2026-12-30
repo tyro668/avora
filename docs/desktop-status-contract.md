@@ -83,8 +83,19 @@ Dart 侧解析实现位于 `desktop/lib/status_contract.dart`（测试：`deskto
 | `connection_policy_set` | `connection_id`, `policy: {allow?, max_concurrency?}` | **增量更新（Patch）**：仅修改传入字段；并发调整通过 `models.update` 实时生效无需重连 |
 | `backends` / `login_status` | 仅 `backends` 支持 `locale?` | 获取后端描述表与 CLI 登录状态 |
 | `list_adapters` / `create_adapter` / `update_adapter` / `delete_adapter` / `test_adapter` | 方案字段 / `id` | 方案增删改查与连接探测 |
-| `live_tasks` | `locale?`, `after_seq?`, `wait_ms?`, `offsets?` | 非阻塞长轮询当前运行中与近期结束任务的实时增量输出（仅内存，不落盘） |
+| `live_tasks` | `locale?`, `after_seq?`, `wait_ms?`, `offsets?`, `thought_offsets?`, `raw_offsets?` | 非阻塞长轮询当前运行中与近期结束任务的正文、思考和草稿增量（仅内存，不落盘） |
 | `usage_stats` / `audit_list` / `audit_purge` | `filter{gateway, saas_name, tenant, connection_id, ...}`, `group_by` | 审计与用量查询；`group_by: ["connection"]` 按 `gateway + tenant + device_id` 聚合 |
+
+`live_tasks` 的三组偏移量按任务 `key` 分别记录 UTF-8 字节数。`thought_started` 表示任务已收到推理信号，首次出现时即使没有文字也会唤醒长轮询。可见的思考内容通过 `thought_delta` 在本机预览。下一轮用 `thought_next_offset` 更新对应任务的 `thought_offsets`，正文的 `offsets` 单独推进。
+
+列表和详情共用以下运行阶段，按表中优先级从上到下判断。完成、取消或出错后直接展示最终状态。
+
+| 运行中任务的条件 | 显示阶段 |
+|---|---|
+| 已有正文、工具调用或结构化草稿 | 生成中 |
+| 已收到推理信号或可见思考内容 | 思考中 |
+| 无上述信号且距 `started_at` 已满 3 秒 | 模型处理中 |
+| 其余情况 | 等待响应 |
 
 `backends` 和 `live_tasks` 可选传入 `locale`（如 `zh-CN`、`en-US`），分别用于后端展示名称和本机 HTTP 错误提示。省略或传空值时兼容旧客户端，使用简体中文；其他非中文语言回退到英文。该字段只在本机按请求使用，不影响模型名、任务原文、授权或发往 SaaS 的消息。
 

@@ -143,6 +143,7 @@ func (x *Adapter) callOllama(ctx context.Context, model string, run lmbp.TaskRun
 		var part struct {
 			Message struct {
 				Content   string `json:"content"`
+				Thinking  string `json:"thinking"`
 				ToolCalls []struct {
 					Function struct {
 						Name      string          `json:"name"`
@@ -161,6 +162,9 @@ func (x *Adapter) callOllama(ctx context.Context, model string, run lmbp.TaskRun
 		}
 		if part.Error != "" {
 			return nil, backend.Failure("UPSTREAM_ERROR: " + part.Error)
+		}
+		if part.Message.Thinking != "" {
+			out.PreviewThought(part.Message.Thinking)
 		}
 		d := lmbp.TaskDelta{Text: part.Message.Content}
 		for _, tc := range part.Message.ToolCalls {

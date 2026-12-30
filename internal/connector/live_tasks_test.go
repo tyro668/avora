@@ -9,6 +9,35 @@ import (
 	"github.com/tyro668/avora/internal/lmbp"
 )
 
+func TestLiveThoughtSignalWithoutText(t *testing.T) {
+	h := newLiveTaskHub()
+	defer h.shutdown()
+	h.start("key", "task", "", "", "a", "name", "anthropic_compatible", "m")
+	ctx := context.Background()
+	initial := h.snapshot(ctx, 0, 0, LiveTaskOffsets{})
+	if initial.Tasks[0].ThoughtStarted {
+		t.Fatal("task started with no reasoning signal")
+	}
+	h.preview("key", "thought", "")
+	first := h.snapshot(ctx, initial.Seq, 0, LiveTaskOffsets{})
+	if !first.Changed || len(first.Tasks) != 1 {
+		t.Fatal("missing thinking notification")
+	}
+	task := first.Tasks[0]
+	if !task.ThoughtStarted || task.ThoughtDelta != "" || task.ThoughtNextOffset != 0 || task.TotalBytes != 0 {
+		t.Fatalf("signal must not create text: %+v", task)
+	}
+	h.preview("key", "thought", "")
+	if h.snapshot(ctx, first.Seq, 0, LiveTaskOffsets{}).Changed {
+		t.Fatal("duplicate signal woke the live view")
+	}
+	h.preview("key", "thought", "摘要")
+	next := h.snapshot(ctx, first.Seq, 0, LiveTaskOffsets{}).Tasks[0]
+	if !next.ThoughtStarted || next.ThoughtDelta != "摘要" || next.ThoughtNextOffset != len("摘要") {
+		t.Fatalf("preview after signal: %+v", next)
+	}
+}
+
 func TestLiveTaskHubStreamingAndOffsets(t *testing.T) {
 	now := time.Unix(1700000000, 0)
 	h := newLiveTaskHub()

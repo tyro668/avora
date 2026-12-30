@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -90,13 +89,6 @@ func checkBundle(root string, want macVersion) bool {
 		}
 	}
 	return true
-}
-
-// Mark an Internet download for macOS policy assessment. Never clear, relax,
-// or copy an old user's approval. Only Launch Services may start the bundle.
-func markDownload(root string) error {
-	value := fmt.Sprintf("0083;%x;Avora;", time.Now().Unix())
-	return unix.Setxattr(root, "com.apple.quarantine", []byte(value), unix.XATTR_CREATE)
 }
 
 func desktopStart(pid int) int64 {

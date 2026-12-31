@@ -1,6 +1,6 @@
 [package]
 name = "avora-desktop"
-version = "2.2.0"
+version = "2.2.1"
 edition = "2024"
 description = "Avora native Rust desktop client powered by CPUI"
 publish = false

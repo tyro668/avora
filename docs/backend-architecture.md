@@ -20,7 +20,8 @@ internal/backend/
   builtin/        唯一注册入口（注册顺序即 UI 展示顺序）
   httpapi/        HTTP 后端共用的 URL 校验、模型列举与探测
   cliruntime/     CLI 路径解析、argv、环境白名单、私有工作区与进程树管理
-  jsonrpc/        Codex app-server 与 Grok 模型目录共用的 JSON-RPC 帧
+  jsonrpc/        Codex app-server 与 ACP 共用的 JSON-RPC 帧
+  acp/            Grok Build ACP 和 Antigravity 共用的连接、进程复用、会话清理和图片编码
   clitest/        CLI 后端通用一致性测试套件
   codex/ grokbuild/ antigravity/ openai/ anthropic/ ollama/
 ```
@@ -35,7 +36,7 @@ internal/backend/
 - 原生动作 `backends` 向桌面端输出描述表，UI 据此渲染表单；不认识的历史类型只读展示。
 - 原生动作 `login_status` 对 Codex / Grok / Antigravity 返回 `ready` / `required` / `unknown` 及登录指引，凭据始终由官方 CLI 自行管理。
 - **思考强度**：`default` 存为空值（不覆盖模型默认）。OpenAI 兼容支持 `off|low|medium|high`；Anthropic / Ollama 仅支持默认；Codex 支持 `off|none|minimal|low|medium|high|xhigh|max|ultra`（`off` 规范为 `none`）；Grok 支持 `none` 至 `max`；Antigravity 支持 `none` 至 `ultra`。订阅模型的实际可选档位仍以模型目录为准。
-- **存量方案升级**：启动时由 `internal/connector/adapter_migration.go` 在加载前一次性将 Grok Build 和 Antigravity 的历史 `off` 转成默认值（不是 `none`）。新建和修改必须使用当前目录中的值。迁移保留未知字段；写入失败不把可读配置当作损坏文件清空。
+- **存量方案升级**：启动时由 `internal/connector/adapter_migration.go` 在加载前一次性将 Grok Build ACP 和 Antigravity 的历史 `off` 转成默认值（不是 `none`）。新建和修改必须使用当前目录中的值。迁移保留未知字段；写入失败不把可读配置当作损坏文件清空。
 
 ## 本机思考状态和预览
 
@@ -43,16 +44,16 @@ internal/backend/
 
 - OpenAI 兼容接口读取流式响应的 `delta.reasoning_content` 和整包响应的 `message.reasoning_content`。缺失、空值或不支持的格式均不触发推理状态。
 - Anthropic 兼容接口识别 `thinking`、`thinking_delta` 和 `redacted_thinking`。隐藏块只提供状态，不读取其数据或签名作为文本。
-- Ollama 读取 `message.thinking`，Grok Build 识别 `thought` 事件。Codex 在当前轮次的 `reasoning` 项开始时即可通知界面，随后按可见内容更新预览。
+- Ollama 读取 `message.thinking`，Grok Build ACP 和 Antigravity 识别 ACP 的 `agent_thought_chunk` 事件。Codex 在当前轮次的 `reasoning` 项开始时即可通知界面，随后按可见内容更新预览。
 
 思考内容仅保留在本机的任务预览内存中，每个任务最多保留 256 KiB。它不进入 LMBP 的 `task.delta` 或审计日志。审计的 `ttft_ms` 仍从任务开始计至首段正文或工具调用。
 
 ## CLI 后端
 
-Codex、Grok Build、Antigravity 三个 CLI 后端共用以下执行约束：
+Codex、Grok Build ACP、Antigravity 三个 CLI 后端共用以下执行约束：
 
-- **并发与隔离**：单方案并发上限均为 `1`。每个任务使用独立的临时工作区，结束后清理。提示词经私有文件或 stdin 传入，环境变量按白名单传递。Grok Build 为每个任务启动单独的推理进程。Codex 和 Antigravity 可在同一方案内复用进程。
-- **消息与工具**：三个后端都支持调用配对应用提供的工具，并按 `tool_call_id` 关联历史结果。Codex 按模型目录、Antigravity 按 ACP 初始化时声明的能力提供内联图片输入。
+- **并发与隔离**：单方案并发上限均为 `1`。每个任务使用独立的临时工作区，结束后清理。提示词经私有文件或 stdin 传入，环境变量按白名单传递。这三个后端可在同一方案内复用空闲进程，每次任务新建会话。
+- **消息与工具**：三个后端都支持调用配对应用提供的工具，并按 `tool_call_id` 关联历史结果。Codex 按模型目录提供内联图片输入，Grok Build ACP 和 Antigravity 按 ACP 初始化时声明的能力提供内联图片输入。
 - **进程树清理**：Unix 下子进程自成进程组，回收前向整个进程组发信号（防止 PID 复用误杀）；Windows 下挂起启动后加入带 `KILL_ON_JOB_CLOSE` 的 Job Object。取消、超时、回调失败或检测到非法工具调用时都会终止整棵进程树。
 - **停止原因与错误映射**：`end_turn` → `stop`，`max_tokens` → `length`，`cancelled` → `CANCELLED`，其余归为上游错误；限流、配额耗尽、未登录分别映射为 `PROVIDER_RATE_LIMITED`、`QUOTA_EXHAUSTED`、`AUTH_REQUIRED`。
 
@@ -65,13 +66,12 @@ Codex、Grok Build、Antigravity 三个 CLI 后端共用以下执行约束：
 - 通过 `codex app-server` 执行，禁用 shell、应用、hooks、多代理、远程插件、网页搜索与 MCP，线程只读且不审批；来自 App Server 的反向请求一律拒绝。
 - 读取 `model/list` 的 `inputModalities`，仅为声明 `image` 的模型对外发布 `vision`。收到的图片写入私有工作区并以 `localImage` 传给 `turn/start`（拒绝远程图片 URL）。
 
-### Grok Build
+### Grok Build ACP
 
-- 推理采用无头模式（`--prompt-file … --output-format streaming-json`），单次单进程、无审批交互；ACP（`grok agent stdio --sandbox read-only`）仅用于读取模型目录。
-- 使用临时 `GROK_HOME` 并通过 `GROK_AUTH_PATH` 指向官方凭据文件（不复制凭据），关闭自动更新、hooks、记忆、计划、子代理与网页搜索，工具集清空（`--tools read_file --disallowed-tools read_file,search_tool,use_tool`）。
-- 事件流必须先出现空的 `available_commands.tools` 清单才接受后续输出，否则返回 `POLICY_DENIED`；出现 `tool_call` / `plan` 立即中止。
-- 携带客户端工具时通过 `--json-schema` 约束终态 `structuredOutput`，校验通过后转换为 LMBP `tool_calls` 交由客户端执行。
-- Token 用量：`prompt = input_tokens + cache_read_input_tokens + cache_creation_input_tokens`。
+- 冷启动时先让官方 `grok agent stdio` 独立完成认证和登录刷新。该进程只进行握手和认证，随后退出。只有带 `--sandbox read-only` 的 ACP 进程可创建会话和接收提示词。登录检查、模型发现和推理均使用 ACP。保留方案类型 `grok_build`，原有方案和 `grok login` 登录方式不变。
+- 使用独立 `GROK_HOME` 和私有代理定义，由官方进程通过 `GROK_AUTH_PATH` 访问已有登录。每个会话使用新目录，禁用记忆、外部集成和子代理。发送内容前必须收到当前会话的空工具清单。拒绝本机工具、权限请求和计划。
+- 通过 `session/new` 获取模型及可用思考强度，通过 `session/set_config_option` 选择模型和强度并确认回执。仅在协商支持图片时发送内联图片。通过 `session/prompt` 流式接收文本，客户端工具使用 `_meta.outputSchema`，仅校验成功的终态 `_meta.structuredOutput` 可产生调用。
+- 只有成功关闭会话后才能复用进程，空闲两分钟后回收。旧进程在创建会话时断开可重建一次，已发送的提示词不重放。
 
 ### Antigravity ACP
 
@@ -79,7 +79,8 @@ Codex、Grok Build、Antigravity 三个 CLI 后端共用以下执行约束：
 - 使用 `agy --gemini_dir=<临时目录> acp --stdio --agent avora-inference --sandbox --disable-telemetry`。初始化时检查 ACP v1、服务端标识和关闭会话的能力。模型目录、登录与健康检查均使用独立的短期会话，不提交提示词。
 - 同一方案最多保留一个空闲进程，两分钟后回收。每次任务用新的工作目录调用 `session/new`，从响应读取可用模型与思考强度变体。需要切换模型时先调用 `session/set_model`。仅当复用进程在新建会话时断开，才重新启动一次。已提交的 `session/prompt` 不重发。
 - 仅处理当前会话的输出。正文通过 `agent_message_chunk` 流式传递，思考预览仅限本机。图片使用 ACP 内联内容块，不取远端 URL。终态读取 `stopReason` 与 `usage`。任务取消时发送 `session/cancel`，无响应时结束进程树。只有成功关闭会话且清理工作区后才复用进程。
-- 客户端提供工具时，提示词携带输出结构。Avora 在成功结束后校验完整 JSON、工具名、调用要求与严格参数，才交给配对应用执行。不完整或不合规的提议不会下发。ACP 不提供原命令行的 `--json-schema` 强制解码。
+- 客户端提供工具时，Avora 按 `messageId` 拼接同一条消息的正文，仅在收到成功终态后处理最后一条消息。此前的草稿也计入整轮输出上限。客户端允许自动选择工具时，模型可用独立一行 `AVORA_TEXT` 标明纯正文，随后原样输出 SVG、代码或其他内容。正文中的工具示例只作文本展示。
+- 工具调用须以单个完整 JSON 对象返回，允许最外层的一对 JSON 代码围栏。Avora 校验回复结构、工具名、调用要求与严格参数后，再交给配对应用执行。指定工具或要求必须调用工具时，纯正文不满足请求。不拼接不同消息，不从说明文字中提取调用，不执行残缺的提议。
 - 代理只保留 `finish`，不加载个人 MCP、插件或规则。`finish` 可能先于正文到达。Avora 仅跟踪当前会话中无参数的 `finish` 及同一 `toolCallId` 的更新，仍等待 `session/prompt` 返回终态。Avora 不声明文件或终端权限，拒绝反向请求和其他本机工具调用。凭据由 AGY 管理，文件登录仅链接已有的 `antigravity-oauth-token`。隔离依赖官方实现，升级后应重新验证。
 
 ## Token 限制
@@ -91,7 +92,7 @@ Codex、Grok Build、Antigravity 三个 CLI 后端共用以下执行约束：
 | OpenAI 兼容 | `max_tokens` | 执行前估算预检 | 请求字段 |
 | Anthropic 兼容 | `max_tokens`（未配时默认发 `1024`） | 执行前估算预检 | 请求字段 |
 | Ollama | `options.num_predict` | `options.num_ctx` + 预检（未配时自动探测 `/api/show`） | `/api/chat`、`/api/show` |
-| Grok Build | 临时 `config.toml` 中 `max_completion_tokens` | 不支持 | 隔离配置文件 |
+| Grok Build ACP | 临时 `config.toml` 中 `max_completion_tokens` | 不支持 | 隔离配置文件 |
 | Codex / Antigravity | 不支持 | 不支持 | CLI 无对应控制参数 |
 
 - **上下文预检**：采用保守低估算法（ASCII 每 6 字节、非 ASCII 每 2 字符计 1 token，不计图音），加上 `min(请求 max_tokens, 方案最大输出)` 预留量；超限返回不可重试的 `BAD_REQUEST`（`CONTEXT_BUDGET_EXCEEDED`）。

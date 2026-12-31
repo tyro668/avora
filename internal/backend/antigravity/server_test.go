@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tyro668/avora/internal/backend/acp"
 	"github.com/tyro668/avora/internal/backend/clitest"
 	"github.com/tyro668/avora/internal/backend/jsonrpc"
 )
@@ -58,7 +59,7 @@ func fakeACP(args []string) {
 			ClientCapabilities      map[string]any
 			SessionID, Cwd, ModelID string
 			MCPServers              []any
-			Prompt                  []block
+			Prompt                  []acp.Block
 		}
 		if json.Unmarshal(req.Params, &p) != nil {
 			return

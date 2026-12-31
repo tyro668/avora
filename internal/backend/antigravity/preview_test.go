@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tyro668/avora/internal/backend"
+	"github.com/tyro668/avora/internal/backend/acp"
 	"github.com/tyro668/avora/internal/lmbp"
 )
 
@@ -72,7 +73,7 @@ func TestWarmServerFreshSession(t *testing.T) {
 	if !slices.Equal(phases, []backend.ConnectionPhase{backend.Connecting, backend.Processing, backend.Connecting, backend.Processing}) {
 		t.Fatal(phases)
 	}
-	processDir := a.idle.server.proc.Cmd.Dir
+	processDir := a.Idle().Process().Cmd.Dir
 	a.Close()
 	if _, err := os.Stat(processDir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("worker survived Close")
@@ -88,7 +89,7 @@ func TestStaleProcessOnlyRetriesBeforePrompt(t *testing.T) {
 	if _, err := a.Execute(ctx, request("inspect-session exit-after-close"), out); err != nil {
 		t.Fatal(err)
 	}
-	a.idle.server.proc.Kill()
+	a.Idle().Process().Kill()
 	phases = nil
 	if _, err := a.Execute(ctx, request("hello"), out); err != nil {
 		t.Fatal(err)
@@ -97,7 +98,7 @@ func TestStaleProcessOnlyRetriesBeforePrompt(t *testing.T) {
 		t.Fatal(phases)
 	}
 	phases = nil
-	if _, err := a.Execute(ctx, request("wrong-id"), out); err == nil || a.idle != nil || slices.Contains(phases, backend.Retrying) {
+	if _, err := a.Execute(ctx, request("wrong-id"), out); err == nil || a.Idle() != nil || slices.Contains(phases, backend.Retrying) {
 		t.Fatalf("invalid response: %v %v", err, phases)
 	}
 }
@@ -107,7 +108,7 @@ func TestPromptCancellation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_, err := a.Execute(ctx, request("cancel-me"), &backend.Emitter{Emit: func(lmbp.TaskDelta) error { cancel(); return nil }})
-	if !errors.Is(err, context.Canceled) || a.idle != nil {
+	if !errors.Is(err, context.Canceled) || a.Idle() != nil {
 		t.Fatalf("cancel: %v", err)
 	}
 	home, _ := a.userHomeDir()
@@ -120,7 +121,7 @@ func TestRPCFailures(t *testing.T) {
 	a := fixture(t).(*Adapter)
 	for prompt, want := range map[string]string{"quota": "QUOTA_EXHAUSTED", "rate-limited": "PROVIDER_RATE_LIMITED", "wrong-id": "PROTOCOL_MISMATCH"} {
 		_, err := a.Execute(context.Background(), request(prompt), &backend.Emitter{Emit: func(lmbp.TaskDelta) error { t.Fatal("unexpected output"); return nil }})
-		if err == nil || err.Error() != want || a.idle != nil {
+		if err == nil || err.Error() != want || a.Idle() != nil {
 			t.Fatalf("%v: %v", prompt, err)
 		}
 	}
@@ -142,7 +143,7 @@ func TestInlineImages(t *testing.T) {
 	}
 	for _, url := range []string{"data:image/png;base64,%%%", "data:text/html;base64,YQ==", "https://example.com/test.png"} {
 		parts[1].ImageURL.URL = url
-		if _, _, err := makePrompt(msg.Messages, nil); err == nil {
+		if _, _, err := acp.MakePrompt(msg.Messages, (*backend.ClientTools)(nil).Prompt); err == nil {
 			t.Fatalf("accepted %q", url)
 		}
 	}
@@ -158,7 +159,7 @@ func TestACPRefusesLocalRequests(t *testing.T) {
 				return nil
 			}})
 			body := backend.ErrorBody(err)
-			if body == nil || body.Code != lmbp.ErrForbidden || body.Message != "POLICY_DENIED: "+peerRequestBlocked.Text() || a.idle != nil {
+			if body == nil || body.Code != lmbp.ErrForbidden || body.Message != "POLICY_DENIED: "+acp.PeerRequestBlocked.Text() || a.Idle() != nil {
 				t.Fatalf("permission request: %+v", body)
 			}
 		})

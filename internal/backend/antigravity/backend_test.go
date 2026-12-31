@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tyro668/avora/internal/backend"
+	"github.com/tyro668/avora/internal/backend/acp"
 	"github.com/tyro668/avora/internal/lmbp"
 )
 
@@ -154,7 +155,7 @@ func TestCatalogSelectsXHighAndRequiresImageNegotiation(t *testing.T) {
 	if len(models[0].InputModalities) > 0 {
 		t.Fatal("advertised unsupported images")
 	}
-	l := lease{server: &server{}, catalog: models}
+	l := lease{Lease: &acp.Lease{Server: &acp.Server{}}, catalog: models}
 	if _, err := l.run(context.Background(), "neon-high", "", nil, &turn{imageBytes: 4}); err != backend.Failure("CAPABILITY_UNSUPPORTED") {
 		t.Fatal(err)
 	}

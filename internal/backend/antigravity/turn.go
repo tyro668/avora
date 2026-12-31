@@ -1,78 +1,20 @@
 package antigravity
 
 import (
-	"bytes"
-	"encoding/base64"
 	"encoding/json"
-	"fmt"
-	"io"
-	"slices"
-	"strings"
 
 	"github.com/tyro668/avora/internal/backend"
-	"github.com/tyro668/avora/internal/backend/httpapi"
+	"github.com/tyro668/avora/internal/backend/acp"
 	"github.com/tyro668/avora/internal/i18n"
 	"github.com/tyro668/avora/internal/lmbp"
 )
-
-type block struct {
-	Type string `json:"type"`
-	Text string `json:"text,omitempty"`
-	Data string `json:"data,omitempty"`
-	MIME string `json:"mimeType,omitempty"`
-}
-
-func makePrompt(messages []lmbp.Message, tools *backend.ClientTools) ([]block, int, error) {
-	transcript := slices.Clone(messages)
-	blocks := []block{{Type: "text"}}
-	total, encoded := int64(0), 0
-	for i := range transcript {
-		content := &transcript[i].Content
-		content.Parts = slices.Clone(content.Parts)
-		for j, p := range content.Parts {
-			if p.ImageURL == nil {
-				continue
-			}
-			if !strings.HasPrefix(p.ImageURL.URL, "data:") {
-				return nil, 0, backend.Failure("CAPABILITY_UNSUPPORTED")
-			}
-			mime, data, ok := httpapi.ParseDataURI(p.ImageURL.URL)
-			if !ok || !strings.HasPrefix(mime, "image/") || data == "" || strings.ContainsAny(data, "\r\n") {
-				return nil, 0, backend.Failure("BAD_REQUEST")
-			}
-			if len(data) > base64.StdEncoding.EncodedLen(lmbp.MaxBlobBytes) {
-				return nil, 0, backend.Failure("PAYLOAD_TOO_LARGE")
-			}
-			n, err := io.Copy(io.Discard, base64.NewDecoder(base64.StdEncoding, strings.NewReader(data)))
-			if err != nil || n == 0 {
-				return nil, 0, backend.Failure("BAD_REQUEST")
-			}
-			total += n
-			encoded += len(data)
-			if n > lmbp.MaxBlobBytes || total > lmbp.MaxTaskBlobBytes {
-				return nil, 0, backend.Failure("PAYLOAD_TOO_LARGE")
-			}
-			content.Parts[j] = lmbp.ContentPart{Type: "text", Text: fmt.Sprintf("[Image %d]", len(blocks))}
-			blocks = append(blocks, block{Type: "image", MIME: mime, Data: data})
-		}
-	}
-	text, err := tools.Prompt(transcript)
-	if err != nil {
-		return nil, 0, err
-	}
-	if tools != nil {
-		text += "\n\n" + `{"output_schema":` + tools.ResponseSchema() + "}"
-	}
-	blocks[0].Text = text
-	return blocks, encoded, nil
-}
 
 type turn struct {
 	id           string
 	tools        *backend.ClientTools
 	out          *backend.Emitter
 	imageBytes   int
-	draft        bytes.Buffer
+	draft        responseDraft
 	hasText      bool
 	finishCallID string
 }
@@ -84,6 +26,7 @@ type promptResult struct {
 
 type sessionUpdate struct {
 	SessionUpdate string
+	MessageID     string
 	Content       json.RawMessage
 	ToolCallID    string
 	Name          string
@@ -148,7 +91,7 @@ func (t *turn) update(raw json.RawMessage) error {
 		if t == nil {
 			return nil
 		}
-		var content block
+		var content acp.Block
 		if json.Unmarshal(u.Content, &content) != nil || content.Type != "text" {
 			return backend.Failure("PROTOCOL_MISMATCH")
 		}
@@ -160,11 +103,7 @@ func (t *turn) update(raw json.RawMessage) error {
 			t.hasText = t.hasText || content.Text != ""
 			return t.out.Text(content.Text)
 		}
-		if t.draft.Len()+len(content.Text) > backend.MaxOutputBytes {
-			return backend.Failure("OUTPUT_LIMIT_EXCEEDED")
-		}
-		t.draft.WriteString(content.Text)
-		t.out.PreviewRaw(content.Text)
+		return t.draft.append(u.MessageID, content.Text, t.out)
 	case "tool_call", "tool_call_update":
 		if !t.observeFinish(u) {
 			return backend.Failure("POLICY_DENIED: " + localToolBlocked.Text())
@@ -191,5 +130,5 @@ func (t *turn) finish(r promptResult) (*lmbp.TaskDone, error) {
 	if err != nil || t.tools == nil {
 		return done, err
 	}
-	return t.tools.FinishJSON("Antigravity", t.draft.Bytes(), done, t.out)
+	return t.draft.finish(t.tools, done, t.out)
 }

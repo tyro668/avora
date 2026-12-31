@@ -90,8 +90,14 @@ type LoginChecker interface {
 // LoginFromModels derives the sign-in state from a model listing, which
 // every supported CLI refuses with AUTH_REQUIRED when signed out.
 func LoginFromModels(ctx context.Context, d Definition, models func(context.Context) ([]string, error)) LoginStatus {
+	_, err := models(ctx)
+	return LoginResult(d, err)
+}
+
+// LoginResult maps the result of a noninteractive authentication check.
+func LoginResult(d Definition, err error) LoginStatus {
 	s := LoginStatus{State: "ready", Command: d.LoginCommand}
-	if _, err := models(ctx); err != nil {
+	if err != nil {
 		s.State, s.Detail = "unknown", err.Error()
 		if strings.HasPrefix(err.Error(), "AUTH_REQUIRED") {
 			s.State = "required"

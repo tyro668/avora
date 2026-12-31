@@ -77,6 +77,15 @@ func SelectClientTools(r lmbp.TaskRun, argumentFormat ToolArgumentFormat) (*Clie
 // Prompt preserves message roles and call IDs when tools are offered. With
 // no tools (including tool_choice=none), it uses the usual CLI text format.
 func (t *ClientTools) Prompt(messages []lmbp.Message) (string, error) {
+	return t.PromptWithInstructions(messages, ClientToolInstructions)
+}
+
+// RequiresCall covers both tool_choice=required and a named function.
+func (t *ClientTools) RequiresCall() bool { return t != nil && t.required }
+
+// PromptWithInstructions uses the same allowed functions and history for
+// agents that need their own output framing instructions.
+func (t *ClientTools) PromptWithInstructions(messages []lmbp.Message, instructions string) (string, error) {
 	if t == nil {
 		return TextInput(messages), nil
 	}
@@ -87,7 +96,7 @@ func (t *ClientTools) Prompt(messages []lmbp.Message) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("encode client tool prompt: %w", err)
 	}
-	return ClientToolInstructions + "\n\n" + string(data), nil
+	return instructions + "\n\n" + string(data), nil
 }
 
 // ResponseSchema constrains the vendor's terminal answer to client functions.
@@ -199,8 +208,14 @@ func validateStrictArguments(parameters, args json.RawMessage) error {
 // FinishJSON validates the entire text response for agents without native
 // constrained decoding. Never extract proposals from free-form or partial text.
 func (t *ClientTools) FinishJSON(vendor string, result json.RawMessage, done *lmbp.TaskDone, out *Emitter) (*lmbp.TaskDone, error) {
-	if done.FinishReason != "length" && (!json.Valid(result) || validateStrictArguments(json.RawMessage(t.ResponseSchema()), result) != nil) {
-		return nil, Failure("PROTOCOL_MISMATCH: missing or invalid " + vendor + " structured tool response")
+	if done.FinishReason == "length" {
+		return done, nil
+	}
+	if !json.Valid(result) {
+		return nil, invalidToolJSON
+	}
+	if validateStrictArguments(json.RawMessage(t.ResponseSchema()), result) != nil {
+		return nil, InvalidToolResponse
 	}
 	return t.Finish(vendor, result, done, out)
 }

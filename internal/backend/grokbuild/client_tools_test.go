@@ -22,7 +22,7 @@ func sheetTool() lmbp.Tool {
 }
 
 // TestMain invokes this in the child process, across the same CLI boundary as Grok.
-func playClientTools(data []byte, schema, model string) {
+func playClientTools(x wire, data []byte, schema string) {
 	var input struct {
 		Tools    []lmbp.FunctionDef `json:"client_tools"`
 		Messages []lmbp.Message     `json:"messages"`
@@ -33,8 +33,8 @@ func playClientTools(data []byte, schema, model string) {
 		!json.Valid([]byte(schema)) || !strings.Contains(schema, `"enum":["read_sheet"]`) {
 		os.Exit(50)
 	}
-	fmt.Println(`{"type":"available_commands","tools":[]}`)
-	fmt.Println(`{"type":"text","data":"unvalidated raw provider output"}`)
+	x.update(os.Stdout, "agent_thought_chunk", "preview")
+	x.Text(os.Stdout, "unvalidated raw provider output")
 	var result string
 	last := input.Messages[len(input.Messages)-1]
 	switch last.Role {
@@ -53,10 +53,14 @@ func playClientTools(data []byte, schema, model string) {
 	default:
 		os.Exit(53)
 	}
-	fmt.Printf("{\"type\":\"end\",\"stopReason\":\"end_turn\",\"usage\":{\"input_tokens\":13,\"output_tokens\":5},\"structuredOutput\":%s}\n", result)
-	if model == "exit-after-output" {
+	if strings.Contains(string(data), "exit-before-reply") {
 		os.Exit(55)
 	}
+	meta := map[string]any{"structuredOutput": json.RawMessage(result), "usage": map[string]int{"inputTokens": 13, "outputTokens": 5}}
+	if strings.Contains(string(data), "invalid-schema") {
+		meta["structuredOutputError"] = "invalid"
+	}
+	x.result(os.Stdout, "end_turn", meta)
 }
 
 func TestClientToolsAcrossTurns(t *testing.T) {
@@ -95,7 +99,7 @@ func TestClientToolsAcrossTurns(t *testing.T) {
 		t.Fatalf("continuation: %+v %q %+v %v", done, text.String(), calls, err)
 	}
 
-	run.Model = "exit-after-output"
+	run.Messages[0].Content = lmbp.Text("exit-before-reply")
 	run.Messages = run.Messages[:1]
 	text.Reset()
 	if _, err = a.Execute(ctx, run, out); err == nil || len(calls) != 0 || text.Len() != 0 {

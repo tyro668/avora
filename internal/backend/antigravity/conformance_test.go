@@ -2,12 +2,14 @@ package antigravity
 
 import (
 	"encoding/json"
-	"github.com/tyro668/avora/internal/backend"
-	"github.com/tyro668/avora/internal/backend/cliruntime"
-	"github.com/tyro668/avora/internal/backend/clitest"
 	"io"
 	"runtime"
 	"testing"
+
+	"github.com/tyro668/avora/internal/backend"
+	"github.com/tyro668/avora/internal/backend/acp"
+	"github.com/tyro668/avora/internal/backend/cliruntime"
+	"github.com/tyro668/avora/internal/backend/clitest"
 )
 
 type wire struct {
@@ -18,7 +20,7 @@ type wire struct {
 func (wire) Manifest(io.Writer) {}
 func (wire) Exposed(io.Writer)  {}
 func (x wire) update(w io.Writer, kind, text string) {
-	_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": x.session, "update": map[string]any{"sessionUpdate": kind, "content": block{Type: "text", Text: text}}}})
+	_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": x.session, "update": map[string]any{"sessionUpdate": kind, "content": acp.Block{Type: "text", Text: text}}}})
 }
 func (x wire) Text(w io.Writer, s string) { x.update(w, "agent_message_chunk", s) }
 func (x wire) End(w io.Writer, stop string, in, out int) {

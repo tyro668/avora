@@ -82,12 +82,13 @@ paired: connection b_816403ff4440 (Acme Chat)
 $ avora status
 ```
 
-### 配置 Grok Build 与 Antigravity ACP
+### 配置 Grok Build ACP 与 Antigravity ACP
 
 需先在运行 Avora 的同一系统用户下登录官方 CLI（`grok login` 或 `agy`），Avora 不接收这两类方案的 API Key：
 
 ```sh
-# 检查 Grok 模型和 Antigravity ACP 支持
+# 检查两个客户端的 ACP 支持和 Grok 模型目录
+grok agent stdio --help
 grok --no-auto-update models
 agy acp --help
 

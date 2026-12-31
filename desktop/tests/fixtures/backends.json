@@ -35,8 +35,8 @@
   },
   {
     "type": "grok_build",
-    "name": "Grok Build",
-    "label": "Grok Build（CLI）",
+    "name": "Grok Build ACP",
+    "label": "Grok Build ACP",
     "short": "grok",
     "aliases": [],
     "executable": "grok",

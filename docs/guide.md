@@ -42,7 +42,7 @@
 | 服务 | 必填项 | 使用说明 |
 |---|---|---|
 | ChatGPT 订阅 | Codex CLI 路径（默认 `codex`）、模型 | 安装 Codex CLI 后，点击「连接订阅」并在浏览器中登录 ChatGPT。模型支持图片时，可在已配对应用中上传截图或图片 |
-| Grok Build（CLI） | CLI 路径（默认 `grok`）、模型 | 先在终端运行 `grok login`，再点「获取模型」。支持客户端工具调用（需 CLI 支持 `--json-schema`） |
+| Grok Build ACP | CLI 路径（默认 `grok`）、模型 | 先在终端运行 `grok login`，再点「获取模型」。需支持 `grok agent stdio`，可发送内联图片和调用客户端工具 |
 | Antigravity ACP | 可执行文件路径（默认 `agy`）、模型 | 先在终端运行 `agy` 登录，再点「获取模型」。需支持 `agy acp` 和 `session/close`。已有方案自动升级，保留模型与授权。 |
 | OpenAI 兼容协议 | API 地址、API 密钥、模型 | 适用于 OpenAI、DeepSeek、通义千问等兼容接口 |
 | Anthropic 兼容协议 | API 地址、API 密钥、模型 | 适用于 Anthropic 及其兼容接口 |
@@ -50,9 +50,9 @@
 
 **配置要点：**
 - **方案名称**：新建时留空；首次选定或确认模型 ID 时自动填入模型名（重名自动加 `_2`、`_3`），之后切换模型不会覆盖，可随时手动修改。
-- **高级选项**：思考强度默认不覆盖模型设置，订阅模型的可选档位来自 CLI 模型目录（Antigravity 切换档位会联动模型变体）。仅展示当前后端真正可执行的限制项，详见 [类型描述](backend-architecture.md#类型描述) 与 [Token 限制](backend-architecture.md#token-限制)。例如 Grok Build 只提供「最大输出 Token」，留空表示使用厂商默认；不支持的限制项会在界面中直接说明。
+- **高级选项**：思考强度默认不覆盖模型设置，订阅模型的可选档位来自 CLI 模型目录（Antigravity 切换档位会联动模型变体）。仅展示当前后端真正可执行的限制项，详见 [类型描述](backend-architecture.md#类型描述) 与 [Token 限制](backend-architecture.md#token-限制)。例如 Grok Build ACP 只提供「最大输出 Token」，留空表示使用厂商默认；不支持的限制项会在界面中直接说明。
 
-  ![Grok Build 方案的高级选项](images/guide/18-advanced-limits.png)
+  ![Grok Build ACP 方案的高级选项](images/guide/18-advanced-limits.png)
 - **CLI 边界**：对话中途切到 CLI 方案可继续引用历史工具结果；需要发起新工具调用时需选用支持工具的方案。详见 [CLI 后端](backend-architecture.md#cli-后端)。
 
 ### 示例：配置 OpenAI 兼容方案

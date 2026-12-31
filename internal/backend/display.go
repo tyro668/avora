@@ -13,8 +13,6 @@ func (d Definition) Display(locale string) Definition {
 		switch d.Type {
 		case "codex_app_server":
 			d.Label = "ChatGPT 订阅"
-		case "grok_build":
-			d.Label = "Grok Build（CLI）"
 		case "openai_compatible":
 			d.Name, d.Label = "OpenAI 兼容", "OpenAI 兼容协议"
 		case "anthropic_compatible":

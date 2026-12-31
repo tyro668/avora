@@ -110,3 +110,30 @@ func TestResponseSchemaIsSingleLineForWindowsCmd(t *testing.T) {
 		}
 	}
 }
+
+func TestToolFormatErrorsAreDistinctAndPrivate(t *testing.T) {
+	tools, err := SelectClientTools(lmbp.TaskRun{Tools: []lmbp.Tool{testSheetFunction()}}, ObjectToolArguments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, locale := range []string{"zh", "en"} {
+		t.Run(locale, func(t *testing.T) {
+			t.Setenv("AVORA_LANG", locale)
+			seen := map[string]bool{}
+			for data, want := range map[string]Failure{
+				`{"text":"private-value","tool_calls":[`:     invalidToolJSON,
+				`{"text":"private-value","tool_calls":null}`: InvalidToolResponse,
+			} {
+				_, err := tools.FinishJSON("test", json.RawMessage(data), &lmbp.TaskDone{FinishReason: "stop"}, nil)
+				if err != want {
+					t.Fatalf("wrong error %v", err)
+				}
+				e := ErrorBody(err)
+				if e.Code != lmbp.ErrUpstream || !strings.HasPrefix(e.Message, "PROTOCOL_MISMATCH:") || strings.Contains(e.Message, "private-value") || seen[e.Message] {
+					t.Fatalf("unsafe or ambiguous error: %+v", e)
+				}
+				seen[e.Message] = true
+			}
+		})
+	}
+}

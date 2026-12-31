@@ -67,8 +67,8 @@ type acpModel struct {
 }
 
 type session struct {
-	ID     string `json:"sessionId"`
-	Models struct {
+	SessionID string `json:"sessionId"`
+	Models    struct {
 		Current   string     `json:"currentModelId"`
 		Available []acpModel `json:"availableModels"`
 	} `json:"models"`
@@ -77,11 +77,11 @@ type session struct {
 // Discovery uses a short-lived server. Health checks never borrow a busy
 // task's process or leave an unowned process behind.
 func (a *Adapter) Catalog(ctx context.Context) ([]backend.ModelInfo, error) {
-	s, err := a.open(ctx, nil)
+	s, err := a.open(ctx, nil, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer s.release(false)
+	defer s.Release()
 	return s.catalog, nil
 }
 

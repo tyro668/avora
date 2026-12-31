@@ -3,17 +3,20 @@ package native
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
+
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 )
 
-// The test binary doubles as a signed-out Grok CLI.
+// The test binary doubles as a signed-out Grok ACP server.
 func TestMain(m *testing.M) {
-	if len(os.Args) > 2 && os.Args[1] == "--no-auto-update" && slices.Contains(os.Args, "models") {
-		fmt.Println("You are not authenticated. Run grok login.")
+	if len(os.Args) > 2 && os.Args[1] == "--no-auto-update" && slices.Contains(os.Args, "stdio") {
+		var req struct{ ID int }
+		if json.NewDecoder(os.Stdin).Decode(&req) == nil {
+			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": json.RawMessage(`{"protocolVersion":1,"_meta":{"grokShell":false},"agentCapabilities":{"sessionCapabilities":{"close":{}}}}`)})
+		}
 		os.Exit(0)
 	}
 	os.Exit(m.Run())

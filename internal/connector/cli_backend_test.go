@@ -76,7 +76,7 @@ func TestCLIConfigurationRoundTrip(t *testing.T) {
 			}
 			for _, r := range []lmbp.TaskRun{{MaxTokens: 1}, {Messages: []lmbp.Message{{Role: "user", Content: lmbp.Content{Parts: []lmbp.ContentPart{{Type: "image_url", ImageURL: &lmbp.ImageURL{URL: "data:image/png;base64,eA=="}}}}}}}} {
 				fail := checkCaps(a, r)
-				if typ == "antigravity_acp" && len(r.Messages) > 0 {
+				if len(r.Messages) > 0 {
 					if fail != nil {
 						t.Fatalf("inline image rejected before ACP negotiation: %+v", fail)
 					}

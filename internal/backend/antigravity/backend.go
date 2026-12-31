@@ -6,9 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sync"
 
 	"github.com/tyro668/avora/internal/backend"
+	"github.com/tyro668/avora/internal/backend/acp"
 	"github.com/tyro668/avora/internal/backend/cliruntime"
 	"github.com/tyro668/avora/internal/i18n"
 	"github.com/tyro668/avora/internal/lmbp"
@@ -30,16 +30,14 @@ plugins: []
 `
 
 var agentInstructions = i18n.Message{
-	ZH: "根据给出的对话，用用户的语言回答。如果提供了 output_schema，只返回符合该结构的 JSON 对象，不要用 Markdown 代码块。工具由调用方执行。",
-	EN: "Answer the supplied conversation in the user's language. When output_schema is provided, return only the matching JSON object without Markdown fences. The calling application executes its own tools.",
+	ZH: "根据给出的对话，用用户的语言回答。遵守调用方指定的回复格式。工具由调用方执行。",
+	EN: "Answer the supplied conversation in the user's language. Follow the calling application’s response format. The calling application executes its own tools.",
 }
 
 type Adapter struct {
 	config      backend.Config
 	userHomeDir func() (string, error)
-	mu          sync.Mutex
-	idle        *idleServer
-	closed      bool
+	acp.Pool
 }
 
 func Definition() backend.Definition {
@@ -119,31 +117,29 @@ func (a *Adapter) Execute(ctx context.Context, r lmbp.TaskRun, out *backend.Emit
 	if err != nil {
 		return nil, err
 	}
-	prompt, imageBytes, err := makePrompt(r.Messages, tools)
+	prompt, imageBytes, err := acp.MakePrompt(r.Messages, func(messages []lmbp.Message) (string, error) { return responsePrompt(messages, tools) })
 	if err != nil {
 		return nil, err
 	}
-	l, err := a.acquire(ctx, out.Connection)
+	l, err := a.open(ctx, &a.Pool, out.Connection)
 	if err != nil {
 		return nil, err
 	}
 	t := turn{id: l.ID, tools: tools, out: out, imageBytes: imageBytes}
 	done, err := l.run(ctx, r.Model, Definition().Effort(a.config.ReasoningEffort), prompt, &t)
 	if err != nil || ctx.Err() != nil {
-		l.discard()
+		l.Discard()
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		return nil, err
 	}
-	if l.release(true) {
-		a.park(l.server)
-	}
+	l.Release()
 	return done, nil
 }
 
-func (l *lease) run(ctx context.Context, model, effort string, prompt []block, t *turn) (*lmbp.TaskDone, error) {
-	if !slices.Contains(backend.ModelIDs(l.catalog), model) || (t.imageBytes > 0 && !l.images) {
+func (l *lease) run(ctx context.Context, model, effort string, prompt []acp.Block, t *turn) (*lmbp.TaskDone, error) {
+	if !slices.Contains(backend.ModelIDs(l.catalog), model) || (t.imageBytes > 0 && !l.Images) {
 		return nil, backend.Failure("CAPABILITY_UNSUPPORTED")
 	}
 	selected, err := backend.ResolveEffort(l.catalog, model, effort)
@@ -152,7 +148,7 @@ func (l *lease) run(ctx context.Context, model, effort string, prompt []block, t
 	}
 	if selected != l.Models.Current {
 		params := map[string]string{"sessionId": l.ID, "modelId": selected}
-		if err := l.call(ctx, "session/set_model", params, &struct{}{}, nil); err != nil {
+		if err := l.Call(ctx, "session/set_model", params, &struct{}{}); err != nil {
 			return nil, err
 		}
 	}
@@ -160,7 +156,9 @@ func (l *lease) run(ctx context.Context, model, effort string, prompt []block, t
 		t.out.Connection(backend.Processing)
 	}
 	var result promptResult
-	err = l.call(ctx, "session/prompt", map[string]any{"sessionId": l.ID, "prompt": prompt}, &result, t)
+	l.Notify = t.notify
+	err = l.Prompt(ctx, l.ID, prompt, t.imageBytes, nil, &result)
+	l.Notify = (*turn)(nil).notify
 	if err != nil {
 		return nil, err
 	}

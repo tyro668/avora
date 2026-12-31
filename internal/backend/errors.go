@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/tyro668/avora/internal/i18n"
 	"github.com/tyro668/avora/internal/lmbp"
 )
 
@@ -12,6 +13,23 @@ import (
 type Failure string
 
 func (e Failure) Error() string { return string(e) }
+
+// Classify tool response failures without including model text or arguments.
+const (
+	invalidToolJSON     Failure = "PROTOCOL_MISMATCH: INVALID_TOOL_JSON"
+	InvalidToolResponse Failure = "PROTOCOL_MISMATCH: INVALID_TOOL_RESPONSE"
+)
+
+var toolFormatHints = map[Failure]i18n.Message{
+	invalidToolJSON: {
+		ZH: "模型的工具回复不是完整有效的 JSON，未下发工具调用。",
+		EN: "The model did not return a complete, valid JSON response. No tool calls were forwarded.",
+	},
+	InvalidToolResponse: {
+		ZH: "模型回复不符合客户端要求的工具格式或调用条件，未下发工具调用。",
+		EN: "The model response did not match the client’s tool schema or tool choice. No tool calls were forwarded.",
+	},
+}
 
 // HTTPFailure carries only the numeric HTTP status, never a URL, response
 // body or header. Its public classification still goes through ErrorBody.
@@ -67,7 +85,9 @@ func ErrorBody(err error) *lmbp.ErrorBody {
 		}
 	}
 	msg := class + ": local model request failed"
-	if strings.HasPrefix(string(known), "PROTOCOL_MISMATCH:") && strings.Contains(string(known), "structured tool response") {
+	if hint, ok := toolFormatHints[known]; ok {
+		msg = "PROTOCOL_MISMATCH: " + hint.Text()
+	} else if strings.HasPrefix(string(known), "PROTOCOL_MISMATCH:") && strings.Contains(string(known), "structured tool response") {
 		msg = "PROTOCOL_MISMATCH: missing or invalid structured tool response"
 	}
 	return &lmbp.ErrorBody{Code: lmbp.ErrUpstream, Message: msg, Retryable: retry}

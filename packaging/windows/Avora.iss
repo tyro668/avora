@@ -118,7 +118,7 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Hive, Other: HKEY;
+  Hive, Other: Integer;
   Scope, TargetDir, Registered, AppPath, Location, PrevVersion, Version: String;
   I: Integer;
 begin

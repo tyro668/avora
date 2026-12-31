@@ -35,9 +35,9 @@ func macRelease(t *testing.T) (identity, rule, []byte, string) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	must(t, err)
 	r := example()
-	r.Product, r.Distribution, r.InstallMode, r.Platform = "desktop", "adhoc", "adhoc", "macos-universal"
+	r.Product, r.Distribution, r.InstallMode, r.Platform = "desktop", "adhoc", "adhoc", "macos-arm64"
 	r.Build = "56"
-	r.Target = r.Tag + "/Avora-" + r.Version + "-macos-universal.zip"
+	r.Target = r.Tag + "/Avora-" + r.Version + "-macos-arm64.zip"
 	r.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, b.Bytes()))
 	return identity{"2.9.0", r.Product, r.Platform, r.Distribution, "55"}, r, b.Bytes(), base64.StdEncoding.EncodeToString(pub)
 }
@@ -128,6 +128,17 @@ func TestMacModes(t *testing.T) {
 	r.InstallMode = "sparkle"
 	if r.allowed(i) {
 		t.Fatal("installer fallback")
+	}
+	r.InstallMode = "adhoc"
+	otherArch := i
+	otherArch.platform = "macos-x64"
+	if r.allowed(otherArch) {
+		t.Fatal("cross-architecture macOS update accepted")
+	}
+	r.Platform = "macos-x64"
+	r.Target = r.Tag + "/Avora-" + r.Version + "-macos-x64.zip"
+	if !r.allowed(otherArch) {
+		t.Fatal("valid macos-x64 upgrade denied")
 	}
 }
 

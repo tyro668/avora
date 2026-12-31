@@ -15,6 +15,7 @@ from xml.etree import ElementTree as ET
 
 
 MAC_DISTRIBUTIONS = ('sparkle', 'adhoc')
+MAC_PLATFORMS = ('macos-arm64', 'macos-x64')
 
 
 def require(ok, message):
@@ -82,10 +83,10 @@ def route(info, spec, previous):
         rule['product'] = 'cli'
     elif scope in MAC_DISTRIBUTIONS:
         keys.add('edSignature')
-        require(platform == 'macos-universal', 'unknown install')
+        require(platform in MAC_PLATFORMS, 'unknown install')
         require(str(int(info['build'])) == info['build'] and previous['macBuild'] < int(info['build']) < 2**32,
                 'non-increasing macOS build')
-        name = f'Avora-{v}-macos-universal.zip'
+        name = f'Avora-{v}-{platform}.zip'
         rule.update(build=info['build'], edSignature=zip_signature(spec))
     else:
         require(scope in ('inno-user', 'inno-machine', 'portable') and platform == 'windows-x64', 'unknown install')

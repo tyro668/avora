@@ -63,7 +63,12 @@ func local(dist string) identity {
 	platform := runtime.GOOS + "-" + runtime.GOARCH
 	if product == "desktop" {
 		if runtime.GOOS == "darwin" {
-			platform = "macos-universal"
+			switch runtime.GOARCH {
+			case "arm64":
+				platform = "macos-arm64"
+			case "amd64":
+				platform = "macos-x64"
+			}
 		} else if runtime.GOOS == "windows" && runtime.GOARCH == "amd64" {
 			platform = "windows-x64"
 		}
@@ -124,7 +129,7 @@ func (r rule) allowed(i identity) bool {
 		name = fmt.Sprintf("avora-cli-%s-%s.%s", r.Version, r.Platform, ext)
 		mode = "user-cli"
 	case "sparkle", "adhoc":
-		if r.Product != "desktop" || r.Platform != "macos-universal" {
+		if r.Product != "desktop" || (r.Platform != "macos-arm64" && r.Platform != "macos-x64") {
 			return false
 		}
 		n, e := strconv.ParseUint(r.Build, 10, 32)
@@ -134,7 +139,7 @@ func (r rule) allowed(i identity) bool {
 			strconv.FormatUint(n, 10) != r.Build || base64.StdEncoding.EncodeToString(sig) != r.Signature {
 			return false
 		}
-		name = "Avora-" + r.Version + "-macos-universal.zip"
+		name = "Avora-" + r.Version + "-" + r.Platform + ".zip"
 		mode = r.Distribution
 	case "portable", "inno-user", "inno-machine":
 		if r.Product != "desktop" || r.Platform != "windows-x64" {

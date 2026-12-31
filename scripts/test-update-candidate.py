@@ -18,7 +18,7 @@ class Preflight(unittest.TestCase):
 
     def test_evidence(self):
         names = c.files('2.9.0')
-        self.assertEqual(len(names), 10)
+        self.assertEqual(len(names), 12)
         data = ''.join('a' * 64 + '  ' + name + '\n' for name in names).encode()
         self.assertEqual(set(c.digest_table(data, '2.9.0')), names)
         for altered in (data+data, data.replace(b'2.9.0', b'2.9.1'), data[:-80], b''):

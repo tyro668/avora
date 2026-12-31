@@ -36,7 +36,7 @@ def version(tag):
 
 
 def files(v):
-    return {f'Avora-{v}-macos-universal.{ext}' for ext in ('dmg', 'zip')} | {
+    return {f'Avora-{v}-macos-{arch}.{ext}' for arch in ('arm64', 'x64') for ext in ('dmg', 'zip')} | {
         f'Avora-{v}-windows-x64{ext}' for ext in ('-setup.exe', '.zip')} | {
         f'avora-cli-{v}-{system}-{cpu}.' + ('zip' if system == 'windows' else 'tar.gz')
         for cpu in ('amd64', 'arm64') for system in ('linux', 'darwin', 'windows')}

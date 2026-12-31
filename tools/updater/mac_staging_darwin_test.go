@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -87,8 +88,12 @@ func TestAdHocPackaging(t *testing.T) {
 	must(t, err)
 	must(t, os.Chmod(dest, 0700))
 	must(t, stageMacZip(archive, data, dest))
+	arch := os.Getenv("AVORA_CHECK_ADHOC_ARCH")
+	if arch == "" {
+		arch = runtime.GOARCH
+	}
 	app := filepath.Join(dest, "Avora.app")
-	if !checkBundle(app, macVersion{os.Getenv("BUILD_NAME"), os.Getenv("BUILD_NUMBER")}) {
+	if !checkBundleArch(app, macVersion{os.Getenv("BUILD_NAME"), os.Getenv("BUILD_NUMBER")}, arch) {
 		t.Fatal("bundle validation failed")
 	}
 }

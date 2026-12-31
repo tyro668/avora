@@ -34,20 +34,20 @@ LMBP 2.0 不兼容 1.x 且无降级模式：网关（参考网关或各语言 SD
 
 | 平台 | 产物 |
 |---|---|
-| macOS（universal: arm64 + x86_64） | `Avora-<ver>-macos-universal.dmg`、`Avora-<ver>-macos-universal.zip` |
+| macOS（Apple Silicon `arm64` / Intel `x64`） | `Avora-<ver>-macos-arm64.{dmg,zip}`、`Avora-<ver>-macos-x64.{dmg,zip}` |
 | Windows x64 | `Avora-<ver>-windows-x64-setup.exe`（Inno Setup 用户级安装）、`Avora-<ver>-windows-x64.zip`（便携版） |
 | 独立 CLI | `avora-cli-<ver>-<os>-<arch>`：Linux、macOS（darwin）为 `.tar.gz`，Windows 为 `.zip`；均有 amd64 和 arm64 |
 | 校验文件 | `SHA256SUMS.txt` |
 
-打包布局：Go 共享库位于 `Avora.app/Contents/Frameworks/libavora.dylib`（Windows 为 `Avora.exe` 同目录 `avora.dll`）；内置 CLI 为 `Contents/MacOS/avora-cli` / `avora-cli.exe`。
+打包布局：Go 共享库位于 `Avora.app/Contents/Frameworks/libavora.dylib`（Windows 为 `Avora.exe` 同目录 `avora.dll`），更新助手位于 `Contents/MacOS/avora-updater` / `avora-updater.exe`。桌面包不再重复内嵌独立 CLI，无界面命令行请直接下载独立 `avora-cli` 发行包。
 
 ## 本地构建
 
 工具链要求：Go ≥ 1.27（更新器独立模块，核心模块仍为 1.24.6）、Rust 1.101.0（macOS 需安装 `aarch64-apple-darwin` 与 `x86_64-apple-darwin` 目标；版本号默认读取 `desktop/Cargo.toml`，可通过参数覆盖）。
 
 ```sh
-# macOS（需 Xcode Command Line Tools；产物输出至 dist/）
-PACKAGE=1 BUILD_NAME=2.1.11 ./scripts/build-macos.sh
+# macOS（需 Xcode Command Line Tools；默认构建当前架构，ARCH=all 构建 arm64 与 x64；产物输出至 dist/）
+ARCH=all PACKAGE=1 BUILD_NAME=2.2.0 ./scripts/build-macos.sh
 ```
 
 ```powershell
@@ -62,7 +62,7 @@ $env:CGO_ENABLED = '1'
 
 GitHub 构建不读取正式签名凭据，不要求签名环境或人工审批。macOS 使用 ad-hoc 签名，不做 Apple 公证；Windows 不做 Authenticode 签名。本地脚本仍可选择签名和公证。普通 ad-hoc 包不等于受信起始版本；要分发可更新的 macOS 版本，请按[双模式构建与验收](online-update.md#macos-双模式)操作。
 
-`checks`（包含 `scripts/verify-all.sh` 和并发回归）与各平台只读构建并行。手动开关仅控制额外快速测试。所有作业成功后，`checksums` 核对 10 个文件并生成 `SHA256SUMS.txt`。只有 tag push 的 `release` 作业有写权限，仅下载构建产物，复核校验和后发布。请限制能推送标签的人员，下载后先核对校验和；校验和不等同于发布者身份签名。
+`checks`（包含 `scripts/verify-all.sh` 和并发回归）与各平台只读构建并行。手动开关仅控制额外快速测试。所有作业成功后，`checksums` 核对 12 个文件并生成 `SHA256SUMS.txt`。只有 tag push 的 `release` 作业有写权限，仅下载构建产物，复核校验和后发布。请限制能推送标签的人员，下载后先核对校验和；校验和不等同于发布者身份签名。
 
 ## 未签名构建的注意事项
 

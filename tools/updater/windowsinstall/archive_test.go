@@ -13,7 +13,7 @@ import (
 func testPackage(version, distribution string) map[string]string {
 	files := map[string]string{}
 	hashes := map[string]string{}
-	for _, name := range []string{"Avora.exe", updater, "avora-cli.exe", "avora.dll", "resources/notice.txt"} {
+	for _, name := range []string{"Avora.exe", updater, "avora.dll", "resources/notice.txt"} {
 		files[name] = version + name
 		hashes[name] = hashBytes([]byte(files[name]))
 	}

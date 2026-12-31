@@ -55,7 +55,7 @@ func parseManifest(data []byte, version, distribution, pin string) (map[string]s
 			return nil, errPackage
 		}
 	}
-	for _, name := range []string{"Avora.exe", updater, "avora-cli.exe", "avora.dll"} {
+	for _, name := range []string{"Avora.exe", updater, "avora.dll"} {
 		if m.Files[name] == "" {
 			return nil, errPackage
 		}

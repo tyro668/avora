@@ -14,7 +14,7 @@ import (
 
 var cliVersion, cliBuild, cliCommit string
 var standalone string
-var updateUnavailable = i18n.Message{ZH: "请使用原安装工具更新；桌面内置命令行请在应用内更新。", EN: "Use the original installer. For a bundled CLI, update from the desktop app."}
+var updateUnavailable = i18n.Message{ZH: "请使用原安装工具更新，或从 Releases 下载独立命令行版本。", EN: "Use the original installer or download the standalone CLI release."}
 var updateBusy = i18n.Message{ZH: "安装正在切换或已有运行实例，请稍后重试。", EN: "Another instance or an installation is in progress. Try again later."}
 
 func runUpdate(args []string) int {

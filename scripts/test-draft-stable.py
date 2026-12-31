@@ -13,14 +13,15 @@ class Draft(unittest.TestCase):
     def setUp(self):
         self.previous = dict(version='2.9.0', macBuild=4)
         self.info = dict(version='2.10.0', stage='unsigned', tag='v2.10.0', build='5', commit='b'*40, assets={})
-        for name in ['Avora-2.10.0-macos-universal.zip', 'Avora-2.10.0-windows-x64-setup.exe',
+        for name in ['Avora-2.10.0-macos-arm64.zip', 'Avora-2.10.0-macos-x64.zip',
+                     'Avora-2.10.0-windows-x64-setup.exe',
                      'Avora-2.10.0-windows-x64.zip', 'avora-cli-2.10.0-linux-amd64.tar.gz']:
             self.info['assets'][name] = dict(length=123, sha256=hashlib.sha256(name.encode()).hexdigest())
         common = dict(minFrom='2.9.0', notes={'en':'Test', 'zh':'测试'})
         win = dict(**common, platform='windows-x64', manifestSHA256='c'*64, fromManifests={'2.9.0':'d'*64})
         self.policy = dict(tag=self.info['tag'], commit=self.info['commit'], routes=[
             dict(**common, distribution='user-cli', platform='linux-amd64'),
-            dict(**common, distribution='sparkle', platform='macos-universal',
+            dict(**common, distribution='sparkle', platform='macos-arm64',
                  edSignature=base64.b64encode(bytes(range(64))).decode()),
             dict(**win, distribution='inno-user', publisherSHA256='f'*64),
             dict(**win, distribution='inno-machine', publisherSHA256='f'*64),
@@ -46,17 +47,20 @@ class Draft(unittest.TestCase):
     def test_adhoc_zip_without_appcast(self):
         mac = self.policy['routes'][1]
         mac['distribution'] = 'adhoc'
-        files = render(self.info, self.policy, self.previous)
+        x64 = dict(mac, platform='macos-x64', edSignature=base64.b64encode(b'x'*64).decode())
+        policy = dict(self.policy, routes=self.policy['routes'] + [x64])
+        files = render(self.info, policy, self.previous)
         self.assertEqual(set(files), {'channels/stable.json', 'targets.unsigned.json', 'ledger.proposed.json'})
-        name = 'Avora-2.10.0-macos-universal.zip'
-        target = 'v2.10.0/' + name
-        rule = json.loads(files['channels/stable.json'])[1]
-        self.assertEqual(rule, dict(**mac, schema=2, channel='stable', product='desktop', version='2.10.0',
-                                    tag='v2.10.0', minUpdater=1, migration='compatible', installMode='adhoc',
-                                    build='5', target=target))
-        asset = self.info['assets'][name]
-        self.assertEqual(json.loads(files['targets.unsigned.json'])[target],
-                         {'length': asset['length'], 'hashes': {'sha256': asset['sha256']}})
+        for idx, plat, spec in [(1, 'macos-arm64', mac), (5, 'macos-x64', x64)]:
+            name = f'Avora-2.10.0-{plat}.zip'
+            target = 'v2.10.0/' + name
+            rule = json.loads(files['channels/stable.json'])[idx]
+            self.assertEqual(rule, dict(**spec, schema=2, channel='stable', product='desktop', version='2.10.0',
+                                        tag='v2.10.0', minUpdater=1, migration='compatible', installMode='adhoc',
+                                        build='5', target=target))
+            asset = self.info['assets'][name]
+            self.assertEqual(json.loads(files['targets.unsigned.json'])[target],
+                             {'length': asset['length'], 'hashes': {'sha256': asset['sha256']}})
         self.assertEqual(json.loads(files['ledger.proposed.json']), {'version': '2.10.0', 'macBuild': 5})
 
     def test_mac_zip_exclusive(self):
@@ -74,7 +78,7 @@ class Draft(unittest.TestCase):
             for build in ('4', '3', '05', str(2**32)):
                 with self.subTest(scope=scope, build=build), self.assertRaises(ValueError):
                     render(dict(self.info, build=build), policy, self.previous)
-            for change in [dict(platform='darwin-arm64'), dict(minFrom='2.10.0'), dict(feedURL='extra')]:
+            for change in [dict(platform='darwin-arm64'), dict(platform='macos-universal'), dict(minFrom='2.10.0'), dict(feedURL='extra')]:
                 with self.subTest(scope=scope, change=change), self.assertRaises(ValueError):
                     render(self.info, dict(self.policy, routes=[mac | change]), self.previous)
 

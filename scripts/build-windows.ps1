@@ -1,4 +1,4 @@
-﻿# 发布构建：内核（Go FFI DLL + CLI）与 UI（Rust / CPUI）分别构建，然后整合到同一输出目录。
+﻿# 发布构建：内核（Go FFI DLL）与 UI（Rust / CPUI）分别构建，然后整合到同一输出目录。
 # 本地与 GitHub Actions（.github/workflows/desktop-release.yml）共用。
 #   -BuildName / -BuildNumber  注入 AVORA_VERSION / AVORA_BUILD（默认取 desktop\Cargo.toml）
 #   -Package                   额外生成 dist\ 下的便携 .zip 与 Inno Setup 安装包（需要 iscc）
@@ -24,7 +24,7 @@ function Invoke-Sign([string[]]$Files) {
   Invoke-Checked { & $signtool.FullName sign /f $pfx /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /td SHA256 /tr https://timestamp.digicert.com @Files }
 }
 
-# 1. 内核：FFI DLL 与 CLI（server/pairing 等设备侧命令）
+# 1. 内核：FFI DLL
 $cargoToml = Join-Path $repo 'desktop\Cargo.toml'
 $version = if ($BuildName) { $BuildName } else { Get-CargoVersion $cargoToml }
 if (-not $BuildNumber) { $BuildNumber = '0' }
@@ -33,9 +33,6 @@ if (-not $commit) { $commit = 'local' }
 $kernel = Join-Path $repo 'build\kernel\release'
 & (Join-Path $PSScriptRoot 'build-kernel.ps1') -OutDir $kernel -Version $version -Build $BuildNumber -Commit $commit
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-Push-Location $repo
-try { Invoke-Checked { go build -trimpath -ldflags "-X main.cliVersion=$version -X main.cliBuild=$BuildNumber -X main.cliCommit=$commit" -o (Join-Path $kernel 'avora.exe') ./cmd/avora } }
-finally { Pop-Location }
 
 # 2. UI：Rust (CPUI) 发布构建
 $env:AVORA_VERSION = $version
@@ -47,13 +44,12 @@ finally { Pop-Location }
 $builtExe = Join-Path $repo 'desktop\target\x86_64-pc-windows-msvc\release\avora-desktop.exe'
 if (-not (Test-Path $builtExe)) { throw 'Cargo build did not produce avora-desktop.exe' }
 
-# 3. 整合：将 Avora.exe、avora.dll、avora-cli.exe 与 avora-updater.exe 输出到干净目录
+# 3. 整合：将 Avora.exe、avora.dll 与 avora-updater.exe 输出到干净目录
 $out = Join-Path $repo 'build\desktop\windows\release'
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 Copy-Item -Force $builtExe (Join-Path $out 'Avora.exe')
 Copy-Item -Force (Join-Path $kernel 'avora.dll') (Join-Path $out 'avora.dll')
-Copy-Item -Force (Join-Path $kernel 'avora.exe') (Join-Path $out 'avora-cli.exe')
 # Keep installer, CLI and desktop on the same build. Do not inherit the SDK's CGO settings.
 $seed = if ($env:AVORA_UPDATE_SEED -eq 'yes') { 'yes' } else { 'no' }
 $previousCGO = $env:CGO_ENABLED

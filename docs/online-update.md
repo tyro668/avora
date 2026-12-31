@@ -4,7 +4,7 @@
 
 ## 发布与信任分离
 
-1. `desktop-release.yml` 原规则不变：任意新标签完成构建和校验后公开发布 10 个包及 SHA256SUMS.txt；分支、PR、手动构建只产出 Artifact。每个包包含匹配的助手，组件身份来自版本、构建号、提交。普通 CI 没有签名权。
+1. `desktop-release.yml` 原规则不变：任意新标签完成构建和校验后公开发布 12 个包及 SHA256SUMS.txt；分支、PR、手动构建只产出 Artifact。每个包包含匹配的助手，组件身份来自版本、构建号、提交。普通 CI 没有签名权。
 2. `promote-update.yml` 只从默认分支检出预检程序，不运行待推广标签或产物中的代码；只读核对仓库、成功的标签运行、受保护 main、工作流、作业、提交、公开资产与校验文件 Artifact。仅 `vX.Y.Z` 或 `X.Y.Z` 有资格。`candidate.json` 是短期未签名证据，不是客户端更新源。
 3. 受保护环境需独立重验这些证据、核准构建来源与签名、锁住通道并加载可信历史账本。仅对已验收的发行方式生成候选。不得直接把来自 Artifact 的文件交给持钥进程。CLI 的构建和安装架构必须一致；Windows 安装版还需 Authenticode 发布者与清单指纹；macOS 桌面按下方双模式规则分别核验，不可用 ad-hoc 取代 Developer ID 公证。未完成的平台不发布规则。
 4. 客户端只认内置根和固定的 `tyro668/avora` 仓库，使用 go-tuf/v2 的一致快照、过期/回退校验；官方包按标签原名下载，不将 SHA256SUMS.txt 作为独立信任依据。安装授权绑定同一目标，不接受远端命令。下载中断仅在强 ETag、区间和摘要匹配时续传。macOS 的 Sparkle 构建仅由 Sparkle 下载和切换；Ad-hoc 构建走内置独立助手。
@@ -39,7 +39,7 @@ cd tools/updater
 
 在受保护、已核准的独立构建中提供 `tools/updater/trust/root.json` **公开**根（建议离线 2/3 门限）和 `AVORA_UPDATE_SEED=yes`；不允许通过运行时参数或环境变量切换根或源。`root.json.disabled` 只是占位文本。所有后续被推荐的目标也要保留受信更新能力。现有普通标签构建不等于可信起始构建，不能用未启用的包替换可信安装。
 
-- macOS 桌面版：Rust 桌面端使用内置独立助手的 Ad-hoc 更新模式（`packaging/macos/update-mode.sh`）；DMG 供初装，更新为 universal ZIP。暂不链接 Sparkle 框架。
+- macOS 桌面版：Rust 桌面端按架构分别打包（`macos-arm64` / `macos-x64`），使用内置独立助手的 Ad-hoc 更新模式（`packaging/macos/update-mode.sh`）；DMG 供初装，更新为对应架构 ZIP。暂不链接 Sparkle 框架。
 - Windows：安装范围、安装登记和完整的 `avora-install.json` 用于区分安装版与便携版。同卷暂存，外部助手核验父进程、事务及受信清单。需 Windows 环境验证 Inno、UAC 取消、锁文件、断电恢复、跨用户隔离及便携目录切换。只有原文件清单和登记都匹配时才会在取消或恢复后拉起旧版；新旧两条启动路径都检查事务号、目标 ID、文件清单和本地组件身份。启动进程不等于升级成功。待系统重启、事务丢失或身份不明时转人工核查。
 - Linux：受管安装使用用户目录和 `current` 指针，不提升权限。`systemd --user` 只接管符合示例布局的 `avora.service`。通过用户、进程、可执行文件、控制组、参数及本地套接字确认身份；若曾运行，切换后通过新助手确认运行版、磁盘版、内核响应及数据目录。新程序在打开业务数据前自检失败可恢复旧入口；启动后若状态不确定，保留现场并提示修复。需在真实用户会话中演练停机与恢复。
 - 更新前等待空闲和暂停接单是两个不同阶段。后者保护接收中、执行中、已完成待确认的任务及审计写入，最长 10 分钟；失败则不安装，不能用普通退出兜底。尚未在本机登记的远端新请求可能短暂不可用，并非零停机。普通 CLI 控制接口不能发起更新停核。
@@ -51,15 +51,15 @@ cd tools/updater
 ### Ad-hoc 构建和推广
 
 1. 在隔离构建中核准源提交、公开的 `tools/updater/trust/root.json` 和独立于 TUF 的 Ed25519 **公钥**。要求构建号和正式版本都严格递增。不要设置 `MACOS_SIGN_IDENTITY`、Sparkle 公钥或 `NOTARIZE=1`。普通 CI 仍不启用更新。
-2. 在 Mac 上执行以下命令。变量 `APP_VERSION`、`MAC_BUILD`、`PUBLIC_KEY_B64` 由构建环境提供；最后一项是 32 字节公钥的标准 Base64 形式。脚本在打包后用客户端同一解包器复读真实 ZIP，检查双架构和 ad-hoc 签名；失败即停止。
+2. 在 Mac 上执行以下命令。变量 `APP_VERSION`、`MAC_BUILD`、`PUBLIC_KEY_B64` 由构建环境提供；最后一项是 32 字节公钥的标准 Base64 形式。脚本在打包后用客户端同一解包器复读真实 ZIP，检查目标架构与 ad-hoc 签名；失败即停止。
 
    ```sh
-   AVORA_UPDATE_SEED=yes PACKAGE=1 NOTARIZE=0 \
+   ARCH=all AVORA_UPDATE_SEED=yes PACKAGE=1 NOTARIZE=0 \
    BUILD_NAME="$APP_VERSION" BUILD_NUMBER="$MAC_BUILD" \
    AVORA_ADHOC_PUBLIC_ED_KEY="$PUBLIC_KEY_B64" ./scripts/build-macos.sh
    ```
 
-3. 初装使用 DMG。由隔离签名端核验并签署最终的 `Avora-<版本>-macos-universal.zip`，不可在验签后重新压缩。策略字段见 `scripts/test-draft-stable.py`：`platform=macos-universal`、`distribution=adhoc`、`minFrom`、中英双语 `notes`、标准 Base64 的 64 字节 `edSignature`。继续执行前述 TUF 审批和签名流程。Ad-hoc 只封装应用内容，**不证明发布者身份，不能替代 Apple 公证**。
+3. 初装使用对应架构的 DMG。由隔离签名端分别核验并签署最终的 `Avora-<版本>-macos-arm64.zip` 与 `Avora-<版本>-macos-x64.zip`，不可在验签后重新压缩。策略字段见 `scripts/test-draft-stable.py`：`platform=macos-arm64` 或 `macos-x64`、`distribution=adhoc`、`minFrom`、中英双语 `notes`、标准 Base64 的 64 字节 `edSignature`。继续执行前述 TUF 审批和签名流程。Ad-hoc 只封装应用内容，**不证明发布者身份，不能替代 Apple 公证**。
 
 ### 运行和恢复
 

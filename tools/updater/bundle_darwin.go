@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -59,16 +60,29 @@ func systemTool(name string, args ...string) (string, error) {
 // Ad-hoc codesign validates the internal seal, not the publisher. Publisher
 // authorization always comes from the two independent signatures on the ZIP.
 func checkBundle(root string, want macVersion) bool {
+	return checkBundleArch(root, want, runtime.GOARCH)
+}
+
+func checkBundleArch(root string, want macVersion, goarch string) bool {
 	if entryResolved(root) != root {
 		return false
 	}
-	for _, rel := range []string{"MacOS/Avora", "MacOS/avora-cli", "MacOS/avora-updater", "Frameworks/libavora.dylib"} {
+	machoArch := ""
+	switch goarch {
+	case "arm64":
+		machoArch = "arm64"
+	case "amd64":
+		machoArch = "x86_64"
+	default:
+		return false
+	}
+	for _, rel := range []string{"MacOS/Avora", "MacOS/avora-updater", "Frameworks/libavora.dylib"} {
 		path := filepath.Join(root, "Contents", rel)
 		fi, err := os.Lstat(path)
 		if err != nil || !fi.Mode().IsRegular() || entryResolved(path) != path || (strings.HasPrefix(rel, "MacOS/") && fi.Mode().Perm()&0100 == 0) {
 			return false
 		}
-		if !universalBinary(path) {
+		if !nativeMachO(path, goarch) {
 			return false
 		}
 	}
@@ -82,11 +96,9 @@ func checkBundle(root string, want macVersion) bool {
 	if _, err = systemTool("/usr/bin/codesign", "--verify", "--deep", "--strict", "--all-architectures", root); err != nil {
 		return false
 	}
-	for _, arch := range []string{"arm64", "x86_64"} {
-		seal, err := systemTool("/usr/bin/codesign", "--display", "--verbose=4", "--arch", arch, root)
-		if err != nil || !strings.Contains("\n"+seal, "\nSignature=adhoc\n") {
-			return false
-		}
+	seal, err := systemTool("/usr/bin/codesign", "--display", "--verbose=4", "--arch", machoArch, root)
+	if err != nil || !strings.Contains("\n"+seal, "\nSignature=adhoc\n") {
+		return false
 	}
 	return true
 }
